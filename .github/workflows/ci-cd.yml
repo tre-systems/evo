@@ -86,7 +86,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -95,9 +95,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check Pages routing and WASM isolation
+        run: |
+          npx --no-install wrangler pages dev web --ip 127.0.0.1 --port 8788 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          curl -fsS --retry 60 --retry-connrefused --retry-delay 1 http://127.0.0.1:8788/ > /dev/null
+          node scripts/check-routing.mjs
+
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_DEPLOY_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy web --project-name=evo
