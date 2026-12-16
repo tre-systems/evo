@@ -93,7 +93,7 @@ digraph SystemOverview {
     C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Simulation</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">per-tick orchestrator</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>hecs World</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">entities + plain-data components</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Systems</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">movement · interaction · energy · reproduction</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>SpatialGrid + cache</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">HashMap cells · per-tick neighbour snapshot</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>SpatialGrid + cache</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">counting-sort grid · SoA neighbour cache</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
   }
 
   // ---- Threads ----
@@ -131,7 +131,7 @@ digraph SystemOverview {
   C2 -> C4 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">compute (read-only)</FONT></TD></TR></TABLE>>];
   C2 -> C5 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">neighbour query</FONT></TD></TR></TABLE>>];
   C2 -> C3 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">apply: in-place · spawn · despawn</FONT></TD></TR></TABLE>>];
-  C4 -> TP [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">par_bridge</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed, constraint=false];
+  C4 -> TP [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">par_chunks</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed, constraint=false];
 
   B1 -> G1 [lhead=cluster_gpu, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">render(ptr, count, camera)</FONT></TD></TR></TABLE>>];
   C1 -> G1 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">update_entity_buffer() → *const f32</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed];

@@ -1,33 +1,77 @@
+#[cfg(test)]
 use hecs::Entity;
-use std::collections::HashMap;
 
-/// Spatial grid: buckets entities into fixed-size cells for near-O(N) neighbour
-/// queries. Cleared and rebuilt serially every tick (so a plain `HashMap` is
-/// enough — no concurrent map needed).
+/// Dense fixed-grid spatial index rebuilt each tick via counting sort.
+///
+/// Entities are bucketed into contiguous per-cell slices (`offsets[c]..offsets[c + 1]`)
+/// across flat `slots`, `xs`, and `ys` vectors — zero hashing and sequential
+/// cache reads during radius queries. Out-of-bounds positions clamp to edge
+/// cells (contractive, preserving completeness for bounded-radius lookups).
 pub struct SpatialGrid {
     cell_size: f32,
-    grid: HashMap<(i32, i32), Vec<Entity>>,
+    min_cell_x: i32,
+    min_cell_y: i32,
+    cols: usize,
+    rows: usize,
+    counts: Vec<u32>,
+    offsets: Vec<u32>,
+    cursor: Vec<u32>,
+    staging_cells: Vec<u32>,
+    slots: Vec<u32>,
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    /// Staging storage used only by the unit-test `insert` helper.
+    #[cfg(test)]
+    staged_entities: Vec<(Entity, f32, f32)>,
 }
 
 impl Default for SpatialGrid {
     fn default() -> Self {
-        Self {
-            cell_size: 25.0,
-            grid: HashMap::new(),
-        }
+        Self::new(25.0)
     }
 }
 
 impl SpatialGrid {
     pub fn new(cell_size: f32) -> Self {
+        Self::with_world_size(cell_size, 1000.0)
+    }
+
+    pub fn with_world_size(cell_size: f32, world_size: f32) -> Self {
+        let cell_size = cell_size.max(1.0);
+        let half = (world_size * 0.5).max(cell_size);
+        let min_cell_x = (-half / cell_size).floor() as i32;
+        let max_cell_x = (half / cell_size).floor() as i32;
+        let cols = (max_cell_x - min_cell_x + 1).max(1) as usize;
+        let rows = cols;
+        let num_cells = cols * rows;
+
         Self {
             cell_size,
-            grid: HashMap::new(),
+            min_cell_x,
+            min_cell_y: min_cell_x,
+            cols,
+            rows,
+            counts: vec![0; num_cells],
+            offsets: vec![0; num_cells + 1],
+            cursor: vec![0; num_cells],
+            staging_cells: Vec::new(),
+            slots: Vec::new(),
+            xs: Vec::new(),
+            ys: Vec::new(),
+            #[cfg(test)]
+            staged_entities: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
-        self.grid.clear();
+        self.counts.fill(0);
+        self.offsets.fill(0);
+        self.staging_cells.clear();
+        self.slots.clear();
+        self.xs.clear();
+        self.ys.clear();
+        #[cfg(test)]
+        self.staged_entities.clear();
     }
 
     #[inline]
@@ -37,27 +81,121 @@ impl SpatialGrid {
         (cell_x, cell_y)
     }
 
-    pub fn insert(&mut self, entity: Entity, x: f32, y: f32) {
-        let cell = self.get_cell_coords(x, y);
-        self.grid.entry(cell).or_default().push(entity);
+    #[inline]
+    fn clamped_cell_index(&self, cx: i32, cy: i32) -> usize {
+        let gx = (cx - self.min_cell_x).clamp(0, self.cols as i32 - 1) as usize;
+        let gy = (cy - self.min_cell_y).clamp(0, self.rows as i32 - 1) as usize;
+        gy * self.cols + gx
     }
 
-    /// Candidate entities in the cells within `radius` of the point. Order is
-    /// deterministic (fixed cell-scan order); the caller ranks by distance.
-    pub fn get_nearby_entities(&self, x: f32, y: f32, radius: f32) -> Vec<Entity> {
-        let mut nearby = Vec::new();
-        let center_cell = self.get_cell_coords(x, y);
-        let cell_radius = (radius / self.cell_size).ceil() as i32;
+    /// Rebuild the dense grid from parallel `xs`/`ys` slices via 3-pass
+    /// counting sort (count -> prefix sum -> scatter). Retains allocations.
+    pub fn rebuild(&mut self, xs: &[f32], ys: &[f32]) {
+        let n = xs.len().min(ys.len());
+        self.counts.fill(0);
+        self.staging_cells.clear();
+        self.staging_cells.reserve(n);
 
-        for dx in -cell_radius..=cell_radius {
-            for dy in -cell_radius..=cell_radius {
-                let cell = (center_cell.0 + dx, center_cell.1 + dy);
-                if let Some(entities) = self.grid.get(&cell) {
-                    nearby.extend(entities.iter().copied());
+        for (&x, &y) in xs[..n].iter().zip(&ys[..n]) {
+            let (cx, cy) = self.get_cell_coords(x, y);
+            let cell = self.clamped_cell_index(cx, cy);
+            self.counts[cell] += 1;
+            self.staging_cells.push(cell as u32);
+        }
+
+        let mut sum = 0u32;
+        for (c, &count) in self.counts.iter().enumerate() {
+            self.offsets[c] = sum;
+            self.cursor[c] = sum;
+            sum += count;
+        }
+        self.offsets[self.counts.len()] = sum;
+
+        self.slots.resize(n, 0);
+        self.xs.resize(n, 0.0);
+        self.ys.resize(n, 0.0);
+        for i in 0..n {
+            let cell = self.staging_cells[i] as usize;
+            let dst = self.cursor[cell] as usize;
+            self.cursor[cell] = (dst + 1) as u32;
+            self.slots[dst] = i as u32;
+            self.xs[dst] = xs[i];
+            self.ys[dst] = ys[i];
+        }
+    }
+
+    #[inline]
+    fn cell_range(&self, x: f32, y: f32, radius: f32) -> (usize, usize, usize, usize) {
+        let (cx, cy) = self.get_cell_coords(x, y);
+        let cell_radius = (radius / self.cell_size).ceil().max(0.0) as i32;
+        let max_col = self.cols as i32 - 1;
+        let max_row = self.rows as i32 - 1;
+        let min_gx = (cx - cell_radius - self.min_cell_x).clamp(0, max_col) as usize;
+        let max_gx = (cx + cell_radius - self.min_cell_x).clamp(0, max_col) as usize;
+        let min_gy = (cy - cell_radius - self.min_cell_y).clamp(0, max_row) as usize;
+        let max_gy = (cy + cell_radius - self.min_cell_y).clamp(0, max_row) as usize;
+        (min_gx, max_gx, min_gy, max_gy)
+    }
+
+    /// Collect dense `(d2, entity_bits, slot)` candidates within
+    /// `(0.001, radius^2]` into `out`, reusing its allocation.
+    pub fn collect_nearby_candidates(
+        &self,
+        x: f32,
+        y: f32,
+        radius: f32,
+        entity_bits: &[u64],
+        out: &mut Vec<(f32, u64, u32)>,
+    ) {
+        out.clear();
+        if self.slots.is_empty() {
+            return;
+        }
+        let r2 = radius * radius;
+        let (min_gx, max_gx, min_gy, max_gy) = self.cell_range(x, y, radius);
+
+        for gy in min_gy..=max_gy {
+            let row_base = gy * self.cols;
+            let row_start = self.offsets[row_base + min_gx] as usize;
+            let row_end = self.offsets[row_base + max_gx + 1] as usize;
+            let xs = &self.xs[row_start..row_end];
+            let ys = &self.ys[row_start..row_end];
+            let slots = &self.slots[row_start..row_end];
+            for i in 0..xs.len() {
+                let dx = xs[i] - x;
+                let dy = ys[i] - y;
+                let d2 = dx * dx + dy * dy;
+                if d2 > 0.001 && d2 <= r2 {
+                    let slot = slots[i];
+                    out.push((d2, entity_bits[slot as usize], slot));
                 }
             }
         }
+    }
 
+    #[cfg(test)]
+    pub fn insert(&mut self, entity: Entity, x: f32, y: f32) {
+        self.staged_entities.push((entity, x, y));
+        let xs: Vec<f32> = self.staged_entities.iter().map(|e| e.1).collect();
+        let ys: Vec<f32> = self.staged_entities.iter().map(|e| e.2).collect();
+        self.rebuild(&xs, &ys);
+    }
+
+    #[cfg(test)]
+    pub fn get_nearby_entities(&self, x: f32, y: f32, radius: f32) -> Vec<Entity> {
+        let mut nearby = Vec::new();
+        if self.slots.is_empty() {
+            return nearby;
+        }
+        let (min_gx, max_gx, min_gy, max_gy) = self.cell_range(x, y, radius);
+        for gy in min_gy..=max_gy {
+            let row_base = gy * self.cols;
+            let row_start = self.offsets[row_base + min_gx] as usize;
+            let row_end = self.offsets[row_base + max_gx + 1] as usize;
+            for &slot in &self.slots[row_start..row_end] {
+                nearby.push(self.staged_entities[slot as usize].0);
+            }
+        }
         nearby
     }
 }
@@ -73,7 +211,7 @@ mod tests {
     #[test]
     fn test_spatial_grid_creation() {
         let grid = SpatialGrid::new(25.0);
-        assert!(grid.grid.is_empty());
+        assert!(grid.slots.is_empty());
     }
 
     #[test]
@@ -219,10 +357,9 @@ mod tests {
         grid.insert(entity1, 0.0, 0.0);
         grid.insert(entity2, 100.0, 100.0);
 
-        // Search near entity1 with small radius - should only find entity1
         let nearby = grid.get_nearby_entities(0.0, 0.0, 25.0);
         assert!(nearby.contains(&entity1));
-        // entity2 is far away, so it may or may not be in the search area
+        assert!(!nearby.contains(&entity2));
     }
 
     #[test]
@@ -230,7 +367,6 @@ mod tests {
         let grid_small = SpatialGrid::new(10.0);
         let grid_large = SpatialGrid::new(50.0);
 
-        // Same position, different cell coordinates
         assert_eq!(grid_small.get_cell_coords(25.0, 25.0), (2, 2));
         assert_eq!(grid_large.get_cell_coords(25.0, 25.0), (0, 0));
     }
@@ -239,7 +375,6 @@ mod tests {
     fn test_edge_case_coordinates() {
         let grid = SpatialGrid::new(25.0);
 
-        // Test exact cell boundaries
         assert_eq!(grid.get_cell_coords(0.0, 0.0), (0, 0));
         assert_eq!(grid.get_cell_coords(25.0, 25.0), (1, 1));
         assert_eq!(grid.get_cell_coords(-0.1, -0.1), (-1, -1));
@@ -267,7 +402,6 @@ mod tests {
 
         grid.insert(entity, 10.0, 10.0);
 
-        // Zero radius search should still find entities in the same cell
         let nearby = grid.get_nearby_entities(10.0, 10.0, 0.0);
         assert!(nearby.contains(&entity));
     }
@@ -277,7 +411,6 @@ mod tests {
         let mut grid = SpatialGrid::new(25.0);
         let mut world = World::new();
 
-        // Create entities in different cells
         let mut entities = Vec::new();
         for i in 0..10 {
             let entity = world.spawn((
@@ -302,10 +435,8 @@ mod tests {
             entities.push(entity);
         }
 
-        // Get nearby entities from center with large radius
         let nearby = grid.get_nearby_entities(150.0, 150.0, 200.0);
 
-        // All entities should be found
         for entity in &entities {
             assert!(
                 nearby.contains(entity),
@@ -319,7 +450,6 @@ mod tests {
         let mut grid = SpatialGrid::new(25.0);
         let mut world = World::new();
 
-        // Create entities at specific positions
         let entity1 = world.spawn((
             Position { x: -50.0, y: -50.0 },
             Energy {
@@ -354,9 +484,43 @@ mod tests {
         grid.insert(entity1, -50.0, -50.0);
         grid.insert(entity2, 50.0, 50.0);
 
-        // Check that both entities are found
         let nearby = grid.get_nearby_entities(0.0, 0.0, 100.0);
         assert!(nearby.contains(&entity1), "Entity1 not found");
         assert!(nearby.contains(&entity2), "Entity2 not found");
+    }
+
+    #[test]
+    fn test_counting_sort_matches_brute_force_with_out_of_bounds_clamping() {
+        let mut grid = SpatialGrid::with_world_size(25.0, 200.0);
+        // Includes interior, boundary, and newborn-overshoot out-of-bounds points.
+        let xs = [-112.0, -95.0, -10.0, 0.0, 24.9, 50.0, 95.0, 109.0];
+        let ys = [-108.0, -90.0, 15.0, 0.0, 25.0, -40.0, 94.0, 105.0];
+        let bits: Vec<u64> = (10..10 + xs.len() as u64).collect();
+
+        grid.rebuild(&xs, &ys);
+        assert_eq!(*grid.offsets.last().unwrap() as usize, xs.len());
+        assert_eq!(grid.slots.len(), xs.len());
+
+        let mut got = Vec::new();
+        for (i, (&qx, &qy)) in xs.iter().zip(&ys).enumerate() {
+            let radius = 45.0;
+            grid.collect_nearby_candidates(qx, qy, radius, &bits, &mut got);
+            let mut got_slots: Vec<u32> = got.iter().map(|c| c.2).collect();
+            got_slots.sort_unstable();
+
+            let mut expected: Vec<u32> = xs
+                .iter()
+                .zip(&ys)
+                .enumerate()
+                .filter_map(|(j, (&ox, &oy))| {
+                    let dx = ox - qx;
+                    let dy = oy - qy;
+                    let d2 = dx * dx + dy * dy;
+                    (j != i && d2 > 0.001 && d2 <= radius * radius).then_some(j as u32)
+                })
+                .collect();
+            expected.sort_unstable();
+            assert_eq!(got_slots, expected, "mismatch for query point {i}");
+        }
     }
 }

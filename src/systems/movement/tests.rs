@@ -178,7 +178,7 @@ fn test_movement_system_with_target() {
         target_genes.clone(),
     ));
     let mut cache = NeighborCache::new();
-    cache.insert(
+    let target_id = cache.insert(
         target_entity,
         NeighborSnapshot {
             pos: Position { x: 10.0, y: 10.0 },
@@ -191,7 +191,7 @@ fn test_movement_system_with_target() {
             velocity: Velocity { x: 0.0, y: 0.0 },
         },
     );
-    let nearby_entities = vec![target_entity];
+    let nearby_entities = vec![target_id];
 
     let config = SimulationConfig::default();
 
@@ -437,7 +437,7 @@ fn test_movement_target_bias() {
     ];
 
     let mut cache = NeighborCache::new();
-    let target_entities: Vec<Entity> = targets
+    let target_entities: Vec<_> = targets
         .iter()
         .map(|(pos, size, genes)| {
             let entity = world.spawn((
@@ -461,8 +461,7 @@ fn test_movement_target_bias() {
                     size: size.clone(),
                     velocity: Velocity { x: 0.0, y: 0.0 },
                 },
-            );
-            entity
+            )
         })
         .collect();
 

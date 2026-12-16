@@ -1,6 +1,7 @@
 use crate::components::{Position, Size};
 use crate::config::SimulationConfig;
 use crate::genes::Genes;
+use crate::systems::{NeighborCache, NeighborId};
 use hecs::Entity;
 
 pub struct InteractionSystem;
@@ -25,8 +26,8 @@ pub struct InteractionParams<'a> {
     pub new_pos: &'a Position,
     pub size: &'a Size,
     pub genes: &'a Genes,
-    pub nearby_entities: &'a [Entity],
-    pub cache: &'a crate::systems::NeighborCache,
+    pub nearby_entities: &'a [NeighborId],
+    pub cache: &'a NeighborCache,
     pub config: &'a SimulationConfig,
 }
 
@@ -41,10 +42,10 @@ impl InteractionSystem {
             cache,
             config,
         } = params;
-        for &entity in nearby_entities {
-            if self.can_interact_with_entity(entity, new_pos, size, genes, cache, config) {
-                self.process_interaction(entity, new_energy, genes, cache);
-                return Some(entity); // Eat one entity per frame
+        for &id in nearby_entities {
+            if self.can_interact_with_entity(id, new_pos, size, genes, cache, config) {
+                self.process_interaction(id, new_energy, genes, cache);
+                return cache.entities.get(id as usize).copied(); // Eat one entity per frame
             }
         }
         None
@@ -52,41 +53,56 @@ impl InteractionSystem {
 
     fn can_interact_with_entity(
         &self,
-        entity: Entity,
+        id: NeighborId,
         new_pos: &Position,
         size: &Size,
         genes: &Genes,
-        cache: &crate::systems::NeighborCache,
+        cache: &NeighborCache,
         config: &SimulationConfig,
     ) -> bool {
-        if let Some(n) = cache.get(&entity) {
-            if n.energy.current > 0.0 {
-                let distance = self.calculate_distance(new_pos, &n.pos);
-                if distance < (size.radius + config.physics.interaction_radius_offset) {
-                    return genes.can_eat(&n.genes, &n.size, size);
-                }
+        let idx = id as usize;
+        let (Some(&n_energy), Some(&nx), Some(&ny), Some(&n_radius), Some(n_genes)) = (
+            cache.energy_current.get(idx),
+            cache.pos_x.get(idx),
+            cache.pos_y.get(idx),
+            cache.size_radius.get(idx),
+            cache.genes.get(idx),
+        ) else {
+            return false;
+        };
+        if n_energy > 0.0 {
+            let dx = nx - new_pos.x;
+            let dy = ny - new_pos.y;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance < (size.radius + config.physics.interaction_radius_offset) {
+                return genes.can_eat(n_genes, &Size { radius: n_radius }, size);
             }
         }
         false
     }
 
-    fn calculate_distance(&self, pos1: &Position, pos2: &Position) -> f32 {
-        ((pos2.x - pos1.x).powi(2) + (pos2.y - pos1.y).powi(2)).sqrt()
-    }
-
     fn process_interaction(
         &self,
-        entity: Entity,
+        id: NeighborId,
         new_energy: &mut f32,
         genes: &Genes,
-        cache: &crate::systems::NeighborCache,
+        cache: &NeighborCache,
     ) {
-        if let Some(n) = cache.get(&entity) {
-            let energy_gained =
-                genes.get_energy_gain(n.energy.current, &n.size, &Size { radius: 1.0 }, &n.genes);
-            *new_energy =
-                (*new_energy + energy_gained - 0.5).min(genes.energy_efficiency() * 100.0);
-        }
+        let idx = id as usize;
+        let (Some(&n_energy), Some(&n_radius), Some(n_genes)) = (
+            cache.energy_current.get(idx),
+            cache.size_radius.get(idx),
+            cache.genes.get(idx),
+        ) else {
+            return;
+        };
+        let energy_gained = genes.get_energy_gain(
+            n_energy,
+            &Size { radius: n_radius },
+            &Size { radius: 1.0 },
+            n_genes,
+        );
+        *new_energy = (*new_energy + energy_gained - 0.5).min(genes.energy_efficiency() * 100.0);
     }
 }
 

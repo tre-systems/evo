@@ -45,10 +45,31 @@
   <body>
     <div class="container">
       <main>
+        <h1 class="visually-hidden">Evo — Artificial Life Simulation</h1>
         <canvas
           id="simulation-canvas"
           title="Click to drop food · drag to pan · scroll to zoom · F frame · M sound · ↑/↓ volume"
         ></canvas>
+
+        <section
+          id="status-notice"
+          class="status-notice"
+          role="alert"
+          aria-labelledby="status-notice-title"
+          aria-describedby="status-notice-body"
+          hidden
+        >
+          <h2 id="status-notice-title">WebGPU required</h2>
+          <p id="status-notice-body">
+            Evo renders on the GPU using WebGPU, which isn’t available in this
+            browser or graphics context.
+          </p>
+          <p id="status-notice-hint" class="status-notice-hint">
+            Open this page in a recent Chrome, Edge, Safari, or WebGPU-enabled
+            Firefox browser with hardware acceleration enabled.
+          </p>
+          <p id="status-notice-detail" class="status-notice-detail" hidden></p>
+        </section>
 
         <!-- Glass control panel: a ⚙ handle toggles it (tap) and drags it
              (press + move). Starts collapsed to a discreet cog over the art. -->

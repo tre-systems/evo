@@ -27,14 +27,16 @@ src/
 ├── components.rs       # ECS components: Position, Velocity, Energy, Size, Color, MovementStyle
 ├── genes/              # Genetic model: generation, mutation, similarity, particle-life weights
 ├── simulation/         # Per-tick orchestrator (the read → compute → apply loop) + the drifting food field (food.rs)
-├── spatial_grid.rs     # Spatial hash (cells → entities) for neighbour queries
-├── systems/            # movement/, interaction/ (predation), energy, reproduction
+├── spatial_grid.rs     # Dense counting-sort fixed grid for neighbour queries
+├── systems/            # movement/ (mod, neighbors, forces), interaction/ (predation), energy, reproduction
 ├── stats/              # Population statistics, serialized to JS
 ├── web/                # WebGPU renderer + bloom post-process (wasm32-only)
 ├── shader.wgsl         # Particle shader: vertex (interpolation + camera) + fragment (additive glow)
 └── post.wgsl           # Bloom: bright-pass → Gaussian blur → tonemapped composite
-web/                    # Static frontend (index.html, js/app.js, _headers) — the deploy root
-scripts/                # build-web.sh (wasm-pack + cache-busting), setup.sh
+web/                    # Static frontend (index.html, css/style.css, js/app.js, _headers) — the deploy root
+scripts/                # build-web.sh (npm wasm-pack + cache-busting), setup.sh
+examples/               # headless.rs — fixed-seed CLI timing and stats runner
+benches/                # simulation.rs — Criterion benchmarks over the per-tick hot loop
 ```
 
 ## Patterns
@@ -49,9 +51,9 @@ The simulation is built from a small set of recurring patterns. Naming them once
 
 **Command object (`EntityUpdate`).** The carrier between compute and apply (`simulation/mod.rs`). Every per-entity result — new position/velocity/energy/size, whether it reproduced, and any prey it ate — is packaged into one `EntityUpdate`, and the apply phase is its sole interpreter. This is what lets the compute phase stay pure and parallel.
 
-**Spatial hashing for neighbour queries.** `SpatialGrid` (`spatial_grid.rs`) buckets entities into fixed-size cells (a `HashMap` of cell → entities, cleared and rebuilt each tick). A neighbour lookup scans only the cells within the query radius — never the whole population — turning O(N²) all-pairs into near-O(N). The grid is queried once per entity per tick and the result is shared by movement and interaction. From the candidate cells each entity keeps its **nearest 20** neighbours (ranked by distance, ties broken by id) — deterministic, free of directional bias, and capped for a bounded per-entity cost.
+**Dense spatial grid for neighbour queries.** `SpatialGrid` (`spatial_grid.rs`) buckets entities into a dense fixed-size 2D grid rebuilt serially each tick by a 3-pass counting sort (count → prefix sum → scatter) into contiguous per-cell slices (`offsets`, `slots`, `xs`, `ys`), with out-of-bounds positions clamped contractively to edge cells. A neighbour lookup scans contiguous row slices (`offsets[row_base + min_gx]..offsets[row_base + max_gx + 1]`) within the query radius with zero hashing — turning O(N²) all-pairs into near-O(N). The grid is queried once per entity per tick (reusing per-chunk scratch buffers) and the result is shared by movement, interaction, and reproduction. From the candidate cells each entity keeps its **nearest 20** neighbours (ranked by `(distance², entity_bits)` via partial selection + sort) — deterministic, free of directional bias, and capped for a bounded per-entity cost.
 
-**Per-tick neighbour cache.** The grid stores only entity handles, so reading a neighbour's data could mean a scatter of `world.get::<&T>()` calls per neighbour. Instead, the same pass that rebuilds the grid also captures each entity's hot fields — position, genes, energy, size, velocity — into a `NeighborCache` (`HashMap<Entity, NeighborSnapshot>`, `systems/mod.rs`), built once and then read immutably by every system. A neighbour read in the hot loop becomes one cache lookup rather than several component fetches, and because the cache is a fixed snapshot of the start-of-tick world it is safe to share across the parallel compute. Determinism is unaffected — the cached values are exactly what the world holds at rebuild.
+**Per-tick SoA neighbour cache.** The grid stores dense `u32` slot indices (`NeighborId`) into `NeighborCache` (`systems/mod.rs`), a Structure-of-Arrays (SoA) snapshot of every entity's hot fields (`entities`, `entity_bits`, `pos_x`, `pos_y`, `vel_x`, `vel_y`, `energy_current`, `energy_max`, `size_radius`, `genes`) populated in the same serial pass that builds the grid. Neighbour reads in movement, interaction, and reproduction become direct contiguous array indexing with zero `HashMap` lookups or scattered `world.get` calls, and because the cache is an immutable snapshot of the start-of-tick world it is shared directly across the parallel compute. Determinism is unaffected — the cached values match what the world holds at rebuild.
 
 **System pipeline over a shared context.** All four systems implement one trait — `System::run(&self, ctx: &mut EntityContext)` (`systems/`) — and the orchestrator runs them in a fixed order (movement → interaction → energy → reproduction) over a single `EntityContext` carrying the read-only inputs and the mutable `new_*` working state. The per-system `*Params` structs (`MovementUpdateParams`, `InteractionParams`) and the orchestrator's `ProcessEntityParams` are the parameter-object form used to pass many borrows without long argument lists.
 
@@ -81,8 +83,8 @@ Known consistency gaps and patterns under consideration are tracked in [BACKLOG.
 
 1. **Snapshot** — store previous positions (used for GPU-side interpolation between sim steps).
 2. **Advance the food field** — drift and regrow the deterministic [food patches](SIMULATION_SYSTEM.md#food-field) (`src/simulation/food.rs`) serially, so the field is fixed for the whole tick and the parallel reads see a stable snapshot.
-3. **Build spatial grid + neighbour cache** — one serial pass over the world rebuilds the `SpatialGrid` (cell → entities) and the `NeighborCache` (each entity's hot fields), so the compute phase reads contiguous cached data instead of scattered `world.get`s.
-4. **Compute then apply** — process every entity *in parallel* into a list of `EntityUpdate`s, then apply that list *serially*: write each survivor's `Position`/`Velocity`/`Energy`/`Size` in place (via `query_mut`), deplete the food patches each fed creature grazed, despawn the starved/dead and any eaten prey, and spawn offspring.
+3. **Build spatial grid + neighbour cache** — one serial pass over the world populates the SoA `NeighborCache` and rebuilds the counting-sort `SpatialGrid`, so the compute phase reads contiguous flat arrays instead of scattered `world.get` or `HashMap` lookups.
+4. **Compute then apply** — process every living slot in parallel across `rayon` chunks (`par_chunks(64)`, with a serial fast path for ≤128 entities) into a list of `EntityUpdate`s, then apply that list *serially*: write each survivor's `Position`/`Velocity`/`Energy`/`Size` in place (via `query_mut`), deplete the food patches each fed creature grazed, despawn the starved/dead and any eaten prey, and spawn offspring.
 
 This split exists because hecs mutation (in-place writes and spawn/despawn) is single-threaded. The compute phase is read-only against the world and fans out across cores under `rayon` (movement forces, predation targets, metabolism); each worker produces an `EntityUpdate` rather than touching shared state, and the serial apply step is the only writer. The cardinal rule: **never spawn/despawn or mutate the world from inside a parallel query.** (Neighbour queries and the spatial grid are covered under Patterns above.)
 
@@ -115,9 +117,11 @@ The thread pool is initialised from JS via `wasm-bindgen-rayon`. The atomics-ena
 
 ## Build & Deploy
 
-- `npm run build` → `scripts/build-web.sh`: `wasm-pack build --target web` with `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`, then injects a git-SHA `?v=` cache-busting query into the generated JS/HTML and copies `pkg/` → `web/pkg/`.
+- `npm run build` → `scripts/build-web.sh`: builds with the pinned `wasm-pack` devDependency (`npx --no-install wasm-pack build --target web`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs in `web/index.html`, `web/js/app.js`, and `web/js/sentry-config.js`.
 - `npm run dev` → `wrangler pages dev web` (serves `web/`, honours `_headers`, port 8788).
 - `npm run deploy` → build, then `wrangler pages deploy web --project-name evo`.
+- `cargo run --release --example headless` → native fixed-seed CLI runner for timing and stats.
+- `cargo bench` → Criterion benchmarks over `spatial_grid_rebuild`, `neighbor_lookup`, `movement`, `interaction`, and `full_tick`.
 - CI (`.github/workflows/ci-cd.yml`) runs the verification gate on every push/PR and deploys to Cloudflare Pages on push to `main`.
 
 `pkg/` and `web/pkg/` are generated and git-ignored. There is no `wrangler.toml`; the Pages project name lives only in the deploy command.
@@ -126,5 +130,5 @@ The thread pool is initialised from JS via `wasm-bindgen-rayon`. The atomics-ena
 
 - **No server or persistence.** Everything runs client-side; there is no backend, database, or save/load.
 - **No GPU compute for the simulation.** Neighbour search and physics are CPU + rayon; only rendering uses the GPU. (GPU-side spatial processing is a backlog idea, not current behaviour.)
-- **No WebGL fallback.** The renderer targets WebGPU only (the `wgpu` `webgl` feature is not enabled); non-WebGPU browsers are unsupported.
+- **No WebGL fallback.** The renderer targets WebGPU only (the `wgpu` `webgl` feature is not enabled) and requests `downlevel` device limits (`downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`, clamped to `max_texture_dimension_2d`) so lower-end adapters degrade gracefully; browsers without WebGPU or Cross-Origin Isolation display a persistent status notice.
 - **A practical scaling ceiling.** The renderer's instance buffer starts at ~20,000 and grows on demand, but the CPU + rayon *simulation* tops out well below 100K–1M; that scale is exploratory and would need GPU compute (see BACKLOG).

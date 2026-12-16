@@ -1,118 +1,70 @@
 #!/bin/bash
 
-set -e  # Exit on any error
+set -euo pipefail
 
 echo "🚀 Building Evolution Simulation for Web..."
 
 # Generate cache busting version number
 if command -v git &> /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
-    # Use git commit hash (first 8 characters) if in a git repository
     CACHE_VERSION=$(git rev-parse --short HEAD)
     echo "🔢 Generated cache version from git: $CACHE_VERSION"
 else
-    # Fall back to timestamp if not in git repository
     CACHE_VERSION=$(date +%s)
     echo "🔢 Generated cache version from timestamp: $CACHE_VERSION"
 fi
 
-# Clean previous build
-echo "🧹 Cleaning previous build..."
-rm -rf pkg/
+# Portable in-place sed wrapper (BSD macOS + GNU Linux).
+patch_file() {
+    local expr="$1"
+    local file="$2"
+    sed -i.bak "$expr" "$file"
+    rm -f "${file}.bak"
+}
 
-# Build WASM package
+# Clean previous build outputs so stale snippets never linger.
+echo "🧹 Cleaning previous build..."
+rm -rf pkg/ web/pkg/
+
+# Build WASM package via the single pinned wasm-pack in package.json.
 echo "🔨 Building WASM package..."
 export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
-wasm-pack build --target web --out-dir pkg
+npx --no-install wasm-pack build --target web --out-dir pkg
+echo "✅ WASM package built successfully!"
 
-if [ $? -eq 0 ]; then
-    echo "✅ WASM package built successfully!"
-else
-    echo "❌ Failed to build WASM package"
-    exit 1
-fi
+# Patch pkg/ once before copying to web/pkg/ so web/ inherits every rewrite.
+# Note: /pkg/* is served with `Cache-Control: immutable` (see web/_headers), so
+# every asset URL inside pkg/ must carry `?v=$CACHE_VERSION`.
+echo "🔧 Patching cache-busted asset and worker paths in pkg/..."
+patch_file "s/'evo_bg\.wasm'/'evo_bg.wasm?v=$CACHE_VERSION'/g" pkg/evo.js
+patch_file "s|workerHelpers\.js'|workerHelpers.js?v=$CACHE_VERSION'|g" pkg/evo.js
 
-# Fix worker import paths for wasm-bindgen-rayon
-echo "🔧 Fixing worker import paths..."
-WORKER_FILE=$(find pkg/snippets -name "workerHelpers.js" -type f 2>/dev/null | head -n 1)
-
+WORKER_FILE=$(find pkg/snippets -name "workerHelpers.js" -type f 2>/dev/null | head -n 1 || true)
 if [ -n "$WORKER_FILE" ]; then
     echo "📁 Found worker file: $WORKER_FILE"
-    
-    # Fix the import path and add cache busting
-    sed -i.bak "s|await import('\.\./\.\./\.\.');|await import('../../../evo.js?v=$CACHE_VERSION');|g" "$WORKER_FILE"
-    # Version the worker-spawn URL too: `new URL('./workerHelpers.js', import.meta.url)`
-    # drops the query, so the rayon worker is otherwise fetched UNVERSIONED. A stale
-    # cached copy then imports an old evo.js and the wasm fails to link after a deploy
-    # (LinkError: __wbindgen_closure_wrapper… requires a callable).
-    sed -i.bak "s|new URL('\./workerHelpers\.js', import\.meta\.url)|new URL('./workerHelpers.js?v=$CACHE_VERSION', import.meta.url)|g" "$WORKER_FILE"
-    rm "${WORKER_FILE}.bak"
-
-    if [ $? -eq 0 ]; then
-        echo "✅ Worker import path fixed successfully"
-    else
-        echo "❌ Failed to fix worker import path"
-        exit 1
-    fi
+    patch_file "s|await import('\.\./\.\./\.\.');|await import('../../../evo.js?v=$CACHE_VERSION');|g" "$WORKER_FILE"
+    # Version the worker-spawn URL too so a stale cached worker never imports an old evo.js.
+    patch_file "s|new URL('\./workerHelpers\.js', import\.meta\.url)|new URL('./workerHelpers.js?v=$CACHE_VERSION', import.meta.url)|g" "$WORKER_FILE"
 else
     echo "⚠️  No worker helpers file found (this is normal if not using rayon)"
 fi
 
-# Copy files to web directory first
-echo "📁 Copying WASM files to web directory..."
-cp -r pkg web/
+# Copy the already-patched pkg/ into web/pkg/.
+echo "📁 Copying patched WASM files to web/pkg/..."
+cp -r pkg web/pkg
 
-# Fix worker import paths in web directory as well
-WEB_WORKER_FILE=$(find web/pkg/snippets -name "workerHelpers.js" -type f 2>/dev/null | head -n 1)
-
-if [ -n "$WEB_WORKER_FILE" ]; then
-    echo "📁 Found web worker file: $WEB_WORKER_FILE"
-    
-    # Fix the import path and add cache busting
-    sed -i.bak "s|await import('\.\./\.\./\.\.');|await import('../../../evo.js?v=$CACHE_VERSION');|g" "$WEB_WORKER_FILE"
-    # Version the worker-spawn URL too (see the pkg/ block above for why).
-    sed -i.bak "s|new URL('\./workerHelpers\.js', import\.meta\.url)|new URL('./workerHelpers.js?v=$CACHE_VERSION', import.meta.url)|g" "$WEB_WORKER_FILE"
-    rm "${WEB_WORKER_FILE}.bak"
-
-    if [ $? -eq 0 ]; then
-        echo "✅ Web worker import path fixed successfully"
-    else
-        echo "❌ Failed to fix web worker import path"
-        exit 1
-    fi
-else
-    echo "⚠️  No web worker helpers file found"
-fi
-
-# Update cache-busting version in app.js
-echo "🔄 Updating cache busting version in app.js..."
-sed -i.bak "s/from \"\.\.\/pkg\/evo\.js?v=[0-9a-f]*\"/from \"..\/pkg\/evo.js?v=$CACHE_VERSION\"/g" web/js/app.js
-rm web/js/app.js.bak
-
-# Update cache-busting version for WASM fetch in evo.js
-echo "🔄 Updating cache busting version for WASM fetch in evo.js..."
-sed -i.bak "s/'evo_bg\.wasm'/'evo_bg.wasm?v=$CACHE_VERSION'/g" pkg/evo.js
-sed -i.bak "s/'evo_bg\.wasm'/'evo_bg.wasm?v=$CACHE_VERSION'/g" web/pkg/evo.js
-
-# Update cache-busting version for workerHelpers.js import in evo.js
-echo "🔄 Updating cache busting version for workerHelpers.js import in evo.js..."
-sed -i.bak "s|from './snippets/|from './snippets/|g; s|workerHelpers.js'|workerHelpers.js?v=$CACHE_VERSION'|g" pkg/evo.js
-sed -i.bak "s|from './snippets/|from './snippets/|g; s|workerHelpers.js'|workerHelpers.js?v=$CACHE_VERSION'|g" web/pkg/evo.js
-rm pkg/evo.js.bak web/pkg/evo.js.bak
-
-# Update cache-busting version in index.html
-echo "🔄 Updating cache busting version in index.html..."
-sed -i.bak "s/src=\"js\/app\.js?v=[0-9a-f]*\"/src=\"js\/app.js?v=$CACHE_VERSION\"/g" web/index.html
-sed -i.bak "s/src=\"js\/sentry-config\.js?v=[0-9a-z]*\"/src=\"js\/sentry-config.js?v=$CACHE_VERSION\"/g" web/index.html
-sed -i.bak "s/src=\"js\/sentry\.js?v=[0-9a-z]*\"/src=\"js\/sentry.js?v=$CACHE_VERSION\"/g" web/index.html
-# Cache-bust the stylesheet too — without a ?v= a stale style.css is served after a deploy.
-sed -i.bak "s|href=\"css/style.css?v=[0-9a-z]*\"|href=\"css/style.css?v=$CACHE_VERSION\"|g" web/index.html
-rm web/index.html.bak
+# Update cache-busting versions in static frontend entry points.
+echo "🔄 Updating cache-busting versions in web/..."
+patch_file "s|from \"\.\./pkg/evo\.js?v=[^\"]*\"|from \"../pkg/evo.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|href=\"css/style\.css?v=[^\"]*\"|href=\"css/style.css?v=$CACHE_VERSION\"|g" web/index.html
 
 node scripts/write-sentry-config.mjs evo web/js/sentry-config.js "$CACHE_VERSION"
 
 # Verify the build
 echo "🔍 Verifying build..."
-if [ -f "pkg/evo.js" ] && [ -f "pkg/evo_bg.wasm" ]; then
+if [ -f "web/pkg/evo.js" ] && [ -f "web/pkg/evo_bg.wasm" ]; then
     echo "✅ Build verification passed"
 else
     echo "❌ Build verification failed - missing required files"
@@ -121,5 +73,5 @@ fi
 
 echo "🎉 Build complete! Run 'npm run dev' to start the server."
 echo "📁 Built files:"
-ls -la pkg/
+ls -la web/pkg/
 echo "🔢 Cache version: $CACHE_VERSION"

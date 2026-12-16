@@ -118,28 +118,45 @@ impl WebGpuRenderer {
             .await
             .map_err(|e| JsValue::from_str(&format!("Failed to find adapter: {:?}", e)))?;
 
-        // Request device
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .map_err(|e| JsValue::from_str(&format!("Failed to get device: {:?}", e)))?;
+        // Request device with downlevel limits so lower-end adapters degrade
+        // gracefully instead of failing on high default limits.
+        let (device, queue) = Self::request_device_with_downlevel(&adapter).await?;
+
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        let width = width.clamp(1, max_dim);
+        let height = height.clamp(1, max_dim);
 
         // Configure surface
         let surface_caps = surface.get_capabilities(&adapter);
+        let default_format = surface_caps
+            .formats
+            .first()
+            .copied()
+            .ok_or_else(|| JsValue::from_str("No compatible surface format"))?;
         let surface_format = surface_caps
             .formats
             .iter()
             .find(|f| !f.is_srgb())
             .copied()
-            .unwrap_or(surface_caps.formats[0]);
+            .unwrap_or(default_format);
+        let present_mode = surface_caps
+            .present_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::PresentMode::Fifo);
+        let alpha_mode = surface_caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width,
             height,
-            present_mode: surface_caps.present_modes[0],
-            alpha_mode: surface_caps.alpha_modes[0],
+            present_mode,
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -459,8 +476,37 @@ impl WebGpuRenderer {
         })
     }
 
+    async fn request_device_with_downlevel(
+        adapter: &wgpu::Adapter,
+    ) -> Result<(wgpu::Device, wgpu::Queue), JsValue> {
+        let adapter_limits = adapter.limits();
+        let downlevel = wgpu::DeviceDescriptor {
+            label: Some("Evo Device"),
+            required_limits: wgpu::Limits::downlevel_defaults()
+                .using_resolution(adapter_limits.clone()),
+            ..Default::default()
+        };
+        if let Ok(pair) = adapter.request_device(&downlevel).await {
+            return Ok(pair);
+        }
+
+        let webgl2_downlevel = wgpu::DeviceDescriptor {
+            label: Some("Evo Device (Downlevel)"),
+            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                .using_resolution(adapter_limits),
+            ..Default::default()
+        };
+        adapter
+            .request_device(&webgl2_downlevel)
+            .await
+            .map_err(|e| JsValue::from_str(&format!("Failed to get device: {:?}", e)))
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
+            let max_dim = self.device.limits().max_texture_dimension_2d.max(1);
+            let width = width.min(max_dim);
+            let height = height.min(max_dim);
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);

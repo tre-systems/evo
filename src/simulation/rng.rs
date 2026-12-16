@@ -19,7 +19,7 @@ const SPLITMIX_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
 /// distributed for `random_range` / `random::<f32>()` while being far cheaper than
 /// `StdRng`. Seeding is deterministic, so a run reproduces exactly from its seed.
 #[derive(Clone)]
-pub(crate) struct FastRng {
+pub struct FastRng {
     state: u64,
 }
 

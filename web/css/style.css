@@ -349,6 +349,68 @@ input[type='range'] {
   color: var(--accent);
 }
 
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* ===== Persistent status / WebGPU-unavailable notice ===== */
+#controls[hidden],
+.status-notice[hidden] {
+  display: none;
+}
+.status-notice:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 200;
+  width: min(28rem, calc(100vw - 2rem));
+  height: fit-content;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  background: rgba(10, 14, 28, 0.9);
+  border: 1px solid rgba(247, 168, 122, 0.45);
+  border-radius: 16px;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
+  color: var(--text);
+  line-height: 1.55;
+}
+.status-notice h2 {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+.status-notice p {
+  font-size: 0.95rem;
+}
+.status-notice-hint {
+  color: #dbe4ff;
+  font-size: 0.875rem;
+}
+.status-notice-detail {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: rgba(255, 200, 180, 0.9);
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

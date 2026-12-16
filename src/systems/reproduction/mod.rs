@@ -60,9 +60,9 @@ impl ReproductionSystem {
         }
         let h = ctx.genes.appearance.hue;
         let mut same = 0usize;
-        for e in ctx.nearby_entities {
-            if let Some(n) = ctx.cache.get(e) {
-                let mut d = (n.genes.appearance.hue - h).abs();
+        for &id in ctx.nearby_entities {
+            if let Some(n_genes) = ctx.cache.genes.get(id as usize) {
+                let mut d = (n_genes.appearance.hue - h).abs();
                 d = d.min(1.0 - d); // wrap-around distance on the colour wheel
                 if d < 1.0 / 12.0 {
                     same += 1;

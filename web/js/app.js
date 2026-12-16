@@ -278,9 +278,22 @@ class EvolutionApp {
     try {
       // Check for SharedArrayBuffer support (required for wasm-bindgen-rayon)
       if (!window.SharedArrayBuffer) {
-        throw new Error(
-          "SharedArrayBuffer is not supported. Ensure Cross-Origin Isolation (COOP/COEP) headers are set correctly."
-        );
+        this.showUnsupportedNotice({
+          title: "Cross-origin isolation required",
+          body: "Evo uses multi-threaded WebAssembly (SharedArrayBuffer), which requires Cross-Origin Isolation headers.",
+          hint: "Start local development with `npm run dev` (Wrangler) so COOP/COEP headers are served.",
+        });
+        return;
+      }
+
+      // Initialize WebGPU check early before loading simulation if unavailable
+      if (!navigator.gpu) {
+        this.showUnsupportedNotice({
+          title: "WebGPU required",
+          body: "Evo renders on the GPU using WebGPU, which isn’t available in this browser or graphics context.",
+          hint: "Open this page in a recent Chrome, Edge, Safari, or WebGPU-enabled Firefox browser with hardware acceleration enabled.",
+        });
+        return;
       }
 
       // Initialize WASM
@@ -295,9 +308,6 @@ class EvolutionApp {
       this.createSimulation();
 
       // Initialize WebGPU renderer (required - no fallback)
-      if (!navigator.gpu) {
-        throw new Error("WebGPU is required but not available in this browser");
-      }
       console.log("Initializing WebGPU renderer...");
       this.renderer = await WebGpuRenderer.create(this.canvas);
       console.log("WebGPU renderer initialized successfully!");
@@ -308,7 +318,16 @@ class EvolutionApp {
       this.startRenderLoop();
     } catch (error) {
       console.error("Failed to initialize:", error);
-      this.showError("Failed to initialize simulation: " + error.message);
+      const message = error instanceof Error ? error.message : String(error);
+      const isWebGpuError = /adapter|device|surface|webgpu|gpu/i.test(message);
+      this.showUnsupportedNotice({
+        title: isWebGpuError ? "WebGPU required" : "Unable to start simulation",
+        body: isWebGpuError
+          ? "Evo couldn’t acquire a WebGPU graphics device in this browser or graphics context."
+          : "An unexpected error prevented the simulation from starting.",
+        hint: "Ensure WebGPU and hardware acceleration are enabled, or try a recent Chrome, Edge, or Safari browser.",
+        detail: message,
+      });
     }
   }
 
@@ -719,24 +738,29 @@ class EvolutionApp {
       this.camera.y
     );
   }
-  showError(message) {
-    const errorDiv = document.createElement("div");
-    errorDiv.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: #f44336;
-            color: white;
-            padding: 15px;
-            border-radius: 5px;
-            z-index: 1000;
-        `;
-    errorDiv.textContent = message;
-    document.body.appendChild(errorDiv);
+  showUnsupportedNotice({ title, body, hint, detail = "" }) {
+    const notice = document.getElementById("status-notice");
+    if (!notice) return;
+    document.getElementById("status-notice-title").textContent = title;
+    document.getElementById("status-notice-body").textContent = body;
+    document.getElementById("status-notice-hint").textContent = hint;
+    const detailEl = document.getElementById("status-notice-detail");
+    if (detail) {
+      detailEl.textContent = detail;
+      detailEl.hidden = false;
+    } else {
+      detailEl.textContent = "";
+      detailEl.hidden = true;
+    }
+    notice.hidden = false;
 
-    setTimeout(() => {
-      document.body.removeChild(errorDiv);
-    }, 5000);
+    // Hide the non-functional control panel so keyboard/screen-reader users
+    // don't interact with inert controls over a dead canvas.
+    const controls = document.getElementById("controls");
+    if (controls) {
+      controls.hidden = true;
+      controls.inert = true;
+    }
   }
 }
 

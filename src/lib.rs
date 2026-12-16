@@ -1,12 +1,12 @@
 use wasm_bindgen::prelude::*;
 
-mod components;
-mod config;
-mod genes;
-mod simulation;
-mod spatial_grid;
-mod stats;
-mod systems;
+pub mod components;
+pub mod config;
+pub mod genes;
+pub mod simulation;
+pub mod spatial_grid;
+pub mod stats;
+pub mod systems;
 
 #[cfg(target_arch = "wasm32")]
 mod web;

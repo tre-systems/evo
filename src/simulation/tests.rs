@@ -853,3 +853,99 @@ fn test_same_seed_produces_identical_runs() {
     assert_eq!(run(0xABCD), run(0xABCD), "same seed must be bit-identical");
     assert_ne!(run(0xABCD), run(0x1234), "different seeds should diverge");
 }
+
+/// Canonical bit-exact FNV-1a 64-bit digest of the entire simulation state
+/// (step, crowding pressure, food field, and every entity's id + hot components).
+fn state_digest(sim: &Simulation) -> (usize, u64) {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = FNV_OFFSET;
+    let mix = |h: &mut u64, val: u64| {
+        *h ^= val;
+        *h = h.wrapping_mul(FNV_PRIME);
+    };
+
+    mix(&mut hash, sim.step() as u64);
+    mix(&mut hash, sim.world().len() as u64);
+    mix(&mut hash, sim.crowding_pressure.to_bits() as u64);
+
+    for p in sim.food_field.patches() {
+        mix(&mut hash, p.x.to_bits() as u64);
+        mix(&mut hash, p.y.to_bits() as u64);
+        mix(&mut hash, p.radius.to_bits() as u64);
+        mix(&mut hash, p.intensity.to_bits() as u64);
+        mix(&mut hash, p.capacity.to_bits() as u64);
+    }
+
+    let mut rows: Vec<[u64; 11]> = sim
+        .world()
+        .query::<(Entity, &Position, &Velocity, &Energy, &Size, &Genes)>()
+        .iter()
+        .map(|(e, p, v, en, s, g)| {
+            [
+                e.to_bits().get(),
+                p.x.to_bits() as u64,
+                p.y.to_bits() as u64,
+                v.x.to_bits() as u64,
+                v.y.to_bits() as u64,
+                en.current.to_bits() as u64,
+                en.max.to_bits() as u64,
+                s.radius.to_bits() as u64,
+                g.appearance.hue.to_bits() as u64,
+                g.movement.speed.to_bits() as u64,
+                g.movement.sense_radius.to_bits() as u64,
+            ]
+        })
+        .collect();
+    rows.sort_unstable_by_key(|r| r[0]);
+    for row in &rows {
+        for &val in row {
+            mix(&mut hash, val);
+        }
+    }
+
+    (rows.len(), hash)
+}
+
+#[test]
+fn test_golden_seed_regression() {
+    fn run_default() -> (usize, u64) {
+        let mut sim =
+            Simulation::new_with_config_seeded(200.0, SimulationConfig::default(), 0xABCD);
+        for _ in 0..60 {
+            sim.update();
+        }
+        state_digest(&sim)
+    }
+
+    fn run_browser() -> ((usize, u64), (usize, u64)) {
+        let mut sim =
+            Simulation::new_with_config_seeded(846.0, SimulationConfig::browser_default(), 12345);
+        for _ in 0..100 {
+            sim.update();
+        }
+        let at_100 = state_digest(&sim);
+        for _ in 100..400 {
+            sim.update();
+        }
+        (at_100, state_digest(&sim))
+    }
+
+    let d1 = run_default();
+    let d2 = run_default();
+    assert!(d1.0 > 0, "default seed population should remain alive");
+    assert_eq!(d1, d2, "same seed must stay bit-exact");
+
+    let (b1_100, b1_400) = run_browser();
+    let (b2_100, b2_400) = run_browser();
+    assert!(b1_100.0 > 0 && b1_400.0 > 300);
+    assert_eq!(b1_100, b2_100, "same seed at tick 100 must stay bit-exact");
+    assert_eq!(b1_400, b2_400, "same seed at tick 400 must stay bit-exact");
+
+    #[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
+    {
+        assert_eq!(d1, (138, 3_369_717_123_785_892_809));
+        assert_eq!(b1_100, (89, 8_049_290_877_905_746_429));
+        assert_eq!(b1_400, (488, 7_262_420_443_713_907_195));
+    }
+}

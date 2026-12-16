@@ -7,18 +7,18 @@ use crate::spatial_grid::SpatialGrid;
 use crate::stats::SimulationStats;
 use crate::systems::{
     creature_bundle, EnergySystem, EntityContext, InteractionSystem, MovementSystem, NeighborCache,
-    NeighborSnapshot, ReproductionSystem, System,
+    NeighborId, ReproductionSystem, System,
 };
 use hecs::*;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
-pub(crate) mod food;
-pub(crate) mod rng;
+pub mod food;
+pub mod rng;
 
 use food::{FoodField, FoodFieldConfig};
-pub(crate) use rng::FastRng;
+pub use rng::FastRng;
 use rng::{
     generate_particle_matrix, mix_seed, BLOOM_SALT, CULL_SALT, DEFAULT_SEED, OFFSPRING_SALT,
 };
@@ -108,6 +108,7 @@ struct ProcessEntityParams<'a> {
     size: &'a Size,
     genes: &'a Genes,
     velocity: &'a Velocity,
+    nearby_entities: &'a [NeighborId],
     population_density: f32,
     crowding_pressure: f32,
 }
@@ -124,7 +125,7 @@ impl Simulation {
 
     pub fn new_with_config_seeded(world_size: f32, config: SimulationConfig, seed: u64) -> Self {
         let mut world = World::new();
-        let grid = SpatialGrid::new(config.physics.grid_cell_size);
+        let grid = SpatialGrid::with_world_size(config.physics.grid_cell_size, world_size);
 
         Self::spawn_initial_entities(&mut world, seed, world_size, &config);
 
@@ -426,10 +427,9 @@ impl Simulation {
 
     /// Rebuild the spatial grid and the neighbour cache for this tick. Both are
     /// derived from the same world snapshot in one serial pass, so neighbour
-    /// reads during the compute phase hit contiguous cached data instead of
-    /// scattered `world.get` lookups.
-    fn rebuild_spatial_grid(&mut self) {
-        self.grid.clear();
+    /// reads during the compute phase hit contiguous SoA arrays instead of
+    /// scattered `world.get` or `HashMap` lookups.
+    pub fn rebuild_spatial_grid(&mut self) {
         self.neighbor_cache.clear();
 
         for (entity, pos, genes, energy, size, velocity) in self
@@ -437,18 +437,12 @@ impl Simulation {
             .query::<(Entity, &Position, &Genes, &Energy, &Size, &Velocity)>()
             .iter()
         {
-            self.grid.insert(entity, pos.x, pos.y);
-            self.neighbor_cache.insert(
-                entity,
-                NeighborSnapshot {
-                    pos: pos.clone(),
-                    genes: genes.clone(),
-                    energy: energy.clone(),
-                    size: size.clone(),
-                    velocity: velocity.clone(),
-                },
-            );
+            self.neighbor_cache
+                .push(entity, pos, genes, energy, size, velocity);
         }
+
+        self.grid
+            .rebuild(&self.neighbor_cache.pos_x, &self.neighbor_cache.pos_y);
     }
 
     fn process_entities_parallel(&self) -> Vec<EntityUpdate> {
@@ -456,30 +450,106 @@ impl Simulation {
         // during the compute phase), so compute it once rather than per entity.
         let population_density = self.calculate_population_density();
         let crowding_pressure = self.crowding_pressure;
-        self.world
-            .query::<(Entity, &Position, &Energy, &Size, &Genes, &Velocity)>()
-            .iter()
-            .par_bridge()
-            .filter_map(|(entity, pos, energy, size, genes, velocity)| {
-                if energy.current <= 0.0 {
-                    return None;
-                }
+        let count = self.neighbor_cache.len();
+        const CHUNK: usize = 64;
 
-                self.process_entity(ProcessEntityParams {
-                    entity,
-                    pos,
-                    energy,
-                    size,
-                    genes,
-                    velocity,
-                    population_density,
-                    crowding_pressure,
+        if count <= CHUNK * 2 {
+            let mut scored = Vec::with_capacity(64);
+            let mut nearby = Vec::with_capacity(20);
+            return (0..count)
+                .filter_map(|slot| {
+                    self.process_cached_slot(
+                        slot,
+                        population_density,
+                        crowding_pressure,
+                        &mut scored,
+                        &mut nearby,
+                    )
                 })
+                .collect();
+        }
+
+        let chunks: Vec<Vec<EntityUpdate>> = self
+            .neighbor_cache
+            .entities
+            .par_chunks(CHUNK)
+            .enumerate()
+            .map(|(chunk_idx, chunk)| {
+                let start = chunk_idx * CHUNK;
+                let mut scored = Vec::with_capacity(64);
+                let mut nearby = Vec::with_capacity(20);
+                let mut out = Vec::with_capacity(chunk.len());
+                for slot in start..start + chunk.len() {
+                    if let Some(u) = self.process_cached_slot(
+                        slot,
+                        population_density,
+                        crowding_pressure,
+                        &mut scored,
+                        &mut nearby,
+                    ) {
+                        out.push(u);
+                    }
+                }
+                out
             })
-            .collect()
+            .collect();
+
+        let total: usize = chunks.iter().map(Vec::len).sum();
+        let mut updates = Vec::with_capacity(total);
+        for chunk in chunks {
+            updates.extend(chunk);
+        }
+        updates
     }
 
-    fn process_entity(&self, params: ProcessEntityParams) -> Option<EntityUpdate> {
+    fn process_cached_slot(
+        &self,
+        slot: usize,
+        population_density: f32,
+        crowding_pressure: f32,
+        scored_scratch: &mut Vec<(f32, u64, NeighborId)>,
+        nearby_scratch: &mut Vec<NeighborId>,
+    ) -> Option<EntityUpdate> {
+        let cache = &self.neighbor_cache;
+        let energy_current = cache.energy_current[slot];
+        if energy_current <= 0.0 {
+            return None;
+        }
+
+        let entity = cache.entities[slot];
+        let pos = Position {
+            x: cache.pos_x[slot],
+            y: cache.pos_y[slot],
+        };
+        let energy = Energy {
+            current: energy_current,
+            max: cache.energy_max[slot],
+        };
+        let size = Size {
+            radius: cache.size_radius[slot],
+        };
+        let velocity = Velocity {
+            x: cache.vel_x[slot],
+            y: cache.vel_y[slot],
+        };
+        let genes = &cache.genes[slot];
+
+        self.collect_nearby_entities_into(&pos, genes, scored_scratch, nearby_scratch);
+
+        Some(self.process_entity(ProcessEntityParams {
+            entity,
+            pos: &pos,
+            energy: &energy,
+            size: &size,
+            genes,
+            velocity: &velocity,
+            nearby_entities: nearby_scratch,
+            population_density,
+            crowding_pressure,
+        }))
+    }
+
+    fn process_entity(&self, params: ProcessEntityParams) -> EntityUpdate {
         let ProcessEntityParams {
             entity,
             pos,
@@ -487,17 +557,16 @@ impl Simulation {
             size,
             genes,
             velocity,
+            nearby_entities,
             population_density,
             crowding_pressure,
         } = params;
-
-        let nearby_entities = self.get_nearby_entities_for_entity(pos, genes);
 
         let mut ctx = EntityContext {
             genes,
             pos,
             size,
-            nearby_entities: &nearby_entities,
+            nearby_entities,
             cache: &self.neighbor_cache,
             particle_matrix: &self.particle_matrix,
             food_field: &self.food_field,
@@ -530,7 +599,7 @@ impl Simulation {
             self.energy_system
                 .calculate_new_size(ctx.new_energy, genes, &self.config);
 
-        Some(EntityUpdate {
+        EntityUpdate {
             entity,
             pos: ctx.new_pos,
             energy: Energy {
@@ -544,34 +613,48 @@ impl Simulation {
             grazed: ctx.grazed,
             should_reproduce: ctx.should_reproduce,
             eaten_entity: ctx.eaten_entity,
-        })
+        }
     }
 
-    fn get_nearby_entities_for_entity(&self, pos: &Position, genes: &Genes) -> Vec<Entity> {
+    /// Deterministic nearest-20 selection into caller-owned scratch buffers.
+    pub fn collect_nearby_entities_into(
+        &self,
+        pos: &Position,
+        genes: &Genes,
+        scored: &mut Vec<(f32, u64, NeighborId)>,
+        out: &mut Vec<NeighborId>,
+    ) {
         let radius = genes.sense_radius();
-        let r2 = radius * radius;
-        let candidates = self.grid.get_nearby_entities(pos.x, pos.y, radius);
+        self.grid.collect_nearby_candidates(
+            pos.x,
+            pos.y,
+            radius,
+            &self.neighbor_cache.entity_bits,
+            scored,
+        );
 
         // Deterministic nearest-N selection: rank candidates by (distance, id).
-        // Unlike a random subset this is order-independent (so the sim is
-        // reproducible), and "nearest" removes the directional bias a fixed-order
-        // truncation would introduce.
-        let mut scored: Vec<(f32, u64, Entity)> = candidates
-            .iter()
-            .filter_map(|&e| {
-                self.neighbor_cache.get(&e).and_then(|n| {
-                    let dx = n.pos.x - pos.x;
-                    let dy = n.pos.y - pos.y;
-                    let d2 = dx * dx + dy * dy;
-                    (d2 > 0.001 && d2 <= r2).then_some((d2, e.to_bits().get(), e))
-                })
-            })
-            .collect();
-        scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        scored.into_iter().take(20).map(|(_, _, e)| e).collect()
+        // `entity_bits` is unique across live entities so the order is strict.
+        let cmp = |a: &(f32, u64, NeighborId), b: &(f32, u64, NeighborId)| {
+            a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+        };
+        if scored.len() > 20 {
+            scored.select_nth_unstable_by(19, cmp);
+            scored.truncate(20);
+        }
+        scored.sort_unstable_by(cmp);
+        out.clear();
+        out.extend(scored.iter().map(|&(_, _, id)| id));
     }
 
-    fn calculate_population_density(&self) -> f32 {
+    pub fn get_nearby_entities_for_entity(&self, pos: &Position, genes: &Genes) -> Vec<NeighborId> {
+        let mut scored = Vec::with_capacity(64);
+        let mut out = Vec::with_capacity(20);
+        self.collect_nearby_entities_into(pos, genes, &mut scored, &mut out);
+        out
+    }
+
+    pub fn calculate_population_density(&self) -> f32 {
         self.world.len() as f32
             / (self.config.population.max_population as f32 * self.config.population.entity_scale)
     }
@@ -842,6 +925,26 @@ impl Simulation {
     /// place without cloning the whole struct. `Simulation` owns the only copy.
     pub fn config_mut(&mut self) -> &mut SimulationConfig {
         &mut self.config
+    }
+
+    pub fn neighbor_cache(&self) -> &NeighborCache {
+        &self.neighbor_cache
+    }
+
+    pub fn particle_matrix(&self) -> &[[f32; 6]; 6] {
+        &self.particle_matrix
+    }
+
+    pub fn food_field(&self) -> &FoodField {
+        &self.food_field
+    }
+
+    pub fn crowding_pressure(&self) -> f32 {
+        self.crowding_pressure
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
     }
 }
 

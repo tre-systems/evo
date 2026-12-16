@@ -25,17 +25,11 @@ if ! rustup show | grep -q "$TOOLCHAIN"; then
     rustup toolchain install "$TOOLCHAIN"
 fi
 
-# Check if wasm-pack is installed
-if ! command -v wasm-pack &> /dev/null; then
-    echo "📦 Installing wasm-pack..."
-    cargo install wasm-pack
-fi
-
 # Add WASM target
 echo "🎯 Adding WASM target..."
 rustup target add wasm32-unknown-unknown
 
-# Install npm dependencies
+# Install npm dependencies (includes the pinned wasm-pack devDependency)
 echo "📦 Installing npm dependencies..."
 npm install
 

@@ -61,7 +61,7 @@ digraph SimulationTick {
       color="#f2cf78", fillcolor="#fffaf0", style="rounded,filled", penwidth=1.8, margin=22
     ];
     R1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>store_previous_positions</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">snapshot for interpolation</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
-    R2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>rebuild grid + neighbour cache</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">one serial pass: cell&#8594;entities + hot-field snapshot</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
+    R2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>rebuild grid + neighbour cache</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">one serial pass: SoA cache + counting-sort grid</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
     R1 -> R2;
   }
 
@@ -77,7 +77,7 @@ digraph SimulationTick {
       labelloc=t, labeljust=l,
       color="#b8e5c8", fillcolor="#f4fbf6", style="rounded,filled", penwidth=1.8, margin=22
     ];
-    P1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>process_entities_parallel</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">par_bridge over the ECS query</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    P1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>process_entities_parallel</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">rayon par_chunks over SoA cache</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     P2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>EntityContext</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">per-entity working state</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     P3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>System pipeline</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">movement → interaction → energy → reproduction</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     P4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>EntityUpdate</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">pos · vel · energy · size · reproduce? · eaten?</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];

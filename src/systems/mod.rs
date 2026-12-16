@@ -14,11 +14,12 @@ use crate::genes::Genes;
 use crate::simulation::food::FoodField;
 use crate::simulation::FastRng;
 use hecs::Entity;
-use std::collections::HashMap;
 
-/// A read-only snapshot of a neighbour's hot fields, captured once per tick so
-/// the per-entity compute reads contiguous cached data instead of doing
-/// scattered `world.get` lookups. Keyed by entity in [`NeighborCache`].
+/// Dense slot index into [`NeighborCache`] (4 bytes, zero hashing).
+pub type NeighborId = u32;
+
+/// A read-only snapshot of a neighbour's hot fields, used by unit tests when
+/// populating [`NeighborCache`] directly.
 pub struct NeighborSnapshot {
     pub pos: Position,
     pub genes: Genes,
@@ -27,8 +28,85 @@ pub struct NeighborSnapshot {
     pub velocity: Velocity,
 }
 
-/// Per-tick neighbour data, rebuilt each tick alongside the spatial grid.
-pub type NeighborCache = HashMap<Entity, NeighborSnapshot>;
+/// Per-tick Structure-of-Arrays (SoA) neighbour cache, rebuilt each tick
+/// alongside the spatial grid so hot-loop reads hit flat contiguous slices
+/// instead of scattered `world.get` or `HashMap` lookups.
+#[derive(Default)]
+pub struct NeighborCache {
+    pub entities: Vec<Entity>,
+    pub entity_bits: Vec<u64>,
+    pub pos_x: Vec<f32>,
+    pub pos_y: Vec<f32>,
+    pub vel_x: Vec<f32>,
+    pub vel_y: Vec<f32>,
+    pub energy_current: Vec<f32>,
+    pub energy_max: Vec<f32>,
+    pub size_radius: Vec<f32>,
+    pub genes: Vec<Genes>,
+}
+
+impl NeighborCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.entities.clear();
+        self.entity_bits.clear();
+        self.pos_x.clear();
+        self.pos_y.clear();
+        self.vel_x.clear();
+        self.vel_y.clear();
+        self.energy_current.clear();
+        self.energy_max.clear();
+        self.size_radius.clear();
+        self.genes.clear();
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entities.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    pub fn push(
+        &mut self,
+        entity: Entity,
+        pos: &Position,
+        genes: &Genes,
+        energy: &Energy,
+        size: &Size,
+        velocity: &Velocity,
+    ) -> NeighborId {
+        let id = self.entities.len() as NeighborId;
+        self.entities.push(entity);
+        self.entity_bits.push(entity.to_bits().get());
+        self.pos_x.push(pos.x);
+        self.pos_y.push(pos.y);
+        self.vel_x.push(velocity.x);
+        self.vel_y.push(velocity.y);
+        self.energy_current.push(energy.current);
+        self.energy_max.push(energy.max);
+        self.size_radius.push(size.radius);
+        self.genes.push(genes.clone());
+        id
+    }
+
+    pub fn insert(&mut self, entity: Entity, snap: NeighborSnapshot) -> NeighborId {
+        self.push(
+            entity,
+            &snap.pos,
+            &snap.genes,
+            &snap.energy,
+            &snap.size,
+            &snap.velocity,
+        )
+    }
+}
 
 /// Per-entity working state shared by every system during the compute phase.
 /// Systems read the immutable inputs and mutate the `new_*` fields in turn; the
@@ -37,7 +115,7 @@ pub struct EntityContext<'a> {
     pub genes: &'a Genes,
     pub pos: &'a Position,
     pub size: &'a Size,
-    pub nearby_entities: &'a [Entity],
+    pub nearby_entities: &'a [NeighborId],
     pub cache: &'a NeighborCache,
     /// Global particle-life interaction matrix, indexed `[self_sector][other_sector]`.
     pub particle_matrix: &'a [[f32; 6]; 6],
