@@ -5,7 +5,6 @@ use crate::simulation::food::{FoodField, FoodFieldConfig};
 use crate::simulation::FastRng;
 use crate::systems::{NeighborCache, NeighborSnapshot};
 use hecs::World;
-use rand::rng;
 use rand::SeedableRng;
 
 /// Zero matrix = no particle-life force; the movement tests exercise other behaviour.
@@ -34,7 +33,7 @@ fn empty_food() -> FoodField {
 #[test]
 fn test_movement_system_update_movement() {
     let system = MovementSystem;
-    let mut rng = rng();
+    let mut rng = FastRng::seed_from_u64(101);
     let genes = Genes::new_random(&mut rng);
     let mut new_pos = Position { x: 0.0, y: 0.0 };
     let mut new_velocity = Velocity { x: 0.0, y: 0.0 };
@@ -158,7 +157,7 @@ fn test_edge_repulsion_moves_organism_inward_same_tick() {
 #[test]
 fn test_movement_system_with_target() {
     let system = MovementSystem;
-    let mut rng = rng();
+    let mut rng = FastRng::seed_from_u64(102);
     let genes = Genes::new_random(&mut rng);
     let mut new_pos = Position { x: 0.0, y: 0.0 };
     let mut new_velocity = Velocity { x: 0.0, y: 0.0 };
@@ -221,6 +220,7 @@ fn test_movement_drift_analysis() {
     let config = SimulationConfig::default();
     let movement_system = MovementSystem;
     let mut world = World::new();
+    let mut det_rng = FastRng::seed_from_u64(103);
 
     // Test 1: Check if initial velocity has any bias
     let _entity = world.spawn((
@@ -231,7 +231,7 @@ fn test_movement_drift_analysis() {
             max: 100.0,
         },
         Size { radius: 5.0 },
-        Genes::new_random(&mut rng()),
+        Genes::new_random(&mut det_rng),
         Color {
             r: 1.0,
             g: 0.0,
@@ -245,7 +245,7 @@ fn test_movement_drift_analysis() {
 
     // Run movement update with no nearby entities
     movement_system.update_movement(MovementUpdateParams {
-        genes: &Genes::new_random(&mut rng()),
+        genes: &Genes::new_random(&mut det_rng),
         size: &Size { radius: 5.0 },
         new_pos: &mut pos,
         new_velocity: &mut velocity,
@@ -340,7 +340,7 @@ fn test_velocity_distribution_analysis() {
                 max: 100.0,
             },
             Size { radius: 5.0 },
-            Genes::new_random(&mut rng()),
+            Genes::new_random(&mut det_rng),
             Color {
                 r: 1.0,
                 g: 0.0,
@@ -352,8 +352,9 @@ fn test_velocity_distribution_analysis() {
         let mut velocity = Velocity { x: 0.0, y: 0.0 };
         let mut energy = 100.0;
 
+        let step_genes = Genes::new_random(&mut det_rng);
         movement_system.update_movement(MovementUpdateParams {
-            genes: &Genes::new_random(&mut rng()),
+            genes: &step_genes,
             size: &Size { radius: 5.0 },
             new_pos: &mut pos,
             new_velocity: &mut velocity,
@@ -411,39 +412,28 @@ fn test_movement_target_bias() {
     let config = SimulationConfig::default();
     let movement_system = MovementSystem;
     let mut world = World::new();
+    let mut det_rng = FastRng::seed_from_u64(42);
 
-    // Create some target entities in different quadrants
+    // Place four identical, edible targets symmetrically in all four quadrants
+    // so only the target-preference order determines pursuit (no quadrant bias).
+    let mut prey_genes = Genes::new_random(&mut det_rng);
+    prey_genes.movement.speed = 1.0;
     let targets = [
-        (
-            Position { x: 20.0, y: 20.0 },
-            Size { radius: 5.0 },
-            Genes::new_random(&mut rng()),
-        ),
-        (
-            Position { x: -20.0, y: 20.0 },
-            Size { radius: 5.0 },
-            Genes::new_random(&mut rng()),
-        ),
-        (
-            Position { x: 20.0, y: -20.0 },
-            Size { radius: 5.0 },
-            Genes::new_random(&mut rng()),
-        ),
-        (
-            Position { x: -20.0, y: -20.0 },
-            Size { radius: 5.0 },
-            Genes::new_random(&mut rng()),
-        ),
+        Position { x: 20.0, y: 20.0 },
+        Position { x: -20.0, y: 20.0 },
+        Position { x: 20.0, y: -20.0 },
+        Position { x: -20.0, y: -20.0 },
     ];
 
     let mut cache = NeighborCache::new();
     let target_entities: Vec<_> = targets
         .iter()
-        .map(|(pos, size, genes)| {
+        .map(|pos| {
+            let size = Size { radius: 2.0 };
             let entity = world.spawn((
                 pos.clone(),
                 size.clone(),
-                genes.clone(),
+                prey_genes.clone(),
                 Energy {
                     current: 50.0,
                     max: 100.0,
@@ -453,26 +443,30 @@ fn test_movement_target_bias() {
                 entity,
                 NeighborSnapshot {
                     pos: pos.clone(),
-                    genes: genes.clone(),
+                    genes: prey_genes.clone(),
                     energy: Energy {
                         current: 50.0,
                         max: 100.0,
                     },
-                    size: size.clone(),
+                    size,
                     velocity: Velocity { x: 0.0, y: 0.0 },
                 },
             )
         })
         .collect();
 
-    // Test movement towards targets from center
+    let mut predator_genes = Genes::new_random(&mut det_rng);
+    predator_genes.movement.speed = 4.0;
+    predator_genes.movement.sense_radius = 60.0;
+    predator_genes.behavior.movement_style.style = MovementType::Predatory;
+
     let mut pos = Position { x: 0.0, y: 0.0 };
     let mut velocity = Velocity { x: 0.0, y: 0.0 };
     let mut energy = 100.0;
 
     movement_system.update_movement(MovementUpdateParams {
-        genes: &Genes::new_random(&mut rng()),
-        size: &Size { radius: 5.0 },
+        genes: &predator_genes,
+        size: &Size { radius: 6.0 },
         new_pos: &mut pos,
         new_velocity: &mut velocity,
         new_energy: &mut energy,
@@ -486,26 +480,13 @@ fn test_movement_target_bias() {
         rng: &mut FastRng::seed_from_u64(0),
     });
 
-    println!(
-        "Movement towards targets - Final velocity: ({}, {})",
-        velocity.x, velocity.y
-    );
-
-    // The velocity should generally point towards one of the targets
-    // but we want to check if there's a systematic bias towards top-left
-    let distance_to_top_left = ((velocity.x + 20.0).powi(2) + (velocity.y + 20.0).powi(2)).sqrt();
-    let distance_to_top_right = ((velocity.x - 20.0).powi(2) + (velocity.y + 20.0).powi(2)).sqrt();
-    let distance_to_bottom_left =
-        ((velocity.x + 20.0).powi(2) + (velocity.y - 20.0).powi(2)).sqrt();
-    let distance_to_bottom_right =
-        ((velocity.x - 20.0).powi(2) + (velocity.y - 20.0).powi(2)).sqrt();
-
-    println!(
-        "Distances to quadrants - TL: {:.1}, TR: {:.1}, BL: {:.1}, BR: {:.1}",
-        distance_to_top_left,
-        distance_to_top_right,
-        distance_to_bottom_left,
-        distance_to_bottom_right
+    assert!(velocity.x.is_finite() && velocity.y.is_finite());
+    // Must actively steer toward the first-chosen equal-preference target (+20, +20).
+    assert!(
+        velocity.x > 0.0 && velocity.y > 0.0,
+        "expected pursuit toward target (+20, +20), got ({:.3}, {:.3})",
+        velocity.x,
+        velocity.y
     );
 }
 
@@ -513,23 +494,7 @@ fn test_movement_target_bias() {
 fn test_long_term_drift_simulation() {
     let config = SimulationConfig::default();
     let movement_system = MovementSystem;
-    let mut world = World::new();
-
-    let _entity = world.spawn((
-        Position { x: 0.0, y: 0.0 },
-        Velocity { x: 0.0, y: 0.0 },
-        Energy {
-            current: 100.0,
-            max: 100.0,
-        },
-        Size { radius: 5.0 },
-        Genes::new_random(&mut rng()),
-        Color {
-            r: 1.0,
-            g: 0.0,
-            b: 0.0,
-        },
-    ));
+    let mut det_rng = FastRng::seed_from_u64(8);
 
     let mut pos = Position { x: 0.0, y: 0.0 };
     let mut velocity = Velocity { x: 0.0, y: 0.0 };
@@ -538,19 +503,17 @@ fn test_long_term_drift_simulation() {
     let mut total_x_movement = 0.0;
     let mut total_y_movement = 0.0;
 
-    let mut det_rng = FastRng::seed_from_u64(8);
-
-    // Simulate many movement steps
-    for step in 0..100 {
+    for _ in 0..100 {
         let old_pos = pos.clone();
+        let genes = Genes::new_random(&mut det_rng);
 
         movement_system.update_movement(MovementUpdateParams {
-            genes: &Genes::new_random(&mut rng()),
+            genes: &genes,
             size: &Size { radius: 5.0 },
             new_pos: &mut pos,
             new_velocity: &mut velocity,
             new_energy: &mut energy,
-            pos: &old_pos.clone(),
+            pos: &old_pos,
             nearby_entities: &[],
             cache: &NeighborCache::new(),
             particle_matrix: &TEST_MATRIX,
@@ -560,36 +523,19 @@ fn test_long_term_drift_simulation() {
             rng: &mut det_rng,
         });
 
-        // Handle boundaries
         movement_system.handle_boundaries(&mut pos, &mut velocity, 100.0, &config);
 
+        assert!(pos.x.is_finite() && pos.y.is_finite());
+        assert!(pos.x.abs() <= 50.0 && pos.y.abs() <= 50.0);
         total_x_movement += pos.x - old_pos.x;
         total_y_movement += pos.y - old_pos.y;
-
-        if step % 20 == 0 {
-            println!(
-                "Step {} - Position: ({:.1}, {:.1}), Velocity: ({:.2}, {:.2})",
-                step, pos.x, pos.y, velocity.x, velocity.y
-            );
-        }
     }
 
-    println!(
-        "Total movement over 100 steps: ({:.1}, {:.1})",
-        total_x_movement, total_y_movement
-    );
-
-    // Check for systematic drift
     let drift_magnitude = (total_x_movement.powi(2) + total_y_movement.powi(2)).sqrt();
-    println!("Drift magnitude: {:.1}", drift_magnitude);
-
-    // If there's significant drift, it should be detected
-    if drift_magnitude > 50.0 {
-        println!(
-            "WARNING: Significant drift detected! Direction: ({:.1}, {:.1})",
-            total_x_movement, total_y_movement
-        );
-    }
+    assert!(
+        drift_magnitude < 50.0,
+        "unexpected systematic drift over 100 steps: {drift_magnitude:.1} ({total_x_movement:.1}, {total_y_movement:.1})"
+    );
 }
 
 #[test]
@@ -628,6 +574,7 @@ fn test_world_coordinate_system() {
 #[test]
 fn test_entity_position_distribution() {
     let mut world = World::new();
+    let mut det_rng = FastRng::seed_from_u64(104);
 
     // Create entities in a grid pattern to test distribution
     let grid_size = 10;
@@ -647,7 +594,7 @@ fn test_entity_position_distribution() {
                     max: 100.0,
                 },
                 Size { radius: 5.0 },
-                Genes::new_random(&mut rng()),
+                Genes::new_random(&mut det_rng),
                 Color {
                     r: 1.0,
                     g: 0.0,
@@ -692,10 +639,9 @@ fn test_entity_position_distribution() {
 
 #[test]
 fn test_random_number_bias() {
-    use rand::rng;
     use rand::Rng;
 
-    let mut rng = rng();
+    let mut rng = FastRng::seed_from_u64(1337);
     let mut x_values = Vec::new();
     let mut y_values = Vec::new();
 

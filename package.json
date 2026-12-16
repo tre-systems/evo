@@ -10,12 +10,13 @@
     "deploy": "npm run build && wrangler pages deploy web --project-name evo",
     "diagrams": "node scripts/render-diagrams.mjs",
     "check:diagrams": "node scripts/check-diagrams.mjs",
+    "test:smoke": "node scripts/smoke-test.mjs",
     "setup": "./scripts/setup.sh",
     "prepare": "husky"
   },
   "devDependencies": {
     "husky": "^9.1.7",
-    "wasm-pack": "^0.15.0",
+    "playwright-core": "^1.66.0",
     "wrangler": "^4.143.0"
   },
   "overrides": {

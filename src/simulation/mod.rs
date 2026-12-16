@@ -12,7 +12,6 @@ use crate::systems::{
 use hecs::*;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
 
 pub mod food;
 pub mod rng;
@@ -75,7 +74,9 @@ pub struct Simulation {
     step: u32,
     grid: SpatialGrid,
     neighbor_cache: NeighborCache,
-    previous_positions: HashMap<Entity, Position>, // For smooth interpolation
+    /// Dense slot-indexed previous positions `(entity_bits, x, y)` keyed by
+    /// `entity.id()` for GPU interpolation (zero hashing).
+    previous_positions: Vec<(u64, f32, f32)>,
     config: SimulationConfig,
     seed: u64,
     /// Global particle-life interaction matrix (see `generate_particle_matrix`).
@@ -145,7 +146,7 @@ impl Simulation {
             step: 0,
             grid,
             neighbor_cache: NeighborCache::new(),
-            previous_positions: HashMap::new(),
+            previous_positions: Vec::new(),
             config,
             seed,
             particle_matrix: generate_particle_matrix(seed),
@@ -419,9 +420,12 @@ impl Simulation {
     }
 
     fn store_previous_positions(&mut self) {
-        self.previous_positions.clear();
         for (entity, pos) in self.world.query::<(Entity, &Position)>().iter() {
-            self.previous_positions.insert(entity, pos.clone());
+            let idx = entity.id() as usize;
+            if idx >= self.previous_positions.len() {
+                self.previous_positions.resize(idx + 1, (0, 0.0, 0.0));
+            }
+            self.previous_positions[idx] = (entity.to_bits().get(), pos.x, pos.y);
         }
     }
 
@@ -671,9 +675,17 @@ impl Simulation {
         // per-entity RNG keyed by id, reproducible across runs.
         updates.sort_by_key(|u| u.entity.to_bits());
 
-        // Entities eaten by a predator this tick are removed. Collect them first
-        // so they are neither updated in place nor allowed to reproduce.
-        let eaten: HashSet<Entity> = updates.iter().filter_map(|u| u.eaten_entity).collect();
+        // Entities eaten by a predator this tick are removed. Collect and sort
+        // them once so membership checks use binary search and despawn runs in
+        // canonical id order with zero HashSet allocation.
+        let mut eaten: Vec<Entity> = updates.iter().filter_map(|u| u.eaten_entity).collect();
+        eaten.sort_unstable_by_key(|e| e.to_bits());
+        eaten.dedup();
+        let is_eaten = |entity: Entity| {
+            eaten
+                .binary_search_by_key(&entity.to_bits(), |e| e.to_bits())
+                .is_ok()
+        };
 
         // Collect deaths and queue offspring (read-only over self and the world).
         let mut dead: Vec<Entity> = Vec::new();
@@ -682,7 +694,7 @@ impl Simulation {
             if update.energy.current <= 0.0 {
                 dead.push(update.entity);
             } else if update.should_reproduce
-                && !eaten.contains(&update.entity)
+                && !is_eaten(update.entity)
                 && baseline < max_population
             {
                 // Genes never change for a living entity, so its current genes in
@@ -706,24 +718,22 @@ impl Simulation {
             }
         }
 
-        // Apply each survivor's new state in place — no despawn/respawn churn.
-        // Genes, color, and movement style never change for an existing entity, so
-        // only the mutable components are written. Eaten entities are skipped here
-        // and despawned below.
-        let updated: HashMap<Entity, &EntityUpdate> = updates
-            .iter()
-            .filter(|u| u.energy.current > 0.0 && !eaten.contains(&u.entity))
-            .map(|u| (u.entity, u))
-            .collect();
-        for (entity, pos, velocity, energy, size) in
-            self.world
-                .query_mut::<(Entity, &mut Position, &mut Velocity, &mut Energy, &mut Size)>()
-        {
-            if let Some(u) = updated.get(&entity) {
-                pos.clone_from(&u.pos);
-                velocity.clone_from(&u.velocity);
-                energy.clone_from(&u.energy);
-                size.clone_from(&u.size);
+        // Apply each survivor's new state directly in place via hecs O(1)
+        // entity-slot lookup — zero HashMap allocation and no despawn churn.
+        for update in &updates {
+            if update.energy.current <= 0.0 || is_eaten(update.entity) {
+                continue;
+            }
+            if let Ok((pos, velocity, energy, size)) =
+                self.world
+                    .query_one_mut::<(&mut Position, &mut Velocity, &mut Energy, &mut Size)>(
+                        update.entity,
+                    )
+            {
+                pos.clone_from(&update.pos);
+                velocity.clone_from(&update.velocity);
+                energy.clone_from(&update.energy);
+                size.clone_from(&update.size);
             }
         }
 
@@ -732,8 +742,7 @@ impl Simulation {
         // stays deterministic. Grazing here (after the compute) keeps the field
         // fixed for the parallel read and only mutates it in this serial phase.
         for update in &updates {
-            if update.grazed > 0.0 && update.energy.current > 0.0 && !eaten.contains(&update.entity)
-            {
+            if update.grazed > 0.0 && update.energy.current > 0.0 && !is_eaten(update.entity) {
                 self.food_field
                     .graze(update.pos.x, update.pos.y, update.grazed);
             }
@@ -745,9 +754,7 @@ impl Simulation {
         for entity in dead {
             let _ = self.world.despawn(entity);
         }
-        let mut eaten_removal: Vec<Entity> = eaten.iter().copied().collect();
-        eaten_removal.sort_by_key(|e| e.to_bits());
-        for entity in eaten_removal {
+        for entity in eaten {
             let _ = self.world.despawn(entity);
         }
         for bundle in offspring {
@@ -787,7 +794,12 @@ impl Simulation {
             .iter()
             .par_bridge()
             .map(|(entity, pos, size, color, energy, genes)| {
-                let prev_pos = self.previous_positions.get(&entity).unwrap_or(pos);
+                let (prev_x, prev_y) = self
+                    .previous_positions
+                    .get(entity.id() as usize)
+                    .filter(|&&(bits, _, _)| bits == entity.to_bits().get())
+                    .map(|&(_, x, y)| (x, y))
+                    .unwrap_or((pos.x, pos.y));
                 let health = if energy.max > 0.0 {
                     (energy.current / energy.max).clamp(0.0, 1.0)
                 } else {
@@ -799,8 +811,8 @@ impl Simulation {
                 let speed_norm = ((genes.speed() - 0.1) / 6.4).clamp(0.0, 1.0);
                 let sense_norm = ((genes.sense_radius() - 2.0) / 178.0).clamp(0.0, 1.0);
                 (
-                    prev_pos.x,
-                    prev_pos.y,
+                    prev_x,
+                    prev_y,
                     pos.x,
                     pos.y,
                     size.radius,

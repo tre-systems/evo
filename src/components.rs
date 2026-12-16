@@ -233,4 +233,42 @@ mod tests {
         assert_eq!(color.g, color_cloned.g);
         assert_eq!(color.b, color_cloned.b);
     }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_color_from_hsv_bounds_and_roundtrip(
+            h in 0.0f32..1.0f32,
+            s in 0.0f32..=1.0f32,
+            v in 0.0f32..=1.0f32,
+        ) {
+            let c = Color::from_hsv(h, s, v);
+            proptest::prop_assert!(c.r.is_finite() && (0.0..=1.0).contains(&c.r));
+            proptest::prop_assert!(c.g.is_finite() && (0.0..=1.0).contains(&c.g));
+            proptest::prop_assert!(c.b.is_finite() && (0.0..=1.0).contains(&c.b));
+
+            // Standard RGB -> HSV inverse check.
+            let max = c.r.max(c.g).max(c.b);
+            let min = c.r.min(c.g).min(c.b);
+            let delta = max - min;
+            proptest::prop_assert!((max - v).abs() < 1e-4);
+
+            if v > 0.01 {
+                let s_out = delta / max;
+                proptest::prop_assert!((s_out - s).abs() < 1e-4);
+            }
+            if s > 0.01 && v > 0.01 && delta > 1e-5 {
+                let mut h_out = if (max - c.r).abs() < 1e-6 {
+                    ((c.g - c.b) / delta).rem_euclid(6.0) / 6.0
+                } else if (max - c.g).abs() < 1e-6 {
+                    (((c.b - c.r) / delta) + 2.0) / 6.0
+                } else {
+                    (((c.r - c.g) / delta) + 4.0) / 6.0
+                };
+                h_out = h_out.rem_euclid(1.0);
+                let dh = (h_out - h).abs();
+                let circular_dh = dh.min(1.0 - dh);
+                proptest::prop_assert!(circular_dh < 1e-3, "h={h}, h_out={h_out}");
+            }
+        }
+    }
 }

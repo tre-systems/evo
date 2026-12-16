@@ -1,32 +1,20 @@
 use crate::components::{Energy, Position};
 use crate::genes::Genes;
 use hecs::World;
-use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
 
-/// Entity type classification based on dominant traits
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-pub enum EntityType {
-    RedDominant,
-    GreenDominant,
-    BlueDominant,
-    Purple,
-    Mixed,
-}
-
-/// Comprehensive simulation statistics
+/// Population-level summary metrics logged periodically and printed by the
+/// headless CLI runner.
 #[derive(Debug, Clone, Serialize)]
 pub struct SimulationStats {
     pub total_entities: usize,
-    pub entity_counts: HashMap<EntityType, usize>,
     pub average_metrics: EntityMetrics,
     pub population_density: f32,
     pub world_center_drift: (f32, f32),
 }
 
-/// Average metrics across all entities
-#[derive(Debug, Clone, Serialize)]
+/// Average metrics across all entities.
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct EntityMetrics {
     pub average_energy: f32,
     pub average_speed: f32,
@@ -38,145 +26,55 @@ pub struct EntityMetrics {
 
 impl SimulationStats {
     pub fn from_world(world: &World, max_population: f32, entity_scale: f32) -> Self {
-        let total_entities = world.len();
-
-        // Calculate entity type distribution
-        let entity_counts = Self::classify_entities(world);
-
-        // Calculate average metrics
-        let average_metrics = Self::calculate_average_metrics(world, total_entities as usize);
-
-        // Calculate population density
+        let total_entities = world.len() as usize;
         let population_density = total_entities as f32 / (max_population * entity_scale);
 
-        // Calculate world center drift
-        let world_center_drift = Self::calculate_world_center_drift(world, total_entities as usize);
-
-        Self {
-            total_entities: total_entities as usize,
-            entity_counts,
-            average_metrics,
-            population_density,
-            world_center_drift,
-        }
-    }
-
-    fn classify_entities(world: &World) -> HashMap<EntityType, usize> {
-        let mut counts = HashMap::new();
-
-        for genes in world.query::<&Genes>().iter() {
-            let color = genes.get_color();
-            let entity_type = Self::classify_by_color(&color);
-            *counts.entry(entity_type).or_insert(0) += 1;
-        }
-
-        counts
-    }
-
-    fn classify_by_color(color: &crate::components::Color) -> EntityType {
-        let r = color.r;
-        let g = color.g;
-        let b = color.b;
-
-        // Red dominant
-        if r > 0.6 && r > g && r > b {
-            EntityType::RedDominant
-        }
-        // Green dominant
-        else if g > 0.6 && g > r && g > b {
-            EntityType::GreenDominant
-        }
-        // Blue dominant
-        else if b > 0.6 && b > r && b > g {
-            EntityType::BlueDominant
-        }
-        // Purple (high red and blue, low green)
-        else if r > 0.5 && b > 0.5 && g < 0.4 {
-            EntityType::Purple
-        }
-        // Mixed colors
-        else {
-            EntityType::Mixed
-        }
-    }
-
-    fn calculate_average_metrics(world: &World, total_entities: usize) -> EntityMetrics {
         if total_entities == 0 {
-            return EntityMetrics {
-                average_energy: 0.0,
-                average_speed: 0.0,
-                average_size: 0.0,
-                average_reproduction_rate: 0.0,
-                average_sense_radius: 0.0,
-                average_energy_efficiency: 0.0,
+            return Self {
+                total_entities: 0,
+                average_metrics: EntityMetrics::default(),
+                population_density,
+                world_center_drift: (0.0, 0.0),
             };
         }
 
-        let gene_stats = world
-            .query::<&Genes>()
-            .iter()
-            .par_bridge()
-            .fold(
-                || [0.0f32; 5], // [speed, sense, efficiency, repro, size]
-                |mut stats, genes| {
-                    stats[0] += genes.speed();
-                    stats[1] += genes.sense_radius();
-                    stats[2] += genes.energy_efficiency();
-                    stats[3] += genes.reproduction_rate();
-                    stats[4] += genes.size_factor();
-                    stats
-                },
-            )
-            .reduce(
-                || [0.0f32; 5],
-                |mut a, b| {
-                    for i in 0..5 {
-                        a[i] += b[i];
-                    }
-                    a
-                },
-            );
+        let mut energy_sum = 0.0f32;
+        let mut speed_sum = 0.0f32;
+        let mut sense_sum = 0.0f32;
+        let mut efficiency_sum = 0.0f32;
+        let mut repro_sum = 0.0f32;
+        let mut size_sum = 0.0f32;
+        let mut pos_x_sum = 0.0f32;
+        let mut pos_y_sum = 0.0f32;
 
-        let avg_energy = world
-            .query::<&Energy>()
-            .iter()
-            .par_bridge()
-            .map(|energy| energy.current)
-            .sum::<f32>()
-            / total_entities as f32;
+        for (pos, energy, genes) in world.query::<(&Position, &Energy, &Genes)>().iter() {
+            pos_x_sum += pos.x;
+            pos_y_sum += pos.y;
+            energy_sum += energy.current;
+            speed_sum += genes.speed();
+            sense_sum += genes.sense_radius();
+            efficiency_sum += genes.energy_efficiency();
+            repro_sum += genes.reproduction_rate();
+            size_sum += genes.size_factor();
+        }
 
-        EntityMetrics {
-            average_energy: avg_energy,
-            average_speed: gene_stats[0] / total_entities as f32,
-            average_size: gene_stats[4] / total_entities as f32,
-            average_reproduction_rate: gene_stats[3] / total_entities as f32,
-            average_sense_radius: gene_stats[1] / total_entities as f32,
-            average_energy_efficiency: gene_stats[2] / total_entities as f32,
+        let inv = 1.0 / total_entities as f32;
+        Self {
+            total_entities,
+            average_metrics: EntityMetrics {
+                average_energy: energy_sum * inv,
+                average_speed: speed_sum * inv,
+                average_size: size_sum * inv,
+                average_reproduction_rate: repro_sum * inv,
+                average_sense_radius: sense_sum * inv,
+                average_energy_efficiency: efficiency_sum * inv,
+            },
+            population_density,
+            world_center_drift: (pos_x_sum * inv, pos_y_sum * inv),
         }
     }
 
-    fn calculate_world_center_drift(world: &World, total_entities: usize) -> (f32, f32) {
-        if total_entities == 0 {
-            return (0.0, 0.0);
-        }
-
-        let (sum_x, sum_y) = world
-            .query::<&Position>()
-            .iter()
-            .par_bridge()
-            .fold(
-                || (0.0f32, 0.0f32),
-                |(sum_x, sum_y), pos| (sum_x + pos.x, sum_y + pos.y),
-            )
-            .reduce(
-                || (0.0f32, 0.0f32),
-                |(sum_x, sum_y), (x, y)| (sum_x + x, sum_y + y),
-            );
-
-        (sum_x / total_entities as f32, sum_y / total_entities as f32)
-    }
-
-    /// Format detailed metrics for analysis
+    /// Format detailed metrics for console/headless output.
     pub fn format_detailed(&self, step: u32) -> String {
         format!(
             "Step {}: Total={}, Density={:.3}, AvgEnergy={:.1}, AvgSpeed={:.2}, AvgSense={:.1}, AvgEfficiency={:.2}, AvgRepro={:.3}, AvgSize={:.2}, Drift=({:.1}, {:.1})",

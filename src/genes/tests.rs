@@ -286,3 +286,39 @@ fn test_genes_clone() {
     assert_eq!(original.reproduction.rate, cloned.reproduction.rate);
     assert_eq!(original.appearance.hue, cloned.appearance.hue);
 }
+
+proptest::proptest! {
+    #[test]
+    fn prop_genes_mutate_respects_all_trait_bounds(
+        init_seed in proptest::prelude::any::<u64>(),
+        mut_seed in proptest::prelude::any::<u64>(),
+        generations in 1usize..=8,
+    ) {
+        use crate::simulation::FastRng;
+        use rand::SeedableRng;
+
+        let mut init_rng = FastRng::seed_from_u64(init_seed);
+        let mut mut_rng = FastRng::seed_from_u64(mut_seed);
+        let mut genes = Genes::new_random(&mut init_rng);
+
+        for _ in 0..generations {
+            genes = genes.mutate(&mut mut_rng);
+            proptest::prop_assert!((0.1..=6.5).contains(&genes.movement.speed));
+            proptest::prop_assert!((2.0..=180.0).contains(&genes.movement.sense_radius));
+            proptest::prop_assert!((0.2..=4.0).contains(&genes.energy.efficiency));
+            proptest::prop_assert!((0.02..=3.0).contains(&genes.energy.loss_rate));
+            proptest::prop_assert!((0.1..=5.0).contains(&genes.energy.gain_rate));
+            proptest::prop_assert!((0.1..=3.5).contains(&genes.energy.size_factor));
+            proptest::prop_assert!((0.0001..=0.25).contains(&genes.reproduction.rate));
+            proptest::prop_assert!((0.001..=0.25).contains(&genes.reproduction.mutation_rate));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.appearance.hue));
+            proptest::prop_assert!((0.1..=1.0).contains(&genes.appearance.saturation));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.behavior.movement_style.flocking_strength));
+            proptest::prop_assert!((2.0..=30.0).contains(&genes.behavior.movement_style.separation_distance));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.behavior.movement_style.alignment_strength));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.behavior.movement_style.cohesion_strength));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.behavior.gene_preference_strength));
+            proptest::prop_assert!((0.0..=1.0).contains(&genes.behavior.social_tendency));
+        }
+    }
+}

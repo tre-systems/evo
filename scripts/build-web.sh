@@ -25,10 +25,10 @@ patch_file() {
 echo "🧹 Cleaning previous build..."
 rm -rf pkg/ web/pkg/
 
-# Build WASM package via the single pinned wasm-pack in package.json.
+# Build WASM package via the single pinned wasm-pack runner (scripts/wasm-pack.mjs).
 echo "🔨 Building WASM package..."
 export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
-npx --no-install wasm-pack build --target web --out-dir pkg
+node scripts/wasm-pack.mjs build --target web --out-dir pkg
 echo "✅ WASM package built successfully!"
 
 # Patch pkg/ once before copying to web/pkg/ so web/ inherits every rewrite.

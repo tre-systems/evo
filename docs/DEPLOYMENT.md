@@ -43,8 +43,8 @@ npm run dev
 *Note: This uses `wrangler pages dev`, which serves `web/` on port 8788 and respects the `_headers` file (so `SharedArrayBuffer` and threads work).*
 
 Pages uses `web/404.html` for unknown paths and missing assets. Run
-`node scripts/check-routing.mjs` against the local server to check the homepage,
-isolation headers, WASM file and 404 responses. Pass an origin as the first
+`node scripts/check-routing.mjs` and `npm run test:smoke` against the local server to check the homepage,
+isolation headers, WASM file, 404 responses, and browser boot. Pass an origin as the first
 argument to check a deployed site.
 
 ## Critical Configuration: SharedArrayBuffer

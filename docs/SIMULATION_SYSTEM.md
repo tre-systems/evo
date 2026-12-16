@@ -83,4 +83,4 @@ Movement and interaction both need each creature's nearby neighbours. These come
 
 ## Statistics
 
-Each `get_stats()` reports the population count, a per-colour classification, average genetic metrics (speed, size, efficiency, reproduction rate, sense radius), population density, and world-centre drift, serialized to JS. The current frontend doesn't surface these (see [BACKLOG.md](../BACKLOG.md) — "Trim unused stats").
+`SimulationStats::from_world` ([src/stats/mod.rs](../src/stats/mod.rs)) computes a single-pass summary of the world — population count, average genetic metrics (speed, size, efficiency, reproduction rate, sense radius), population density, and world-centre drift — used for periodic console logging and the headless CLI runner (`examples/headless.rs`). The browser UI stays full-bleed without an always-on stats HUD.

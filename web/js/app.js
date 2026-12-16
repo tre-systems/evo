@@ -316,6 +316,7 @@ class EvolutionApp {
       this.applyVisualParams(); // push the cinematic defaults into the renderer
       this.armAudioAutostart(); // sound is on by default; starts on first gesture
       this.startRenderLoop();
+      document.body.dataset.evoReady = "1";
     } catch (error) {
       console.error("Failed to initialize:", error);
       const message = error instanceof Error ? error.message : String(error);
@@ -332,8 +333,16 @@ class EvolutionApp {
   }
 
   setupEventListeners() {
-    // Control panel: a ⚙ handle toggles it (tap) and drags it (press + move),
-    // matching the galacto sandbox. The dragged position persists across loads.
+    const panelControls = this.setupPanelControls();
+    this.setupActionButtons();
+    this.setupSliders();
+    this.setupKeyboardShortcuts(panelControls);
+    this.setupCanvasCamera();
+  }
+
+  // Control panel: a ⚙ handle toggles it (tap) and drags it (press + move),
+  // matching the galacto sandbox. The dragged position persists across loads.
+  setupPanelControls() {
     const panel = document.getElementById("controls");
     const handle = document.getElementById("controls-toggle");
     const setCollapsed = (collapsed) => {
@@ -359,6 +368,12 @@ class EvolutionApp {
         Math.max(4, Math.min(parseFloat(panel.style.top), window.innerHeight - r.height - 4))
       );
     };
+    const toggle = () => {
+      setCollapsed(!panel.classList.contains("collapsed"));
+      clampIntoView();
+    };
+    const collapse = () => setCollapsed(true);
+
     try {
       const saved = JSON.parse(localStorage.getItem("evo-panel-pos-v2") || "null");
       if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
@@ -366,6 +381,7 @@ class EvolutionApp {
         clampIntoView();
       }
     } catch {}
+
     let startX, startY, baseLeft, baseTop, dragging = false, moved = false;
     handle.addEventListener("pointerdown", (e) => {
       dragging = true;
@@ -411,14 +427,16 @@ class EvolutionApp {
         moved = false;
         return;
       }
-      setCollapsed(!panel.classList.contains("collapsed"));
-      clampIntoView();
+      toggle();
     });
 
-    document.getElementById("reset").addEventListener("click", () => this.reset());
+    return { toggle, collapse };
+  }
 
-    // Instant actions — immediate, visible effect on the population without
-    // touching the (deliberately gradual) ecosystem balance.
+  // Instant actions — immediate, visible effect on the population without
+  // touching the (deliberately gradual) ecosystem balance.
+  setupActionButtons() {
+    document.getElementById("reset").addEventListener("click", () => this.reset());
     document.getElementById("cull").addEventListener("click", () => {
       this.simulation.cull(0.5);
       this.lastRenderedStep = -1; // force a repack so the change shows at once
@@ -434,18 +452,16 @@ class EvolutionApp {
     if (soundBtn) {
       soundBtn.addEventListener("click", () => this.toggleSound());
     }
+  }
 
-    // Parameter sliders (table-driven — see SLIDERS) plus the sim-speed control.
-    this.setupSliders();
-
-    // Keyboard shortcuts (ignored while editing controls)
+  // Keyboard shortcuts (ignored while editing controls).
+  setupKeyboardShortcuts({ toggle, collapse }) {
     document.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT") return;
       if (e.key === "h" || e.key === "H") {
-        setCollapsed(!panel.classList.contains("collapsed"));
-        clampIntoView();
+        toggle();
       } else if (e.key === "Escape") {
-        setCollapsed(true);
+        collapse();
       } else if (e.key === "r" || e.key === "R") {
         this.reset();
       } else if (e.key === "f" || e.key === "F") {
@@ -460,8 +476,10 @@ class EvolutionApp {
         if (this.audio) this.audio.adjustVolume(-0.05);
       }
     });
+  }
 
-    // Mouse Controls (Zoom and Pan)
+  // Mouse controls: wheel zooms, drag pans, and a click (no drag) drops food.
+  setupCanvasCamera() {
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       const zoomSpeed = 0.001;
@@ -470,8 +488,6 @@ class EvolutionApp {
       this.cameraTarget.zoom = this.camera.zoom; // manual zoom: no tween lag
     });
 
-    // Left button: a click (no drag) drops food at the cursor; a drag pans.
-    // The down position + a small movement threshold tell them apart.
     this.canvas.addEventListener("mousedown", (e) => {
       if (e.button === 0) {
         this.camera.isPanning = true;
@@ -484,25 +500,24 @@ class EvolutionApp {
     });
 
     window.addEventListener("mousemove", (e) => {
-      if (this.camera.isPanning) {
-        if (
-          !this.camera.moved &&
-          Math.hypot(e.clientX - this.camera.downX, e.clientY - this.camera.downY) > 4
-        ) {
-          this.camera.moved = true;
-        }
-        const dx = (e.clientX - this.camera.lastMouseX) / (this.canvas.width / 2);
-        const dy = (e.clientY - this.camera.lastMouseY) / (this.canvas.height / 2);
-
-        this.camera.x += dx / this.camera.zoom;
-        this.camera.y -= dy / this.camera.zoom;
-        // Manual pan is 1:1, so keep the tween target in lockstep.
-        this.cameraTarget.x = this.camera.x;
-        this.cameraTarget.y = this.camera.y;
-
-        this.camera.lastMouseX = e.clientX;
-        this.camera.lastMouseY = e.clientY;
+      if (!this.camera.isPanning) return;
+      if (
+        !this.camera.moved &&
+        Math.hypot(e.clientX - this.camera.downX, e.clientY - this.camera.downY) > 4
+      ) {
+        this.camera.moved = true;
       }
+      const dx = (e.clientX - this.camera.lastMouseX) / (this.canvas.width / 2);
+      const dy = (e.clientY - this.camera.lastMouseY) / (this.canvas.height / 2);
+
+      this.camera.x += dx / this.camera.zoom;
+      this.camera.y -= dy / this.camera.zoom;
+      // Manual pan is 1:1, so keep the tween target in lockstep.
+      this.cameraTarget.x = this.camera.x;
+      this.cameraTarget.y = this.camera.y;
+
+      this.camera.lastMouseX = e.clientX;
+      this.camera.lastMouseY = e.clientY;
     });
 
     window.addEventListener("mouseup", (e) => {

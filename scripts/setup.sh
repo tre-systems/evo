@@ -29,7 +29,7 @@ fi
 echo "🎯 Adding WASM target..."
 rustup target add wasm32-unknown-unknown
 
-# Install npm dependencies (includes the pinned wasm-pack devDependency)
+# Install npm dependencies
 echo "📦 Installing npm dependencies..."
 npm install
 

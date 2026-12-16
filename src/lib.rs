@@ -131,21 +131,6 @@ impl WebSimulation {
         (self.effect_buffer.len() / FLOATS_PER_EFFECT) as u32
     }
 
-    pub fn get_stats(&self) -> JsValue {
-        let config = self.simulation.config();
-        let stats = stats::SimulationStats::from_world(
-            self.simulation.world(),
-            config.population.max_population as f32,
-            config.population.entity_scale,
-        );
-        serde_wasm_bindgen::to_value(&stats).unwrap_or_else(|e| {
-            web_sys::console::error_1(&JsValue::from_str(&format!(
-                "get_stats serialization failed: {e}"
-            )));
-            JsValue::NULL
-        })
-    }
-
     pub fn get_world_size(&self) -> f32 {
         self.simulation.world_size()
     }

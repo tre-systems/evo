@@ -45,22 +45,22 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 
 ## Code Map
 
-- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`, `update`, the `update_*_buffer`/`*_count` trio for entities/food/effects, `get_stats`, `get_world_size`, `get_view_focus`, `get_step`, `update_param`, and the `cull`/`bloom`/`bloom_at` user actions) and the `WebGpuRenderer` facade in `src/web/webgpu.rs` (`create`, `render`, `resize`, `set_visual_params`, `set_color_mode`).
+- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`, `update`, the `update_*_buffer`/`*_count` trio for entities/food/effects, `audio_features`, `get_world_size`, `get_view_focus`, `get_step`, `update_param`, and the `cull`/`bloom`/`bloom_at`/`drop_food` user actions) and the `WebGpuRenderer` facade in `src/web/webgpu.rs` (`create`, `render`, `resize`, `set_visual_params`, `set_color_mode`).
 - Tick orchestrator: `src/simulation/mod.rs`.
 - Components: `src/components.rs`.
 - Genes (generation, mutation, similarity, predation preference): `src/genes/mod.rs`.
-- Systems: `src/systems/movement/`, `src/systems/interaction/` (predation), `src/systems/energy.rs`, `src/systems/reproduction.rs`.
-- Neighbour lookups: `src/spatial_grid.rs` (HashMap spatial hash), with a per-tick `NeighborCache` snapshot in `src/systems/mod.rs`.
+- Systems: `src/systems/movement/` (`mod.rs`, `neighbors.rs`, `forces.rs`), `src/systems/interaction/` (predation), `src/systems/energy/`, `src/systems/reproduction/`.
+- Neighbour lookups: `src/spatial_grid.rs` (dense counting-sort fixed grid), with a per-tick SoA `NeighborCache` snapshot in `src/systems/mod.rs`.
 - Config / tunable parameters: `src/config/mod.rs`.
-- Stats serialized to JS: `src/stats/mod.rs`.
-- Renderer + shaders: `src/web/webgpu.rs` + `src/web/postprocess.rs` (bloom/post-process), `src/shader.wgsl` + `src/post.wgsl`.
+- Stats for logging and headless runs: `src/stats/mod.rs`.
+- Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (bloom/post-process), `src/shader.wgsl` + `src/post.wgsl`.
 - Frontend: `web/index.html`, `web/js/app.js`.
 
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite.
-- Some legacy "tests" are non-asserting diagnostic harnesses (drift/clustering analysis); prefer real assertions for new tests. See BACKLOG.
+- `cargo test` runs the full suite (including seeded drift/bias assertions, golden seed determinism checks, and `proptest` property tests).
+- `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`).
 
 ## Commits
 

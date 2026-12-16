@@ -29,12 +29,12 @@ src/
 ├── simulation/         # Per-tick orchestrator (the read → compute → apply loop) + the drifting food field (food.rs)
 ├── spatial_grid.rs     # Dense counting-sort fixed grid for neighbour queries
 ├── systems/            # movement/ (mod, neighbors, forces), interaction/ (predation), energy, reproduction
-├── stats/              # Population statistics, serialized to JS
-├── web/                # WebGPU renderer + bloom post-process (wasm32-only)
+├── stats/              # Population statistics for logging and headless metrics
+├── web/                # WebGPU renderer + bloom post-process (wasm32-only deps)
 ├── shader.wgsl         # Particle shader: vertex (interpolation + camera) + fragment (additive glow)
 └── post.wgsl           # Bloom: bright-pass → Gaussian blur → tonemapped composite
 web/                    # Static frontend (index.html, css/style.css, js/app.js, _headers) — the deploy root
-scripts/                # build-web.sh (npm wasm-pack + cache-busting), setup.sh
+scripts/                # build-web.sh, wasm-pack.mjs (pinned binary runner), check-routing.mjs, smoke-test.mjs, setup.sh
 examples/               # headless.rs — fixed-seed CLI timing and stats runner
 benches/                # simulation.rs — Criterion benchmarks over the per-tick hot loop
 ```
@@ -69,7 +69,7 @@ The simulation is built from a small set of recurring patterns. Naming them once
 
 **Zero-copy render buffer.** Instead of per-creature draw calls, entities are packed into one flat `[f32]` (12 floats each) exposed to JS by raw pointer; the renderer reads it as instance data for a single instanced draw, and the shader does interpolation and the camera transform on the GPU (see Rendering Pipeline).
 
-**Snapshot for interpolation.** Each tick snapshots positions into `previous_positions` (keyed by entity) before moving entities, so the renderer can interpolate between the last two sim states — decoupling visual smoothness from tick rate. Because entities are updated in place, their ids are stable across ticks, so the snapshot matches the live entities and the interpolation is active.
+**Snapshot for interpolation.** Each tick snapshots positions into a flat entity-id-indexed `previous_positions` vector (generation-checked against `Entity::to_bits()`) before moving entities, so the renderer can interpolate between the last two sim states with zero per-tick `HashMap` churn — decoupling visual smoothness from tick rate. Because entities are updated in place, their ids are stable across ticks, so the snapshot matches the live entities and the interpolation is active.
 
 **Graceful-skip error handling.** Component reads in the hot path use `if let Ok(...)` and silently skip entities that vanished mid-tick; despawns discard their `Result` (`let _ =`); the FFI boundary uses `Result`/`map_err`; other fallbacks use `unwrap_or(default)`. There are no `panic!`/`unwrap`/`expect` in non-test code.
 
@@ -84,7 +84,7 @@ Known consistency gaps and patterns under consideration are tracked in [BACKLOG.
 1. **Snapshot** — store previous positions (used for GPU-side interpolation between sim steps).
 2. **Advance the food field** — drift and regrow the deterministic [food patches](SIMULATION_SYSTEM.md#food-field) (`src/simulation/food.rs`) serially, so the field is fixed for the whole tick and the parallel reads see a stable snapshot.
 3. **Build spatial grid + neighbour cache** — one serial pass over the world populates the SoA `NeighborCache` and rebuilds the counting-sort `SpatialGrid`, so the compute phase reads contiguous flat arrays instead of scattered `world.get` or `HashMap` lookups.
-4. **Compute then apply** — process every living slot in parallel across `rayon` chunks (`par_chunks(64)`, with a serial fast path for ≤128 entities) into a list of `EntityUpdate`s, then apply that list *serially*: write each survivor's `Position`/`Velocity`/`Energy`/`Size` in place (via `query_mut`), deplete the food patches each fed creature grazed, despawn the starved/dead and any eaten prey, and spawn offspring.
+4. **Compute then apply** — process every living slot in parallel across `rayon` chunks (`par_chunks(64)`, with a serial fast path for ≤128 entities) into a list of `EntityUpdate`s, then apply that list *serially*: write each survivor's `Position`/`Velocity`/`Energy`/`Size` in place via O(1) `world.query_one_mut`, deplete the food patches each fed creature grazed, despawn the starved/dead and any eaten prey (sorted/deduped in canonical entity order with zero hash tables), and spawn offspring.
 
 This split exists because hecs mutation (in-place writes and spawn/despawn) is single-threaded. The compute phase is read-only against the world and fans out across cores under `rayon` (movement forces, predation targets, metabolism); each worker produces an `EntityUpdate` rather than touching shared state, and the serial apply step is the only writer. The cardinal rule: **never spawn/despawn or mutate the world from inside a parallel query.** (Neighbour queries and the spatial grid are covered under Patterns above.)
 
@@ -117,12 +117,13 @@ The thread pool is initialised from JS via `wasm-bindgen-rayon`. The atomics-ena
 
 ## Build & Deploy
 
-- `npm run build` → `scripts/build-web.sh`: builds with the pinned `wasm-pack` devDependency (`npx --no-install wasm-pack build --target web`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs in `web/index.html`, `web/js/app.js`, and `web/js/sentry-config.js`.
+- `npm run build` → `scripts/build-web.sh`: builds via `scripts/wasm-pack.mjs` (pinned official `wasm-pack` binary cached under `target/wasm-pack/`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs in `web/index.html`, `web/js/app.js`, and `web/js/sentry-config.js`.
 - `npm run dev` → `wrangler pages dev web` (serves `web/`, honours `_headers`, port 8788).
+- `npm run test:smoke` → `scripts/smoke-test.mjs` (Playwright smoke test verifying cross-origin isolation, canvas render or WebGPU fallback notice, and zero page/request errors).
 - `npm run deploy` → build, then `wrangler pages deploy web --project-name evo`.
-- `cargo run --release --example headless` → native fixed-seed CLI runner for timing and stats.
+- `cargo run --release --example headless` → native fixed-seed CLI runner for timing and stats (renderer dependencies are gated to `wasm32`, keeping native builds fast).
 - `cargo bench` → Criterion benchmarks over `spatial_grid_rebuild`, `neighbor_lookup`, `movement`, `interaction`, and `full_tick`.
-- CI (`.github/workflows/ci-cd.yml`) runs the verification gate on every push/PR and deploys to Cloudflare Pages on push to `main`.
+- CI (`.github/workflows/ci-cd.yml`) runs the verification gate on every push/PR, and on push to `main` builds, runs `check-routing.mjs` + `smoke-test.mjs` against local Wrangler, and deploys to Cloudflare Pages.
 
 `pkg/` and `web/pkg/` are generated and git-ignored. There is no `wrangler.toml`; the Pages project name lives only in the deploy command.
 
