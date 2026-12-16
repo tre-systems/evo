@@ -74,6 +74,48 @@ pub(super) fn apply_solitary_avoidance(
     }
 }
 
+/// Dart away from nearby predators that can eat this creature, creating
+/// bait-ball splits, scatter waves, and dramatic chases.
+pub(super) fn apply_predator_evasion(
+    acc: &NeighborAccumulators,
+    genes: &Genes,
+    new_velocity: &mut Velocity,
+) {
+    let mag_sq = acc.flee_x * acc.flee_x + acc.flee_y * acc.flee_y;
+    if mag_sq <= 1e-6 {
+        return;
+    }
+    let mag = mag_sq.sqrt();
+    let flee_speed = genes.speed() * 0.24 * mag.min(1.2);
+    new_velocity.x += (acc.flee_x / mag) * flee_speed;
+    new_velocity.y += (acc.flee_y / mag) * flee_speed;
+}
+
+/// Divergence-free 2D curl-noise ocean current (zero net drift, sweeping eddies).
+/// Pure function of `(x, y, world_size, flow_phase)` so every tick is deterministic.
+pub fn ocean_current(x: f32, y: f32, world_size: f32, flow_phase: f32) -> (f32, f32) {
+    let inv = std::f32::consts::TAU / world_size.max(1.0);
+    let nx = x * inv;
+    let ny = y * inv;
+    let p1 = flow_phase;
+    let p2 = flow_phase * 0.73 + 1.3;
+    let p3 = flow_phase * 0.51 + 2.7;
+    // Streamfunction ψ = sin(nx + p1) * cos(ny - p2) + 0.45 * sin(2nx - ny + p3);
+    // curl (∂ψ/∂ny, -∂ψ/∂nx) is identically divergence-free.
+    let u = -((nx + p1).sin() * (ny - p2).sin()) - 0.45 * (2.0 * nx - ny + p3).cos();
+    let v = -((nx + p1).cos() * (ny - p2).cos()) - 0.90 * (2.0 * nx - ny + p3).cos();
+    (u, v)
+}
+
+/// Passively advect position along the slow ocean-current eddies (drifting in a
+/// current costs no metabolic energy).
+pub(super) fn advect_by_ocean_current(pos: &mut Position, world_size: f32, flow_phase: f32) {
+    const CURRENT_DRIFT: f32 = 0.14;
+    let (u, v) = ocean_current(pos.x, pos.y, world_size, flow_phase);
+    pos.x += u * CURRENT_DRIFT;
+    pos.y += v * CURRENT_DRIFT;
+}
+
 /// Nudge velocity up the local food gradient so creatures flow toward and
 /// gather at the drifting patches.
 pub(super) fn apply_food_seeking(

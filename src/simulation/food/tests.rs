@@ -151,3 +151,29 @@ fn total_production_is_comparable_to_a_uniform_field() {
         "average production {avg} drifted far from the uniform baseline (~0.9)"
     );
 }
+
+#[test]
+fn carrion_bursts_decay_and_expire() {
+    let mut field = FoodField::new(9, 846.0, test_cfg());
+    let base_count = field.patches().len();
+    field.drop_carrion(50.0, -40.0, 1.0);
+    assert_eq!(field.patches().len(), base_count + 1);
+
+    let initial = field.patches()[base_count].intensity;
+    for step in 1..40 {
+        field.update(9, step);
+    }
+    assert!(
+        field.patches().len() == base_count || field.patches()[base_count].intensity < initial,
+        "carrion should decay without regrowing"
+    );
+
+    for step in 40..400 {
+        field.update(9, step);
+    }
+    assert_eq!(
+        field.patches().len(),
+        base_count,
+        "carrion burst should expire completely once spent"
+    );
+}

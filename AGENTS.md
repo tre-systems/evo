@@ -45,7 +45,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 
 ## Code Map
 
-- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`, `update`, the `update_*_buffer`/`*_count` trio for entities/food/effects, `audio_features`, `get_world_size`, `get_view_focus`, `get_step`, `update_param`, and the `cull`/`bloom`/`bloom_at`/`drop_food` user actions) and the `WebGpuRenderer` facade in `src/web/webgpu.rs` (`create`, `render`, `resize`, `set_visual_params`, `set_color_mode`).
+- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`, `update`, the `update_*_buffer`/`*_count` trio for entities/food/effects, `audio_features`, `get_world_size`, `get_view_focus`, `get_hotspot_focus`, `get_step`, `update_param`, and the `cull`/`bloom`/`bloom_at`/`drop_food` user actions) and the `WebGpuRenderer` facade in `src/web/webgpu.rs` (`create`, `render`, `resize`, `set_visual_params`, `set_color_mode`).
 - Tick orchestrator: `src/simulation/mod.rs`.
 - Components: `src/components.rs`.
 - Genes (generation, mutation, similarity, predation preference): `src/genes/mod.rs`.

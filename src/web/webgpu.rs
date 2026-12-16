@@ -43,7 +43,11 @@ struct SimulationUniforms {
     camera_y: f32,
     creature_scale: f32, // global creature-size multiplier ("Size" slider)
     color_mode: f32,     // trait lens: 0=lineage, 1=speed, 2=health, 3=behaviour
-    padding3: f32,
+    aspect: f32,         // viewport width / height so circles stay round on any screen
+    time: f32,           // elapsed seconds for subtle swimming undulation & food shimmer
+    _pad1: f32,
+    _pad2: f32,
+    _pad3: f32,
 }
 
 #[wasm_bindgen]
@@ -171,7 +175,11 @@ impl WebGpuRenderer {
             camera_y: 0.0,
             creature_scale: 0.2,
             color_mode: 0.0,
-            padding3: 0.0,
+            aspect: width as f32 / height.max(1) as f32,
+            time: 0.0,
+            _pad1: 0.0,
+            _pad2: 0.0,
+            _pad3: 0.0,
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -184,7 +192,7 @@ impl WebGpuRenderer {
             label: Some("Simulation Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -543,12 +551,14 @@ impl WebGpuRenderer {
         camera_zoom: f32,
         camera_x: f32,
         camera_y: f32,
+        time: f32,
     ) {
         if entity_count == 0 {
             return;
         }
 
         // Update uniforms
+        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         let uniforms = SimulationUniforms {
             world_size,
             interpolation_factor,
@@ -557,7 +567,11 @@ impl WebGpuRenderer {
             camera_y,
             creature_scale: self.creature_scale,
             color_mode: self.color_mode,
-            padding3: 0.0,
+            aspect,
+            time,
+            _pad1: 0.0,
+            _pad2: 0.0,
+            _pad3: 0.0,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));

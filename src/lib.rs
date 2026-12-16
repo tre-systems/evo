@@ -143,6 +143,14 @@ impl WebSimulation {
         vec![cx, cy, r]
     }
 
+    /// Active hotspot `[cx, cy, radius]` in world units for the optional
+    /// auto-director camera (`A` key), cycling across dense clusters, hunts,
+    /// and rich feeding patches via `selector`.
+    pub fn get_hotspot_focus(&self, selector: u32) -> Vec<f32> {
+        let (cx, cy, r) = self.simulation.hotspot_focus(selector);
+        vec![cx, cy, r]
+    }
+
     pub fn update_param(&mut self, param: SimParam, value: f32) {
         // Mutate the single config the Simulation owns — no duplicate, no clone.
         {

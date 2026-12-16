@@ -944,8 +944,23 @@ fn test_golden_seed_regression() {
 
     #[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
     {
-        assert_eq!(d1, (138, 3_369_717_123_785_892_809));
-        assert_eq!(b1_100, (89, 8_049_290_877_905_746_429));
-        assert_eq!(b1_400, (488, 7_262_420_443_713_907_195));
+        assert_eq!(d1, (145, 17_702_535_704_612_494_646));
+        assert_eq!(b1_100, (91, 16_988_593_479_822_598_422));
+        assert_eq!(b1_400, (510, 7_810_626_353_691_079_833));
+    }
+}
+
+#[test]
+fn test_hotspot_focus_returns_valid_world_target() {
+    let mut sim = Simulation::new_with_config_seeded(400.0, SimulationConfig::default(), 77);
+    for _ in 0..20 {
+        sim.update();
+    }
+    let half = sim.world_size() * 0.5;
+    for sel in 0..8 {
+        let (cx, cy, r) = sim.hotspot_focus(sel);
+        assert!(cx.is_finite() && cy.is_finite() && r.is_finite());
+        assert!(cx.abs() <= half && cy.abs() <= half);
+        assert!(r > 0.0 && r <= sim.world_size());
     }
 }

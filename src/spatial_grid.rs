@@ -74,6 +74,37 @@ impl SpatialGrid {
         self.staged_entities.clear();
     }
 
+    /// Return up to `k` well-spaced cell centres with the highest entity counts
+    /// (for the auto-director camera to glide between active clusters).
+    pub fn densest_cells(&self, k: usize) -> Vec<(f32, f32, u32)> {
+        let mut ranked: Vec<(u32, usize)> = self
+            .counts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &c)| (c > 0).then_some((c, i)))
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let min_sep_sq = (self.cell_size * 3.0).powi(2);
+        let mut out: Vec<(f32, f32, u32)> = Vec::with_capacity(k);
+        for (count, idx) in ranked {
+            let gx = (idx % self.cols) as i32 + self.min_cell_x;
+            let gy = (idx / self.cols) as i32 + self.min_cell_y;
+            let cx = (gx as f32 + 0.5) * self.cell_size;
+            let cy = (gy as f32 + 0.5) * self.cell_size;
+            if out
+                .iter()
+                .all(|&(ox, oy, _)| (cx - ox).powi(2) + (cy - oy).powi(2) >= min_sep_sq)
+            {
+                out.push((cx, cy, count));
+                if out.len() >= k {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     #[inline]
     pub fn get_cell_coords(&self, x: f32, y: f32) -> (i32, i32) {
         let cell_x = (x / self.cell_size).floor() as i32;

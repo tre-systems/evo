@@ -56,6 +56,7 @@ fn test_movement_system_update_movement() {
         food_field: &empty_food(),
         config: &config,
         world_size: 100.0,
+        flow_phase: 0.0,
         rng: &mut FastRng::seed_from_u64(0),
     });
 
@@ -138,6 +139,7 @@ fn test_edge_repulsion_moves_organism_inward_same_tick() {
         food_field: &food_field,
         config: &config,
         world_size: 100.0,
+        flow_phase: 0.0,
         rng: &mut rng,
     });
 
@@ -207,6 +209,7 @@ fn test_movement_system_with_target() {
         food_field: &empty_food(),
         config: &config,
         world_size: 100.0,
+        flow_phase: 0.0,
         rng: &mut FastRng::seed_from_u64(0),
     });
 
@@ -257,6 +260,7 @@ fn test_movement_drift_analysis() {
         food_field: &empty_food(),
         config: &config,
         world_size: 100.0,
+        flow_phase: 0.0,
         rng: &mut FastRng::seed_from_u64(0),
     });
 
@@ -366,6 +370,7 @@ fn test_velocity_distribution_analysis() {
             food_field: &empty_food(),
             config: &config,
             world_size: 100.0,
+            flow_phase: 0.0,
             rng: &mut det_rng,
         });
 
@@ -477,6 +482,7 @@ fn test_movement_target_bias() {
         food_field: &empty_food(),
         config: &config,
         world_size: 100.0,
+        flow_phase: 0.0,
         rng: &mut FastRng::seed_from_u64(0),
     });
 
@@ -520,6 +526,7 @@ fn test_long_term_drift_simulation() {
             food_field: &empty_food(),
             config: &config,
             world_size: 100.0,
+            flow_phase: 0.0,
             rng: &mut det_rng,
         });
 
@@ -697,4 +704,90 @@ fn test_random_number_bias() {
         "Y std should be around 0.7, got: {}",
         y_std
     );
+}
+
+#[test]
+fn test_prey_evades_close_predator() {
+    let system = MovementSystem;
+    let config = SimulationConfig::default();
+    let mut det_rng = FastRng::seed_from_u64(55);
+    let mut world = World::new();
+
+    let mut prey_genes = Genes::new_random(&mut det_rng);
+    prey_genes.movement.speed = 3.0;
+    prey_genes.movement.sense_radius = 80.0;
+    prey_genes.behavior.movement_style.style = MovementType::Grazing;
+
+    let mut pred_genes = Genes::new_random(&mut det_rng);
+    pred_genes.movement.speed = 4.0;
+    pred_genes.behavior.movement_style.style = MovementType::Predatory;
+
+    let pred_pos = Position { x: 12.0, y: 0.0 };
+    let pred_size = Size { radius: 8.0 };
+    let pred_entity = world.spawn((
+        pred_pos.clone(),
+        pred_size.clone(),
+        pred_genes.clone(),
+        Energy {
+            current: 90.0,
+            max: 100.0,
+        },
+    ));
+    let mut cache = NeighborCache::new();
+    let pred_id = cache.insert(
+        pred_entity,
+        NeighborSnapshot {
+            pos: pred_pos,
+            genes: pred_genes,
+            energy: Energy {
+                current: 90.0,
+                max: 100.0,
+            },
+            size: pred_size,
+            velocity: Velocity { x: 0.0, y: 0.0 },
+        },
+    );
+
+    let mut new_pos = Position { x: 0.0, y: 0.0 };
+    let mut new_velocity = Velocity { x: 0.0, y: 0.0 };
+    let mut new_energy = 80.0;
+    system.update_movement(MovementUpdateParams {
+        genes: &prey_genes,
+        size: &Size { radius: 2.0 },
+        new_pos: &mut new_pos,
+        new_velocity: &mut new_velocity,
+        new_energy: &mut new_energy,
+        pos: &Position { x: 0.0, y: 0.0 },
+        nearby_entities: &[pred_id],
+        cache: &cache,
+        particle_matrix: &TEST_MATRIX,
+        food_field: &empty_food(),
+        config: &config,
+        world_size: 200.0,
+        flow_phase: 0.0,
+        rng: &mut FastRng::seed_from_u64(0),
+    });
+
+    assert!(
+        new_velocity.x < -0.1,
+        "prey should flee away from close predator at +x, got vx={}",
+        new_velocity.x
+    );
+}
+
+#[test]
+fn test_ocean_current_is_divergence_free() {
+    let world_size = 846.0;
+    let eps = 0.05;
+    for (x, y) in [(0.0, 0.0), (120.0, -85.0), (-210.0, 175.0)] {
+        let (u_xp, _) = ocean_current(x + eps, y, world_size, 1.7);
+        let (u_xm, _) = ocean_current(x - eps, y, world_size, 1.7);
+        let (_, v_yp) = ocean_current(x, y + eps, world_size, 1.7);
+        let (_, v_ym) = ocean_current(x, y - eps, world_size, 1.7);
+        let div = (u_xp - u_xm) / (2.0 * eps) + (v_yp - v_ym) / (2.0 * eps);
+        assert!(
+            div.abs() < 1e-3,
+            "ocean current must be divergence-free at ({x}, {y}), got div={div}"
+        );
+    }
 }

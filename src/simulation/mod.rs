@@ -566,6 +566,7 @@ impl Simulation {
             crowding_pressure,
         } = params;
 
+        let flow_phase = ((self.seed & 0xFFFF) as f32 * 0.001) + self.step as f32 * 0.0035;
         let mut ctx = EntityContext {
             genes,
             pos,
@@ -576,6 +577,7 @@ impl Simulation {
             food_field: &self.food_field,
             config: &self.config,
             world_size: self.world_size,
+            flow_phase,
             population_density,
             crowding_pressure,
             energy_max: energy.max,
@@ -748,6 +750,18 @@ impl Simulation {
             }
         }
 
+        // Recycle biomass from fallen large creatures into short-lived scavenging
+        // nutrient puffs (in canonical update order so determinism is preserved).
+        for update in &updates {
+            let died = update.energy.current <= 0.0 || is_eaten(update.entity);
+            if died && update.size.radius >= 3.6 {
+                let richness = (update.size.radius / 5.5).clamp(0.5, 1.3);
+                self.food_field
+                    .drop_carrion(update.pos.x, update.pos.y, richness);
+                break;
+            }
+        }
+
         // Births, deaths, and predation removals are the only structural
         // mutations (serial — hecs). Removal order is canonical so id recycling
         // stays deterministic.
@@ -836,11 +850,14 @@ impl Simulation {
             .patches()
             .iter()
             .map(|p| {
-                let frac = if p.capacity > 0.0 {
+                let raw = if p.capacity > 0.0 {
                     (p.intensity / p.capacity).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
+                // Keep carrion bursts subtle so ambient patches remain the main
+                // visual anchors while fallen biomass reads as soft nutrient wisps.
+                let frac = if p.is_carrion() { raw * 0.42 } else { raw };
                 (p.x, p.y, p.radius, frac)
             })
             .collect()
@@ -890,6 +907,41 @@ impl Simulation {
             * inv;
         let radius = (var.sqrt() * 2.4).clamp(self.world_size * 0.06, self.world_size * 0.5);
         (cx, cy, radius)
+    }
+
+    /// Pick an active focal point `(cx, cy, radius)` for the optional
+    /// nature-documentary auto-camera (`A` key). Combines recent predation
+    /// flashes, rich food/carrion patches, and the densest spatial-grid
+    /// clusters, cycling through them via `selector`.
+    pub fn hotspot_focus(&self, selector: u32) -> (f32, f32, f32) {
+        let mut spots: Vec<(f32, f32, f32)> = Vec::with_capacity(12);
+
+        // 1. Densest live clusters from the already-built spatial grid.
+        for (cx, cy, _) in self.grid.densest_cells(4) {
+            spots.push((cx, cy, self.world_size * 0.16));
+        }
+
+        // 2. Active predation hotspots (most recent kill flashes).
+        for e in self.effects.iter().rev().filter(|e| e.kind < 0.5).take(2) {
+            spots.push((e.x, e.y, self.world_size * 0.13));
+        }
+
+        // 3. Richest food / scavenging patches.
+        let mut rich: Vec<_> = self
+            .food_field
+            .patches()
+            .iter()
+            .filter(|p| p.capacity > 0.0 && p.intensity / p.capacity > 0.45)
+            .collect();
+        rich.sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
+        for p in rich.into_iter().take(2) {
+            spots.push((p.x, p.y, (p.radius * 1.6).max(self.world_size * 0.14)));
+        }
+
+        if spots.is_empty() {
+            return self.view_focus();
+        }
+        spots[(selector as usize) % spots.len()]
     }
 
     /// Compact feature vector for the generative audio, computed in one pass:

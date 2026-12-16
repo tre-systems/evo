@@ -257,19 +257,26 @@ class EvolutionApp {
     this.audioEnabled = true;
     this.lastAudioTime = 0;
 
+    // Curated seed by default; overridden by `?seed=<n>` or the `N` hotkey.
+    this.seed = this.resolveInitialSeed();
+
+    // Optional nature-documentary auto-director camera (toggle with `A`).
+    // Smoothly glides between active clusters, hunts, and feeding patches,
+    // and yields immediately whenever the user pans, zooms, or frames.
+    this.autoCamera = false;
+    this.autoCameraIndex = 0;
+    this.nextAutoCutTime = 0;
+
     // Camera state. The default zoom fills the frame with the settled swarm so
     // the view isn't mostly empty void. `target` is where the camera eases to:
-    // programmatic moves (frame/reset) animate toward it, while manual pan/zoom
-    // snap both `camera` and `target` together so they never fight the tween.
+    // programmatic moves (frame/reset/auto-cam) animate toward it, while manual
+    // pan/zoom snap both `camera` and `target` together so they never fight.
     this.camera = {
-      zoom: 1.5,
+      zoom: 1.65,
       x: 0.0,
       y: 0.0,
-      isPanning: false,
-      lastMouseX: 0,
-      lastMouseY: 0,
     };
-    this.cameraTarget = { zoom: 1.5, x: 0.0, y: 0.0 };
+    this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
 
     this.init();
   }
@@ -464,6 +471,10 @@ class EvolutionApp {
         collapse();
       } else if (e.key === "r" || e.key === "R") {
         this.reset();
+      } else if (e.key === "n" || e.key === "N") {
+        this.newUniverse();
+      } else if (e.key === "a" || e.key === "A") {
+        this.toggleAutoCamera();
       } else if (e.key === "f" || e.key === "F") {
         this.frame();
       } else if (e.key === "m" || e.key === "M") {
@@ -478,54 +489,116 @@ class EvolutionApp {
     });
   }
 
-  // Mouse controls: wheel zooms, drag pans, and a click (no drag) drops food.
+  // Unified pointer + wheel camera controls: wheel or two-finger pinch zooms,
+  // drag pans 1:1 with isotropic aspect correction, tap/click drops food.
   setupCanvasCamera() {
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const zoomSpeed = 0.001;
-      const factor = Math.exp(-e.deltaY * zoomSpeed);
+      this.autoCamera = false;
+      const factor = Math.exp(-e.deltaY * 0.001);
       this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.1), 10.0);
       this.cameraTarget.zoom = this.camera.zoom; // manual zoom: no tween lag
-    });
+    }, { passive: false });
 
-    this.canvas.addEventListener("mousedown", (e) => {
-      if (e.button === 0) {
-        this.camera.isPanning = true;
-        this.camera.lastMouseX = e.clientX;
-        this.camera.lastMouseY = e.clientY;
-        this.camera.downX = e.clientX;
-        this.camera.downY = e.clientY;
-        this.camera.moved = false;
-      }
-    });
+    const pointers = new Map();
+    let downX = 0;
+    let downY = 0;
+    let moved = false;
+    let multiTouch = false;
+    let pinchDist = 0;
+    let pinchMidX = 0;
+    let pinchMidY = 0;
 
-    window.addEventListener("mousemove", (e) => {
-      if (!this.camera.isPanning) return;
-      if (
-        !this.camera.moved &&
-        Math.hypot(e.clientX - this.camera.downX, e.clientY - this.camera.downY) > 4
-      ) {
-        this.camera.moved = true;
-      }
-      const dx = (e.clientX - this.camera.lastMouseX) / (this.canvas.width / 2);
-      const dy = (e.clientY - this.camera.lastMouseY) / (this.canvas.height / 2);
+    const getPinch = () => {
+      const [a, b] = [...pointers.values()];
+      return {
+        dist: Math.hypot(b.x - a.x, b.y - a.y),
+        midX: (a.x + b.x) * 0.5,
+        midY: (a.y + b.y) * 0.5,
+      };
+    };
 
-      this.camera.x += dx / this.camera.zoom;
-      this.camera.y -= dy / this.camera.zoom;
-      // Manual pan is 1:1, so keep the tween target in lockstep.
+    const panByPixels = (dxPx, dyPx) => {
+      const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
+      const ndcDx = dxPx / (rect.width * 0.5);
+      const ndcDy = dyPx / (rect.height * 0.5);
+      this.camera.x += ndcDx / (this.camera.zoom * scaleX);
+      this.camera.y -= ndcDy / (this.camera.zoom * scaleY);
       this.cameraTarget.x = this.camera.x;
       this.cameraTarget.y = this.camera.y;
+    };
 
-      this.camera.lastMouseX = e.clientX;
-      this.camera.lastMouseY = e.clientY;
-    });
-
-    window.addEventListener("mouseup", (e) => {
-      if (e.button === 0 && this.camera.isPanning) {
-        this.camera.isPanning = false;
-        if (!this.camera.moved) this.dropFoodAtScreen(e.clientX, e.clientY);
+    this.canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      this.canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        downX = e.clientX;
+        downY = e.clientY;
+        moved = false;
+        multiTouch = false;
+      } else if (pointers.size === 2) {
+        multiTouch = true;
+        moved = true;
+        this.autoCamera = false;
+        const p = getPinch();
+        pinchDist = p.dist;
+        pinchMidX = p.midX;
+        pinchMidY = p.midY;
       }
     });
+
+    this.canvas.addEventListener("pointermove", (e) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const dxPx = e.clientX - prev.x;
+      const dyPx = e.clientY - prev.y;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+
+      if (pointers.size === 2) {
+        const p = getPinch();
+        if (pinchDist > 4 && p.dist > 4) {
+          const factor = p.dist / pinchDist;
+          this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.1), 10.0);
+          this.cameraTarget.zoom = this.camera.zoom;
+        }
+        panByPixels(p.midX - pinchMidX, p.midY - pinchMidY);
+        pinchDist = p.dist;
+        pinchMidX = p.midX;
+        pinchMidY = p.midY;
+        return;
+      }
+
+      if (pointers.size === 1 && !multiTouch) {
+        if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
+          moved = true;
+          this.autoCamera = false;
+        }
+        if (moved) panByPixels(dxPx, dyPx);
+      }
+    });
+
+    const endPointer = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      const wasSingleTap = pointers.size === 1 && !moved && !multiTouch;
+      pointers.delete(e.pointerId);
+      try {
+        this.canvas.releasePointerCapture(e.pointerId);
+      } catch {}
+      if (pointers.size === 2) {
+        const p = getPinch();
+        pinchDist = p.dist;
+        pinchMidX = p.midX;
+        pinchMidY = p.midY;
+      }
+      if (wasSingleTap && e.type === "pointerup") {
+        this.dropFoodAtScreen(e.clientX, e.clientY);
+      }
+    };
+
+    this.canvas.addEventListener("pointerup", endPointer);
+    this.canvas.addEventListener("pointercancel", endPointer);
   }
 
   // Wire every parameter slider from the SLIDERS table; the sim-speed slider is
@@ -575,28 +648,90 @@ class EvolutionApp {
     });
   }
 
+  // Parse optional `?seed=<n>` URL parameter, falling back to DEFAULT_SEED.
+  resolveInitialSeed() {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("seed");
+      if (raw !== null && /^\d+$/.test(raw.trim())) {
+        const parsed = Number.parseInt(raw.trim(), 10);
+        if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {}
+    return DEFAULT_SEED;
+  }
+
+  // Size the canvas backing buffer for crisp HiDPI / Retina rendering (capped at 2x).
+  sizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.max(1, Math.round(window.innerWidth * dpr));
+    this.canvas.height = Math.max(1, Math.round(window.innerHeight * dpr));
+  }
+
+  // Match the shader's isotropic `aspect_scale()` so pan and click stay 1:1.
+  getAspectScale() {
+    const rect = this.canvas.getBoundingClientRect();
+    const a = rect.width / Math.max(rect.height, 1);
+    return { x: Math.min(1, 1 / a), y: Math.min(1, a), rect };
+  }
+
   // Size the canvas to the window and build a fresh deterministic simulation.
-  // Shared by init() and reset() so construction lives in one place.
+  // Shared by init(), reset(), and newUniverse() so construction lives in one place.
   createSimulation() {
-    this.canvas.width = window.innerWidth;
-    this.canvas.height = window.innerHeight;
-    const worldSize = Math.max(this.canvas.width, this.canvas.height);
-    this.simulation = WebSimulation.with_seed(worldSize, CONFIG_JSON, DEFAULT_SEED);
+    this.sizeCanvas();
+    // Use CSS viewport size for world coordinates so Retina DPR sharpens pixels
+    // without thinning out ecosystem density.
+    const worldSize = Math.max(window.innerWidth, window.innerHeight);
+    this.simulation = WebSimulation.with_seed(worldSize, CONFIG_JSON, this.seed);
     this.lastRenderedStep = -1; // fresh sim — force a repack on the next frame
   }
 
   reset() {
+    this.autoCamera = false;
     this.createSimulation();
     // Ease back to the default framing as the new world spawns and grows.
-    this.cameraTarget = { zoom: 1.5, x: 0.0, y: 0.0 };
+    this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
+  }
+
+  // Roll a brand-new random universe (fresh particle-life physics + lineages)
+  // and reflect it in `?seed=` so memorable worlds can be bookmarked or shared.
+  newUniverse() {
+    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("seed", String(this.seed));
+      window.history.replaceState(null, "", url);
+    } catch {}
+    this.reset();
+  }
+
+  // Toggle the optional nature-documentary auto-director camera (`A` key).
+  toggleAutoCamera() {
+    this.autoCamera = !this.autoCamera;
+    if (this.autoCamera) {
+      this.advanceAutoCamera(performance.now());
+    }
+  }
+
+  advanceAutoCamera(now) {
+    if (!this.simulation) return;
+    const f = this.simulation.get_hotspot_focus(this.autoCameraIndex++);
+    const half = this.simulation.get_world_size() / 2;
+    const r = Math.max(f[2], 1e-3);
+    this.cameraTarget.zoom = Math.min(Math.max((0.72 * half) / r, 1.3), 4.2);
+    this.cameraTarget.x = -f[0] / half;
+    this.cameraTarget.y = f[1] / half;
+    this.nextAutoCutTime = now + 7500;
   }
 
   // Smoothly ease the live camera toward its target each frame. Manual pan/zoom
-  // keep target == camera, so this only animates programmatic moves (frame/reset).
-  updateCamera() {
+  // keep target == camera, so this only animates programmatic moves.
+  updateCamera(currentTime) {
+    if (this.autoCamera && currentTime >= this.nextAutoCutTime) {
+      this.advanceAutoCamera(currentTime);
+    }
     const c = this.camera;
     const t = this.cameraTarget;
-    const k = 0.1;
+    const k = this.autoCamera ? 0.025 : 0.1;
     c.zoom += (t.zoom - c.zoom) * k;
     c.x += (t.x - c.x) * k;
     c.y += (t.y - c.y) * k;
@@ -606,6 +741,7 @@ class EvolutionApp {
   // the view. Animated via the camera tween. Bound to the 'f' key.
   frame() {
     if (!this.simulation) return;
+    this.autoCamera = false;
     const f = this.simulation.get_view_focus(); // [cx, cy, radius] in world units
     const half = this.simulation.get_world_size() / 2;
     const r = Math.max(f[2], 1e-3);
@@ -615,17 +751,17 @@ class EvolutionApp {
     this.cameraTarget.y = f[1] / half;
   }
 
-  // Drop a patch of food at a screen position (a canvas click). Inverts the
-  // shader's world→screen transform (NDC ÷ zoom − camera) × half-world.
+  // Drop a patch of food at a screen position (a canvas tap/click). Inverts the
+  // shader's isotropic world→screen transform.
   dropFoodAtScreen(clientX, clientY) {
     if (!this.simulation) return;
-    const rect = this.canvas.getBoundingClientRect();
+    const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
     const half = this.simulation.get_world_size() / 2;
     const z = this.camera.zoom;
-    const worldX = (ndcX / z - this.camera.x) * half;
-    const worldY = (this.camera.y - ndcY / z) * half;
+    const worldX = (ndcX / (z * scaleX) - this.camera.x) * half;
+    const worldY = (this.camera.y - ndcY / (z * scaleY)) * half;
     this.simulation.drop_food(worldX, worldY);
     if (this.audio && this.audioEnabled) {
       // A note that sounds like where you clicked (pitch by height, pan by side).
@@ -698,8 +834,8 @@ class EvolutionApp {
 
       // Ease the camera toward its target (no-op when they already match), then
       // render.
-      this.updateCamera();
-      this.render();
+      this.updateCamera(currentTime);
+      this.render(currentTime);
 
       // Drive the soundscape from the live sim features (~7x/sec; only when on).
       if (this.audioEnabled && this.audio && currentTime - this.lastAudioTime > 150) {
@@ -714,7 +850,7 @@ class EvolutionApp {
     this.animationId = requestAnimationFrame(animate);
   }
 
-  render() {
+  render(currentTime = performance.now()) {
     if (!this.simulation || !this.renderer) return;
 
     // Repack/upload the instance buffer only when the sim actually ticked. On
@@ -736,7 +872,6 @@ class EvolutionApp {
 
     const worldSize = this.simulation.get_world_size();
     const targetInterval = 1000 / this.targetFPS;
-    const currentTime = performance.now();
     const interpolationFactor = Math.min(1.0, (currentTime - this.lastUpdateTime) / targetInterval);
 
     this.renderer.render(
@@ -750,7 +885,8 @@ class EvolutionApp {
       interpolationFactor,
       this.camera.zoom,
       this.camera.x,
-      this.camera.y
+      this.camera.y,
+      currentTime * 0.001
     );
   }
   showUnsupportedNotice({ title, body, hint, detail = "" }) {
@@ -783,13 +919,12 @@ class EvolutionApp {
 window.addEventListener("load", () => {
   const app = new EvolutionApp();
 
-  // Handle window resize
+  // Handle window resize (preserving HiDPI backing scale)
   window.addEventListener("resize", () => {
-    const canvas = document.getElementById("simulation-canvas");
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    if (!app.canvas) return;
+    app.sizeCanvas();
     if (app.renderer) {
-      app.renderer.resize(canvas.width, canvas.height);
+      app.renderer.resize(app.canvas.width, app.canvas.height);
     }
   });
 });

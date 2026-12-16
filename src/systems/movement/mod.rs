@@ -6,9 +6,11 @@ use crate::config::SimulationConfig;
 use crate::genes::Genes;
 use crate::simulation::FastRng;
 use crate::systems::NeighborId;
+pub use forces::ocean_current;
 use forces::{
-    apply_edge_repulsion, apply_flocking_forces, apply_food_seeking, apply_movement_cost,
-    apply_primary_steering, apply_solitary_avoidance, cap_velocity,
+    advect_by_ocean_current, apply_edge_repulsion, apply_flocking_forces, apply_food_seeking,
+    apply_movement_cost, apply_predator_evasion, apply_primary_steering, apply_solitary_avoidance,
+    cap_velocity,
 };
 use neighbors::accumulate_neighbors;
 
@@ -30,6 +32,7 @@ impl crate::systems::System for MovementSystem {
             food_field: ctx.food_field,
             config: ctx.config,
             world_size: ctx.world_size,
+            flow_phase: ctx.flow_phase,
             rng: &mut ctx.rng,
         });
         self.handle_boundaries(
@@ -54,6 +57,7 @@ pub struct MovementUpdateParams<'a> {
     pub food_field: &'a crate::simulation::food::FoodField,
     pub config: &'a SimulationConfig,
     pub world_size: f32,
+    pub flow_phase: f32,
     pub rng: &'a mut FastRng,
 }
 
@@ -72,6 +76,7 @@ impl MovementSystem {
             food_field,
             config,
             world_size,
+            flow_phase,
             rng,
         } = params;
 
@@ -80,6 +85,7 @@ impl MovementSystem {
         apply_primary_steering(pos, &acc, genes, new_velocity, config, rng);
         apply_flocking_forces(pos, &acc, genes, new_velocity);
         apply_solitary_avoidance(&acc, genes, new_velocity);
+        apply_predator_evasion(&acc, genes, new_velocity);
 
         new_velocity.x += acc.particle_force_x * config.physics.particle_force_scale;
         new_velocity.y += acc.particle_force_y * config.physics.particle_force_scale;
@@ -94,6 +100,7 @@ impl MovementSystem {
 
         new_pos.x += new_velocity.x;
         new_pos.y += new_velocity.y;
+        advect_by_ocean_current(new_pos, world_size, flow_phase);
         validate_position(new_pos);
         apply_movement_cost(new_velocity, new_energy, genes, config);
     }

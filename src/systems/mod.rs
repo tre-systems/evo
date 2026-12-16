@@ -124,6 +124,8 @@ pub struct EntityContext<'a> {
     pub food_field: &'a FoodField,
     pub config: &'a SimulationConfig,
     pub world_size: f32,
+    /// Slowly advancing phase for the deterministic ocean-current flow field.
+    pub flow_phase: f32,
     pub population_density: f32,
     /// Slow-moving (lagged) crowding pressure — the death rate reads this instead
     /// of `population_density` so mortality lags the population (boom/bust). See

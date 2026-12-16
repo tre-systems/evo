@@ -7,8 +7,19 @@ struct SimulationUniforms {
     camera_y: f32,
     creature_scale: f32, // global creature-size multiplier ("Size" slider)
     color_mode: f32,     // trait lens: 0=lineage hue, 1=speed, 2=health, 3=behaviour
-    padding3: f32,
+    aspect: f32,         // viewport width / height for isotropic world projection
+    time: f32,           // elapsed seconds for subtle swimming & food shimmer
+    _pad1: f32,
+    _pad2: f32,
+    _pad3: f32,
 };
+
+// Isotropic NDC scale so circles and teardrops stay round on any aspect ratio
+// (widescreen, square, or portrait mobile).
+fn aspect_scale() -> vec2<f32> {
+    let a = max(uniforms.aspect, 0.001);
+    return vec2<f32>(min(1.0, 1.0 / a), min(1.0, a));
+}
 
 // HSV→RGB for the trait-lens heatmaps.
 fn hsv2rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
@@ -73,12 +84,12 @@ const QUAD_VERTICES: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
 fn vs_main(
     instance: InstanceInput,
     @builtin(vertex_index) vertex_index: u32,
-    @builtin(instance_index) instance_index: u32,
 ) -> VertexOutput {
     var out: VertexOutput;
 
     let quad_pos = QUAD_VERTICES[vertex_index];
-    
+    let ascale = aspect_scale();
+
     // GPU Interpolation
     let prev_pos = instance.prev_curr_pos.xy;
     let curr_pos = instance.prev_curr_pos.zw;
@@ -86,16 +97,16 @@ fn vs_main(
 
     let radius = instance.radius_color.x;
     let world_size = uniforms.world_size;
-    
-    // GPU Coordinate Transformation
-    // World to Screen transformation
+
+    // GPU Coordinate Transformation (world -> isotropic NDC)
     let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
     let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
-    
-    // Apply camera transformation (pan and zoom)
-    let screen_x = (world_to_screen_x + uniforms.camera_x) * uniforms.camera_zoom;
-    let screen_y = (world_to_screen_y + uniforms.camera_y) * uniforms.camera_zoom;
-    let screen_pos = vec2<f32>(screen_x, screen_y);
+
+    // Apply camera transformation (pan and zoom) with isotropic aspect scale
+    let screen_pos = vec2<f32>(
+        world_to_screen_x + uniforms.camera_x,
+        world_to_screen_y + uniforms.camera_y,
+    ) * uniforms.camera_zoom * ascale;
 
     // Restore real size variation: a sqrt mapping spreads the [min,max] radius
     // range across a visible on-screen span so a giant predator dwarfs a runt,
@@ -116,7 +127,15 @@ fn vs_main(
     if (motion_len > 0.001) {
         motion_dir = vec2<f32>(motion.x, -motion.y) / motion_len;
     }
-    let seed = fract(sin(f32(instance_index) * 12.9898 + radius * 37.719) * 43758.5453);
+    // Stable per-genotype visual seed (independent of instance_index so spawns
+    // and despawns never cause 1-frame silhouette jitter).
+    let seed = fract(
+        sin(
+            dot(instance.radius_color.yzw, vec3<f32>(12.9898, 78.233, 37.719))
+                + instance.state.z * 91.7
+                + instance.state.w * 53.3
+        ) * 43758.5453
+    );
 
     // Trait lens: recolour by a chosen trait so selection is visible at a glance.
     // 0 = lineage hue (the genetic colour), 1 = speed gene, 2 = health, 3 = style.
@@ -131,7 +150,7 @@ fn vs_main(
         disp = heat(instance.state.z); // speed gene
     }
 
-    out.position = vec4<f32>(screen_pos + quad_pos * quad_size, 0.0, 1.0);
+    out.position = vec4<f32>(screen_pos + quad_pos * quad_size * ascale, 0.0, 1.0);
     out.color = disp;
     out.uv = quad_pos;  // -1 to 1 range
     out.motion_shape = vec4<f32>(motion_dir, clamp(motion_len * 0.4, 0.0, 1.0), seed);
@@ -183,15 +202,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         spike_amp = 0.06;
     }
 
-    // Teardrop: taper toward the front so a moving creature leads with a head.
+    // Teardrop + gentle swimming undulation along the body axis so moving
+    // creatures subtly wiggle as they propel themselves.
+    let swim_phase = uniforms.time * (1.8 + speed_gene * 2.8 + motion * 2.5) + seed * 6.28318;
+    let tail_wave = sin(swim_phase - along * 4.5) * 0.065 * motion * smoothstep(0.2, -0.7, along);
     let taper = 1.0 - 0.35 * smoothstep(0.0, 0.9, along) * streamline;
     let eff_width = max(width * taper, 0.22);
-    let shaped = vec2<f32>(along, across / eff_width);
+    let shaped = vec2<f32>(along, (across + tail_wave) / eff_width);
 
     let angle = atan2(shaped.y, shaped.x);
+    let breathe = uniforms.time * (1.1 + speed_gene * 1.4);
     let wobble =
-        sin(angle * spike_freq + seed * 6.28318) * spike_amp +
-        sin(angle * (spike_freq + 2.0) - seed * 9.1) * spike_amp * 0.5;
+        sin(angle * spike_freq + seed * 6.28318 + breathe) * spike_amp +
+        sin(angle * (spike_freq + 2.0) - seed * 9.1 - breathe * 0.7) * spike_amp * 0.5;
     // Start spiky shapes from a smaller base so their points fit the quad.
     let base = 0.92 - spike_amp;
     let dist = length(shaped) / max(0.6, base + wobble);
@@ -256,27 +279,28 @@ fn food_vs(
     var out: FoodVertexOutput;
 
     let quad_pos = QUAD_VERTICES[vertex_index];
+    let ascale = aspect_scale();
     let world_pos = instance.data.xy;
     let radius = instance.data.z;
     let world_size = uniforms.world_size;
 
     let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
     let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
-    let screen_x = (world_to_screen_x + uniforms.camera_x) * uniforms.camera_zoom;
-    let screen_y = (world_to_screen_y + uniforms.camera_y) * uniforms.camera_zoom;
-    let screen_pos = vec2<f32>(screen_x, screen_y);
+    let screen_pos = vec2<f32>(
+        world_to_screen_x + uniforms.camera_x,
+        world_to_screen_y + uniforms.camera_y,
+    ) * uniforms.camera_zoom * ascale;
 
     // Shrink the rendered radius as a patch is grazed down (data.w = intensity
     // fraction), so consumed food visibly shrinks rather than only dimming.
     let screen_radius =
         radius / world_size * 2.0 * uniforms.camera_zoom * (0.4 + 0.6 * instance.data.w);
 
-    out.position = vec4<f32>(screen_pos + quad_pos * screen_radius, 0.0, 1.0);
+    out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
     out.uv = quad_pos;
     out.intensity = instance.data.w;
-    // A per-patch seed (from its world position) so each field wobbles its own
-    // way instead of every patch being an identical disc.
-    out.seed = fract(sin(dot(world_pos, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    // Stable per-patch seed from initial radius so drifting patches never jump.
+    out.seed = fract(sin(radius * 37.719 + instance.data.w * 0.01) * 43758.5453);
     return out;
 }
 
@@ -284,16 +308,18 @@ fn food_vs(
 fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
     let intensity = in.intensity; // 0..1 fraction of the patch's capacity
     let angle = atan2(in.uv.y, in.uv.x);
-    // Low-frequency organic wobble so the field reads as a living nutrient bloom
-    // (algae/coral) rather than a perfect circle. Unique per patch via `seed`.
+    let t = uniforms.time * 0.42;
+    // Low-frequency organic wobble + gentle plankton shimmer so the field reads
+    // as a living bioluminescent nutrient bloom rather than a static disc.
     let wobble =
-        sin(angle * 3.0 + in.seed * 6.28318) * 0.06 +
-        sin(angle * 5.0 - in.seed * 11.0) * 0.035;
+        sin(angle * 3.0 + in.seed * 6.28318 + t) * 0.065 +
+        sin(angle * 5.0 - in.seed * 11.0 - t * 0.7) * 0.035;
     let dist = length(in.uv) / (1.0 + wobble);
 
     let glow = max(0.0, 1.0 - dist);
     let soft = glow * glow;       // broad soft halo
     let core = pow(glow, 4.0);    // tight inner core that blooms when rich
+    let shimmer = 0.93 + 0.07 * sin(uniforms.time * 1.15 + in.seed * 6.28318 + dist * 3.0);
 
     // Lush patches glow warm green-gold; grazed-out ones cool to a faint teal, so
     // a glance tells you which fields are feeding the swarm and which are spent.
@@ -305,7 +331,7 @@ fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
     // fades overall — you can watch food being eaten and dropped food vanish. A
     // full patch's core still pushes past the bloom threshold (a luminous
     // feeding ground); a depleted one cools and dims to almost nothing.
-    let field = (soft * 0.5 + core * 1.05) * intensity;
+    let field = (soft * 0.5 + core * 1.05) * intensity * shimmer;
     let rgb = tint * field;
 
     return vec4<f32>(rgb, soft);
@@ -342,6 +368,7 @@ fn effect_vs(
     var out: EffectVertexOutput;
 
     let quad_pos = QUAD_VERTICES[vertex_index];
+    let ascale = aspect_scale();
     let world_pos = instance.a.xy;
     let base_radius = instance.a.z;
     // Interpolate life between ticks for a smooth 60fps expansion.
@@ -350,13 +377,14 @@ fn effect_vs(
 
     let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
     let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
-    let screen_x = (world_to_screen_x + uniforms.camera_x) * uniforms.camera_zoom;
-    let screen_y = (world_to_screen_y + uniforms.camera_y) * uniforms.camera_zoom;
-    let screen_pos = vec2<f32>(screen_x, screen_y);
+    let screen_pos = vec2<f32>(
+        world_to_screen_x + uniforms.camera_x,
+        world_to_screen_y + uniforms.camera_y,
+    ) * uniforms.camera_zoom * ascale;
 
     let screen_radius = base_radius / world_size * 2.0 * uniforms.camera_zoom;
 
-    out.position = vec4<f32>(screen_pos + quad_pos * screen_radius, 0.0, 1.0);
+    out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
     out.uv = quad_pos;
     out.life = life;
     out.kind = instance.b.y;

@@ -18,6 +18,8 @@ pub(super) struct NeighborAccumulators {
     pub separation_y: f32,
     pub avoidance_x: f32,
     pub avoidance_y: f32,
+    pub flee_x: f32,
+    pub flee_y: f32,
     pub particle_force_x: f32,
     pub particle_force_y: f32,
 }
@@ -67,9 +69,8 @@ pub(super) fn accumulate_neighbors(
             acc.particle_force_x += (dx / distance) * strength;
             acc.particle_force_y += (dy / distance) * strength;
 
-            // 2. Movement Targets (Predatory/Grazing logic). Use this
-            // creature's real size so "what I chase" matches "what I can eat"
-            // in the interaction system.
+            // 2. Movement Targets (Predatory pursuit + prey evasion). Use real
+            // sizes so "who I chase / who I flee" matches `InteractionSystem`.
             let n_size = Size { radius: n_radius };
             if n_energy > 0.0 && genes.can_eat(n_genes, &n_size, size) {
                 let preference = genes.get_predation_preference(n_genes);
@@ -78,6 +79,15 @@ pub(super) fn accumulate_neighbors(
                     acc.target_y = ny;
                     best_preference = preference;
                     acc.found_target = true;
+                }
+            } else if n_energy > 0.0 && n_genes.can_eat(genes, size, &n_size) {
+                // Flee only when a predator actually closes in, so prey graze
+                // calmly until threatened and then scatter in crisp bursts.
+                let danger_radius = (interaction_radius * 0.5).min(42.0);
+                if distance < danger_radius {
+                    let urgency = (1.0 - distance / danger_radius).powi(2);
+                    acc.flee_x -= (dx / distance) * urgency;
+                    acc.flee_y -= (dy / distance) * urgency;
                 }
             }
 
