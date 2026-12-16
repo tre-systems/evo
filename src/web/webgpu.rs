@@ -57,6 +57,7 @@ pub struct WebGpuRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     render_pipeline: wgpu::RenderPipeline,
+    mote_pipeline: wgpu::RenderPipeline,
     food_pipeline: wgpu::RenderPipeline,
     effect_pipeline: wgpu::RenderPipeline,
     instance_buffer: wgpu::Buffer,
@@ -287,6 +288,58 @@ impl WebGpuRenderer {
             cache: None,
         });
 
+        // Marine-snow pipeline: zero vertex buffers, drawn purely from
+        // instance_index before food and creatures to make the ocean currents
+        // subtly visible without stealing bloom.
+        let mote_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Mote Pipeline"),
+            layout: Some(&render_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("mote_vs"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("mote_fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         // Food-patch pipeline: same uniforms (world/camera) and additive HDR blend
         // as the creatures, but its own instance layout (one vec4 per patch) and
         // its own dim-teal shader. Drawn into the scene before the particles.
@@ -465,6 +518,7 @@ impl WebGpuRenderer {
             surface,
             config,
             render_pipeline,
+            mote_pipeline,
             food_pipeline,
             effect_pipeline,
             instance_buffer,
@@ -685,7 +739,14 @@ impl WebGpuRenderer {
                 multiview_mask: None,
             });
 
-            // Food patches first, so creatures glow on top of the ambient food.
+            // Subtle deep-sea marine snow first so ocean eddies read quietly
+            // behind the nutrient clouds and creatures.
+            const MOTE_COUNT: u32 = 220;
+            render_pass.set_pipeline(&self.mote_pipeline);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.draw(0..6, 0..MOTE_COUNT);
+
+            // Food patches next, so creatures glow on top of the ambient food.
             if self.num_food > 0 {
                 render_pass.set_pipeline(&self.food_pipeline);
                 render_pass.set_bind_group(0, &self.bind_group, &[]);

@@ -419,3 +419,73 @@ fn effect_fs(in: EffectVertexOutput) -> @location(0) vec4<f32> {
     let rgb = col * intensity * bright;
     return vec4<f32>(rgb, intensity);
 }
+
+// ---------------------------------------------------------------------------
+// Marine snow: subtle bioluminescent plankton motes drawn purely from
+// instance_index (zero vertex buffer) and advected along the same
+// divergence-free curl current as the simulation, making the ocean eddies
+// quietly visible without competing with the creatures or bloom.
+// ---------------------------------------------------------------------------
+
+struct MoteVertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) alpha: f32,
+    @location(2) tint: f32,
+}
+
+@vertex
+fn mote_vs(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+) -> MoteVertexOutput {
+    var out: MoteVertexOutput;
+    let quad_pos = QUAD_VERTICES[vertex_index];
+    let ascale = aspect_scale();
+
+    // Quasirandom R2 distribution across [-0.5, 0.5]^2 so motes space evenly.
+    let idx = f32(instance_index) + 1.0;
+    let bx = fract(idx * 0.7548776662) - 0.5;
+    let by = fract(idx * 0.5698402910) - 0.5;
+    let seed = fract(idx * 0.3819660113);
+    let size_var = fract(idx * 0.6180339887);
+
+    // Local curl-noise current tangent (matches ocean_current in forces.rs).
+    let phase = uniforms.time * 0.10;
+    let nx = bx * 6.2831853;
+    let ny = by * 6.2831853;
+    let u = -(sin(nx + phase) * sin(ny - phase * 0.73 - 1.3))
+        - 0.45 * cos(2.0 * nx - ny + phase * 0.51 + 2.7);
+    let v = -(cos(nx + phase) * cos(ny - phase * 0.73 - 1.3))
+        - 0.90 * cos(2.0 * nx - ny + phase * 0.51 + 2.7);
+
+    // Smooth lifecycle fade so motes glide along the eddy and dissolve with no pop.
+    let cycle = fract(uniforms.time * 0.045 + seed);
+    let life_fade = sin(cycle * 3.14159265);
+    let norm_pos = vec2<f32>(bx, by) + vec2<f32>(u, v) * (cycle - 0.5) * 0.14;
+    let world_pos = norm_pos * uniforms.world_size;
+
+    let world_to_screen_x = (world_pos.x + uniforms.world_size * 0.5) / uniforms.world_size * 2.0 - 1.0;
+    let world_to_screen_y = -((world_pos.y + uniforms.world_size * 0.5) / uniforms.world_size * 2.0 - 1.0);
+    let screen_pos = vec2<f32>(
+        world_to_screen_x + uniforms.camera_x,
+        world_to_screen_y + uniforms.camera_y,
+    ) * uniforms.camera_zoom * ascale;
+
+    let screen_radius = (0.0020 + size_var * 0.0024) * uniforms.camera_zoom;
+    let twinkle = 0.75 + 0.25 * sin(uniforms.time * (1.2 + size_var * 1.4) + seed * 6.28318);
+
+    out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
+    out.uv = quad_pos;
+    out.alpha = life_fade * twinkle;
+    out.tint = seed;
+    return out;
+}
+
+@fragment
+fn mote_fs(in: MoteVertexOutput) -> @location(0) vec4<f32> {
+    let soft = pow(max(0.0, 1.0 - length(in.uv)), 2.2);
+    let col = mix(vec3<f32>(0.24, 0.48, 0.80), vec3<f32>(0.24, 0.72, 0.68), in.tint);
+    let intensity = soft * in.alpha * 0.22;
+    return vec4<f32>(col * intensity, intensity);
+}

@@ -243,6 +243,9 @@ class EvolutionApp {
     // interpolates between ticks, so a low sim rate gives smooth, fluid, slow
     // motion (and far less birth/death flicker) rather than 60 jumps a second.
     this.targetFPS = 30;
+    this.paused = false;
+    this.visualTime = 0;
+    this.lastFrameTime = 0;
 
     // Cosmetic visual params (the Visuals sliders), pushed to the renderer via
     // applyVisualParams(). Defaults match the renderer's built-in cinematic look.
@@ -469,6 +472,9 @@ class EvolutionApp {
         toggle();
       } else if (e.key === "Escape") {
         collapse();
+      } else if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        this.togglePause();
       } else if (e.key === "r" || e.key === "R") {
         this.reset();
       } else if (e.key === "n" || e.key === "N") {
@@ -593,12 +599,19 @@ class EvolutionApp {
         pinchMidY = p.midY;
       }
       if (wasSingleTap && e.type === "pointerup") {
-        this.dropFoodAtScreen(e.clientX, e.clientY);
+        if (e.shiftKey) {
+          this.seedLifeAtScreen(e.clientX, e.clientY);
+        } else {
+          this.dropFoodAtScreen(e.clientX, e.clientY);
+        }
       }
     };
 
     this.canvas.addEventListener("pointerup", endPointer);
     this.canvas.addEventListener("pointercancel", endPointer);
+    this.canvas.addEventListener("dblclick", (e) => {
+      this.seedLifeAtScreen(e.clientX, e.clientY);
+    });
   }
 
   // Wire every parameter slider from the SLIDERS table; the sim-speed slider is
@@ -686,10 +699,20 @@ class EvolutionApp {
   }
 
   reset() {
+    this.paused = false;
     this.autoCamera = false;
     this.createSimulation();
     // Ease back to the default framing as the new world spawns and grows.
     this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
+  }
+
+  // Freeze or resume simulation time (Space key). Camera pan/zoom and cursor
+  // actions stay active while paused so you can inspect a moment up close.
+  togglePause() {
+    this.paused = !this.paused;
+    if (!this.paused) {
+      this.lastUpdateTime = performance.now();
+    }
   }
 
   // Roll a brand-new random universe (fresh particle-life physics + lineages)
@@ -751,23 +774,44 @@ class EvolutionApp {
     this.cameraTarget.y = f[1] / half;
   }
 
-  // Drop a patch of food at a screen position (a canvas tap/click). Inverts the
-  // shader's isotropic world→screen transform.
-  dropFoodAtScreen(clientX, clientY) {
-    if (!this.simulation) return;
+  // Convert screen coordinates to world coordinates (inverting shader.wgsl).
+  screenToWorld(clientX, clientY) {
     const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+    const nx = (clientX - rect.left) / rect.width;
+    const ny = (clientY - rect.top) / rect.height;
+    const ndcX = nx * 2 - 1;
+    const ndcY = 1 - ny * 2;
     const half = this.simulation.get_world_size() / 2;
     const z = this.camera.zoom;
-    const worldX = (ndcX / (z * scaleX) - this.camera.x) * half;
-    const worldY = (this.camera.y - ndcY / (z * scaleY)) * half;
+    return {
+      worldX: (ndcX / (z * scaleX) - this.camera.x) * half,
+      worldY: (this.camera.y - ndcY / (z * scaleY)) * half,
+      nx,
+      ny,
+    };
+  }
+
+  // Drop a patch of food at a screen position (a canvas tap/click).
+  dropFoodAtScreen(clientX, clientY) {
+    if (!this.simulation) return;
+    const { worldX, worldY, nx, ny } = this.screenToWorld(clientX, clientY);
     this.simulation.drop_food(worldX, worldY);
     if (this.audio && this.audioEnabled) {
       // A note that sounds like where you clicked (pitch by height, pan by side).
-      this.audio.ping((clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height);
+      this.audio.ping(nx, ny);
     }
     this.lastRenderedStep = -1; // force a repack so the drop shows at once
+  }
+
+  // Seed a burst of fresh creatures at a screen position (Shift+click or dbl-click).
+  seedLifeAtScreen(clientX, clientY) {
+    if (!this.simulation) return;
+    const { worldX, worldY, nx, ny } = this.screenToWorld(clientX, clientY);
+    this.simulation.bloom_at(worldX, worldY, 40);
+    if (this.audio && this.audioEnabled) {
+      this.audio.ping(nx, Math.max(0, ny - 0.15));
+    }
+    this.lastRenderedStep = -1; // force a repack so the burst shows even while paused
   }
 
   // Toggle the generative soundscape (also bound to the M key). The first enable
@@ -825,11 +869,17 @@ class EvolutionApp {
 
   startRenderLoop() {
     const animate = (currentTime) => {
-      // Update simulation at target FPS
-      const targetInterval = 1000 / this.targetFPS;
-      if (currentTime - this.lastUpdateTime >= targetInterval) {
-        this.simulation.update();
-        this.lastUpdateTime = currentTime;
+      const dt = Math.min((currentTime - this.lastFrameTime) * 0.001, 0.1);
+      this.lastFrameTime = currentTime;
+
+      if (!this.paused) {
+        this.visualTime += dt;
+        // Update simulation at target FPS
+        const targetInterval = 1000 / this.targetFPS;
+        if (currentTime - this.lastUpdateTime >= targetInterval) {
+          this.simulation.update();
+          this.lastUpdateTime = currentTime;
+        }
       }
 
       // Ease the camera toward its target (no-op when they already match), then
@@ -846,7 +896,9 @@ class EvolutionApp {
       this.animationId = requestAnimationFrame(animate);
     };
 
-    this.lastUpdateTime = performance.now();
+    const now = performance.now();
+    this.lastUpdateTime = now;
+    this.lastFrameTime = now;
     this.animationId = requestAnimationFrame(animate);
   }
 
@@ -872,7 +924,9 @@ class EvolutionApp {
 
     const worldSize = this.simulation.get_world_size();
     const targetInterval = 1000 / this.targetFPS;
-    const interpolationFactor = Math.min(1.0, (currentTime - this.lastUpdateTime) / targetInterval);
+    const interpolationFactor = this.paused
+      ? 1.0
+      : Math.min(1.0, (currentTime - this.lastUpdateTime) / targetInterval);
 
     this.renderer.render(
       this.entityPtr,
@@ -886,7 +940,7 @@ class EvolutionApp {
       this.camera.zoom,
       this.camera.x,
       this.camera.y,
-      currentTime * 0.001
+      this.visualTime
     );
   }
   showUnsupportedNotice({ title, body, hint, detail = "" }) {
