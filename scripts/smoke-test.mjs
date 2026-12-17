@@ -90,13 +90,21 @@ async function checkPrimaryBoot(browser) {
       .evaluate((el) => el.classList.contains("collapsed") && !el.hidden);
     assert.equal(collapsedInitial, true, "controls panel must start collapsed");
 
-    // Clicking the handle expands controls; Escape collapses them again.
+    // Clicking the handle expands controls; clicking outside collapses them.
     await page.locator("#controls-toggle").click();
     const expanded = await page
       .locator("#controls")
       .evaluate((el) => !el.classList.contains("collapsed"));
     assert.equal(expanded, true, "clicking controls toggle must expand panel");
 
+    await page.mouse.click(40, 40);
+    const collapsedAfterOutside = await page
+      .locator("#controls")
+      .evaluate((el) => el.classList.contains("collapsed"));
+    assert.equal(collapsedAfterOutside, true, "clicking outside controls must collapse panel");
+
+    // Re-expand and verify Escape also collapses the panel.
+    await page.locator("#controls-toggle").click();
     await page.keyboard.press("Escape");
     const collapsedAfterEsc = await page
       .locator("#controls")

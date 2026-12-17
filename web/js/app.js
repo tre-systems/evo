@@ -165,7 +165,7 @@ class EvolutionApp {
     this.setupActionButtons();
     this.setupSliders();
     this.setupKeyboardShortcuts(panelControls);
-    this.setupCanvasCamera();
+    this.setupCanvasCamera(panelControls);
   }
 
   // Control panel: a ⚙ handle toggles it (tap) and drags it (press + move),
@@ -201,6 +201,15 @@ class EvolutionApp {
       clampIntoView();
     };
     const collapse = () => setCollapsed(true);
+    const isOpen = () => !panel.classList.contains("collapsed");
+
+    // Clicking anywhere outside the open panel dismisses it. Using pointerdown
+    // ensures dragging a slider thumb outside the panel never closes it.
+    document.addEventListener("pointerdown", (e) => {
+      if (isOpen() && !panel.contains(e.target)) {
+        collapse();
+      }
+    });
 
     try {
       const saved = JSON.parse(localStorage.getItem("evo-panel-pos-v2") || "null");
@@ -258,7 +267,7 @@ class EvolutionApp {
       toggle();
     });
 
-    return { toggle, collapse };
+    return { toggle, collapse, isOpen };
   }
 
   // Instant actions — immediate, visible effect on the population without
@@ -317,7 +326,7 @@ class EvolutionApp {
 
   // Unified pointer + wheel camera controls: wheel or two-finger pinch zooms,
   // drag pans 1:1 with isotropic aspect correction, tap/click drops food.
-  setupCanvasCamera() {
+  setupCanvasCamera(panelControls) {
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.autoCamera = false;
@@ -331,6 +340,7 @@ class EvolutionApp {
     let downY = 0;
     let moved = false;
     let multiTouch = false;
+    let dismissedPanel = false;
     let pinchDist = 0;
     let pinchMidX = 0;
     let pinchMidY = 0;
@@ -356,6 +366,9 @@ class EvolutionApp {
 
     this.canvas.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      // If the control panel is open, this outside click is dismissing it
+      // rather than dropping food (still allow drag-to-pan).
+      dismissedPanel = panelControls.isOpen();
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
@@ -418,12 +431,15 @@ class EvolutionApp {
         pinchMidX = p.midX;
         pinchMidY = p.midY;
       }
-      if (wasSingleTap && e.type === "pointerup") {
+      if (wasSingleTap && e.type === "pointerup" && !dismissedPanel) {
         if (e.shiftKey) {
           this.seedLifeAtScreen(e.clientX, e.clientY);
         } else {
           this.dropFoodAtScreen(e.clientX, e.clientY);
         }
+      }
+      if (pointers.size === 0) {
+        dismissedPanel = false;
       }
     };
 
