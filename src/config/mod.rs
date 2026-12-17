@@ -210,7 +210,7 @@ impl Default for SimulationConfig {
 
 impl SimulationConfig {
     /// The curated config the web frontend ships. `web/js/app.js` passes an empty
-    /// config string to [`WebSimulation`], which selects this; the live panel then
+    /// config string to [`crate::WebSimulation`], which selects this; the live panel then
     /// tweaks individual parameters on top of it.
     ///
     /// It is deliberately *separate* from [`Default`]: `Default` is tuned for the

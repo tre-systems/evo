@@ -26,8 +26,9 @@ Standard gate — mirrors CI (`.github/workflows/ci-cd.yml`) and the `.husky/pre
 
 ```bash
 cargo fmt --check
-cargo clippy -- -D warnings
+cargo clippy --all-targets -- -D warnings
 cargo test
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
 ```
 

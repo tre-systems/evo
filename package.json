@@ -1,8 +1,14 @@
 {
   "name": "evo-web",
   "version": "1.0.0",
+  "private": true,
   "type": "module",
-  "description": "Evolution Simulation Web Application",
+  "description": "Evo — Artificial Life Simulation (Rust + WebAssembly + WebGPU)",
+  "homepage": "https://evo.tre.systems/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tre-systems/evo.git"
+  },
   "license": "MIT",
   "scripts": {
     "build": "./scripts/build-web.sh",
@@ -17,10 +23,6 @@
   "devDependencies": {
     "husky": "^9.1.7",
     "playwright-core": "^1.66.0",
-    "wrangler": "^4.143.0"
-  },
-  "overrides": {
-    "undici@^7": "7.30.1",
-    "sharp": "0.35.5"
+    "wrangler": "^4.171.1"
   }
 }

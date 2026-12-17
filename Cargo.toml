@@ -2,9 +2,13 @@
 name = "evo"
 version = "0.1.0"
 edition = "2021"
-description = "Browser artificial-life simulation: gene-carrying creatures evolving by natural selection, rendered with WebGPU (Rust + WASM)."
+description = "Browser artificial-life simulation: gene-carrying creatures evolving by natural selection, rendered with WebGPU and a live Web Audio soundscape (Rust + WASM)."
 license = "MIT"
+homepage = "https://evo.tre.systems/"
 repository = "https://github.com/tre-systems/evo"
+readme = "README.md"
+keywords = ["artificial-life", "evolution", "webgpu", "wasm", "ecs"]
+categories = ["simulation", "wasm", "graphics"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ['-O3']

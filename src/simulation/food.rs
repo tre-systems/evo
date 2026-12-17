@@ -14,7 +14,7 @@
 //! to the old uniform `ambient_energy_gain` (see `Simulation::food_field_config`).
 //!
 //! Everything here is a pure function of the run seed + tick (via
-//! [`mix_seed`](super::rng::mix_seed) / [`FastRng`]), so a run still reproduces
+//! [`mix_seed`] / [`FastRng`]), so a run still reproduces
 //! bit-for-bit. The field is updated once per tick in the serial phase and then
 //! read immutably by the parallel per-entity compute.
 
