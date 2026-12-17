@@ -611,6 +611,9 @@ impl WebGpuRenderer {
             return;
         }
 
+        // Update post-process time for the living abyssal backdrop.
+        self.postprocess.set_time(&self.queue, time);
+
         // Update uniforms
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         let uniforms = SimulationUniforms {

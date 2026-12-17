@@ -1,44 +1,31 @@
-// Post-processing: bright-pass + separable Gaussian blur + tonemapped composite.
-// All passes draw a single fullscreen triangle. The scene is rendered to an HDR
-// (rgba16float) target; bloom is computed at reduced resolution and added back.
+// Cinema-grade HDR post-processing (inspired by accreto's bloom + AgX pipeline):
+//   1. Trail fade (decay persisted HDR scene for silky motion ribbons)
+//   2. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2) — crisp core, zero fireflies
+//   3. 9-tap Jimenez radial tent downsample (1/2 → 1/4) + 5-tap bilinear-folded Gaussian H/V
+//   4. 9-tap radial tent downsample (1/4 → 1/8) for airy wide bioluminescent atmosphere
+//   5. Multi-scale bloom combine + living abyssal ocean backdrop + Troy Sobotka AgX Punchy
+//      filmic tonemap + Interleaved Gradient Noise (IGN) dithering.
 
-const THRESHOLD: f32 = 0.42;   // brightness above which a pixel blooms
-
-// Live, user-tunable post params. Bound at group 3 so the same value is shared by
-// the fade and composite passes without colliding with the texture/sampler
-// bindings the blur passes use at groups 0/1. Written from postprocess.rs; see
-// WebGpuRenderer::set_visual_params.
-//   bloom             — bloom add-back strength ("Glow" slider)
-//   trail_persistence — per-frame HDR scene retention ("Trails" slider): higher =
-//                       longer comet tails (the fade pass writes alpha = 1 - this)
-//   exposure          — tonemap exposure ("Brightness" slider)
 struct PostParams {
-    bloom: f32,
-    trail_persistence: f32,
-    exposure: f32,
-    _pad: f32,
+    // a = (bloom_strength, trail_persistence, exposure, time)
+    a: vec4<f32>,
+    // b = (encode_srgb, 0, 0, 0)
+    b: vec4<f32>,
 };
 @group(3) @binding(0) var<uniform> post: PostParams;
-
-// Ambient background depth. Instead of fading to flat #000, the composite adds a
-// faint deep-blue/violet radial glow so the void reads as atmospheric. Kept
-// subtle so it never washes out the creatures or competes with the bloom; the
-// glow is brightest at the centre and falls to a near-black vignette at the
-// corners. These are pre-tonemap HDR intensities.
-const AMBIENT_COLOR: vec3<f32> = vec3<f32>(0.20, 0.11, 0.45); // deep blue-violet
-const AMBIENT_CENTER: f32 = 0.12;   // glow intensity at screen centre
-const AMBIENT_EDGE: f32 = 0.015;    // residual glow at the corners (vignette floor)
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 
-// group 0: the input being sampled (scene or a bloom buffer) + a linear sampler.
+// group 0: primary input texture + linear sampler.
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
-// group 1: the blurred bloom buffer (only used by the composite pass).
-@group(1) @binding(0) var bloom_src: texture_2d<f32>;
+// group 1: 3-tier bloom pyramid textures (composite pass only).
+@group(1) @binding(0) var bloom_half: texture_2d<f32>;
+@group(1) @binding(1) var bloom_quarter: texture_2d<f32>;
+@group(1) @binding(2) var bloom_eighth: texture_2d<f32>;
 
 @vertex
 fn fs_vert(@builtin(vertex_index) vi: u32) -> VsOut {
@@ -54,41 +41,76 @@ fn fs_vert(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
-// Downsample the HDR scene with a 4-tap box (reduces aliasing of thin bright
-// features) and keep only the part above the threshold.
-@fragment
-fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
-    let texel = 1.0 / vec2<f32>(textureDimensions(src));
-    var c = textureSample(src, samp, in.uv + texel * vec2<f32>(-0.5, -0.5)).rgb;
-    c += textureSample(src, samp, in.uv + texel * vec2<f32>(0.5, -0.5)).rgb;
-    c += textureSample(src, samp, in.uv + texel * vec2<f32>(-0.5, 0.5)).rgb;
-    c += textureSample(src, samp, in.uv + texel * vec2<f32>(0.5, 0.5)).rgb;
-    c *= 0.25;
-    let bright = max(c - vec3<f32>(THRESHOLD), vec3<f32>(0.0));
-    return vec4<f32>(bright, 1.0);
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// 9-tap Gaussian along `dir` (one texel step per sample), reading `src`.
-fn gaussian(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
-    let texel = 1.0 / vec2<f32>(textureDimensions(src));
-    var weights = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
-    var result = textureSample(src, samp, uv).rgb * weights[0];
-    for (var i = 1; i < 5; i = i + 1) {
-        let offset = dir * texel * f32(i);
-        result += textureSample(src, samp, uv + offset).rgb * weights[i];
-        result += textureSample(src, samp, uv - offset).rgb * weights[i];
-    }
-    return result;
+fn karis_weight(c: vec3<f32>) -> f32 {
+    return 1.0 / (1.0 + luma(max(c, vec3<f32>(0.0))));
 }
 
-// Trail fade. Drawn fullscreen over the HDR scene with standard alpha blending
-// BEFORE the particles each frame. The alpha multiplies what's already there:
-//   scene_rgb = scene_rgb * (1 - alpha) = scene_rgb * TRAIL_PERSISTENCE
-// so the previous frame decays by TRAIL_PERSISTENCE, leaving glowing trails that
-// the bloom pass then picks up. The colour is black, so only the alpha matters.
+// Trail fade: decay the persisted HDR scene each frame before redrawing life.
 @fragment
 fn fade() -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0, 0.0, 0.0, 1.0 - post.trail_persistence);
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0 - post.a.y);
+}
+
+// 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2).
+@fragment
+fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
+    let d = 1.0 / vec2<f32>(textureDimensions(src));
+    let cc = textureSample(src, samp, in.uv).rgb;
+    let c0 = textureSample(src, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb;
+    let c1 = textureSample(src, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb;
+    let c2 = textureSample(src, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb;
+    let c3 = textureSample(src, samp, in.uv + vec2<f32>(d.x, d.y)).rgb;
+
+    let wc = karis_weight(cc) * 0.40;
+    let w0 = karis_weight(c0) * 0.15;
+    let w1 = karis_weight(c1) * 0.15;
+    let w2 = karis_weight(c2) * 0.15;
+    let w3 = karis_weight(c3) * 0.15;
+    let c = (cc * wc + c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3)
+        / max(wc + w0 + w1 + w2 + w3, 1e-4);
+
+    let y = luma(c);
+    let threshold = 0.55;
+    let knee = 0.28;
+    let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
+    let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
+    return vec4<f32>(c * clamp(contrib, 0.0, 1.8), 1.0);
+}
+
+// 9-tap Jimenez radial tent downsample (smooth circular halo, zero box artifacts).
+@fragment
+fn downsample(in: VsOut) -> @location(0) vec4<f32> {
+    let d = 1.0 / vec2<f32>(textureDimensions(src));
+    let c = textureSample(src, samp, in.uv).rgb * 0.25;
+    let e = (
+        textureSample(src, samp, in.uv + vec2<f32>(-d.x, 0.0)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(d.x, 0.0)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(0.0, -d.y)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(0.0, d.y)).rgb
+    ) * 0.125;
+    let k = (
+        textureSample(src, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb
+        + textureSample(src, samp, in.uv + vec2<f32>(d.x, d.y)).rgb
+    ) * 0.0625;
+    return vec4<f32>(c + e + k, 1.0);
+}
+
+// 5-tap bilinear-folded Gaussian blur (exact 9-tap equivalence in 5 fetches).
+fn gaussian(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(src));
+    let d = dir * texel;
+    var sum = textureSample(src, samp, uv).rgb * 0.22702703;
+    sum += textureSample(src, samp, uv + d * 1.38461538).rgb * 0.31621622;
+    sum += textureSample(src, samp, uv - d * 1.38461538).rgb * 0.31621622;
+    sum += textureSample(src, samp, uv + d * 3.23076923).rgb * 0.07027027;
+    sum += textureSample(src, samp, uv - d * 3.23076923).rgb * 0.07027027;
+    return sum;
 }
 
 @fragment
@@ -101,26 +123,97 @@ fn blur_v(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(gaussian(in.uv, vec2<f32>(0.0, 1.0)), 1.0);
 }
 
-// Add bloom + a subtle ambient background to the HDR scene, tonemap to LDR, and
-// output to the swapchain.
+// Troy Sobotka AgX Punchy filmic tonemap: preserves vivid bioluminescent hues
+// all the way into glowing white-hot cores with velvety abyssal blacks.
+fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
+    let agx_mat = mat3x3<f32>(
+        vec3<f32>(0.84247906, 0.04232824, 0.04237565),
+        vec3<f32>(0.07843360, 0.87846864, 0.07843360),
+        vec3<f32>(0.07922375, 0.07916613, 0.87914297),
+    );
+    let agx_mat_inv = mat3x3<f32>(
+        vec3<f32>(1.19687900, -0.05289685, -0.05297163),
+        vec3<f32>(-0.09802088, 1.15190313, -0.09804345),
+        vec3<f32>(-0.09902974, -0.09896118, 1.15107367),
+    );
+    var v = agx_mat * max(val, vec3<f32>(1e-6));
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    v = clamp(log2(v), vec3<f32>(min_ev), vec3<f32>(max_ev));
+    v = (v - min_ev) / (max_ev - min_ev);
+    v = agx_default_contrast(v);
+    v = agx_mat_inv * v;
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.12));
+    let lum = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
+    v = max(vec3<f32>(lum) + (v - vec3<f32>(lum)) * 1.24, vec3<f32>(0.0));
+    return clamp(pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn ign(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Subtle, slowly drifting deep-ocean caustic glow so the abyss feels alive and
+// liquid without ever competing with the bioluminescent creatures.
+fn abyssal_backdrop(uv: vec2<f32>, t: f32) -> vec3<f32> {
+    let p = uv * 2.0 - 1.0;
+    let r2 = dot(p, p);
+    let w1 = sin(p.x * 2.1 + t * 0.11 + cos(p.y * 1.8 - t * 0.08));
+    let w2 = cos(p.y * 2.6 - t * 0.09 + sin(p.x * 2.3 + t * 0.07));
+    let caustic = 0.5 + 0.5 * (w1 * w2);
+    let center = exp(-r2 * 1.15);
+    let deep_indigo = vec3<f32>(0.004, 0.008, 0.022);
+    let abyss_teal = vec3<f32>(0.003, 0.015, 0.024);
+    let glow = mix(deep_indigo, abyss_teal, caustic) * (0.35 + 0.85 * center);
+    return glow + vec3<f32>(0.001, 0.002, 0.004) * pow(caustic, 3.0) * center;
+}
+
 @fragment
 fn composite(in: VsOut) -> @location(0) vec4<f32> {
     let scene = textureSample(src, samp, in.uv).rgb;
-    let bloom = textureSample(bloom_src, samp, in.uv).rgb;
+    let b_half = textureSample(bloom_half, samp, in.uv).rgb;
+    let b_quarter = textureSample(bloom_quarter, samp, in.uv).rgb;
+    let b_eighth = textureSample(bloom_eighth, samp, in.uv).rgb;
 
-    // Ambient depth: a soft radial glow brightest at the centre, easing to a faint
-    // floor at the corners. `dist` is normalised so the screen centre is 0 and the
-    // corners are ~1 regardless of aspect ratio.
-    let dist = length(in.uv - vec2<f32>(0.5)) / length(vec2<f32>(0.5));
-    let ambient = AMBIENT_COLOR * mix(AMBIENT_CENTER, AMBIENT_EDGE, dist * dist);
+    // 3-tier multi-scale bloom: crisp inner glow + velvety mid-halo + wide airy atmosphere.
+    let bloom = b_half * 0.36 + b_quarter * 0.42 + b_eighth * 0.22;
+    let ambient = abyssal_backdrop(in.uv, post.a.w);
+    var hdr = scene + bloom * (post.a.x * 1.35) + ambient;
 
-    let hdr = scene + bloom * post.bloom + ambient;
-    var mapped = vec3<f32>(1.0) - exp(-hdr * post.exposure);
+    // Gentle deep-water vignette.
+    let centered = in.uv * 2.0 - 1.0;
+    let vig = 1.0 - 0.16 * dot(centered, centered);
+    hdr *= max(vig, 0.72);
 
-    // Gentle vignette draws the eye to the living centre without hiding creatures
-    // near the edges (corners keep ~75% brightness).
-    let vignette = smoothstep(1.3, 0.35, dist);
-    mapped *= mix(0.7, 1.0, vignette);
+    // Subtle local light metering so blinding blooms stay jewel-like without clipping.
+    let surrounds = luma(b_eighth);
+    let exposure = post.a.z * mix(1.38, 1.05, smoothstep(0.10, 2.2, surrounds));
+    var col = agx_tonemap(hdr * exposure);
 
-    return vec4<f32>(mapped, 1.0);
+    let encode_srgb = post.b.x > 0.5;
+    if (encode_srgb) {
+        col = linear_to_srgb(col);
+    }
+    let dither_amp = select(1.0 / 3000.0, 1.0 / 255.0, encode_srgb);
+    col = clamp(col + (ign(in.pos.xy) - 0.5) * dither_amp, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    return vec4<f32>(col, 1.0);
 }

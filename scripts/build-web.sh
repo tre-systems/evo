@@ -55,6 +55,7 @@ cp -r pkg web/pkg
 # Update cache-busting versions in static frontend entry points.
 echo "🔄 Updating cache-busting versions in web/..."
 patch_file "s|from \"\.\./pkg/evo\.js?v=[^\"]*\"|from \"../pkg/evo.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./audio\.js?v=[^\"]*\"|from \"./audio.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html

@@ -157,14 +157,14 @@ fn apply_grazing_behavior(
     rng: &mut FastRng,
 ) {
     let grazing_speed = genes.speed() * 0.45;
-    let angle = rng.random_range(0.0..std::f32::consts::TAU);
     let speed_variation = rng.random_range(0.8..1.2);
+    let angle = smooth_wander_angle(new_velocity, 0.45, rng);
 
     steer_velocity(
         new_velocity,
         angle.cos() * grazing_speed * speed_variation,
         angle.sin() * grazing_speed * speed_variation,
-        0.12,
+        0.16,
     );
     cap_velocity(new_velocity, config);
 }
@@ -197,27 +197,26 @@ fn move_randomly(
 ) {
     let speed_variation = rng.random_range(0.7..1.05);
     let speed = genes.speed() * speed_variation;
-    let (dx, dy) = generate_random_direction(rng);
-    steer_velocity(new_velocity, dx * speed, dy * speed, 0.1);
+    let angle = smooth_wander_angle(new_velocity, 0.65, rng);
+    steer_velocity(new_velocity, angle.cos() * speed, angle.sin() * speed, 0.16);
     cap_velocity(new_velocity, config);
+}
+
+/// Perturb the creature's current heading smoothly (symmetric ±`max_turn` rad)
+/// so swimming traces organic, fluid aquatic arcs instead of sharp zigzags.
+/// Falls back to a uniform random heading when nearly stationary.
+fn smooth_wander_angle(velocity: &Velocity, max_turn: f32, rng: &mut FastRng) -> f32 {
+    if velocity.x * velocity.x + velocity.y * velocity.y > 0.01 {
+        velocity.y.atan2(velocity.x) + rng.random_range(-max_turn..max_turn)
+    } else {
+        rng.random_range(0.0..std::f32::consts::TAU)
+    }
 }
 
 fn steer_velocity(velocity: &mut Velocity, target_x: f32, target_y: f32, responsiveness: f32) {
     let keep = 1.0 - responsiveness;
     velocity.x = velocity.x * keep + target_x * responsiveness;
     velocity.y = velocity.y * keep + target_y * responsiveness;
-}
-
-fn generate_random_direction(rng: &mut FastRng) -> (f32, f32) {
-    loop {
-        let dx = rng.random_range(-1.0f32..1.0);
-        let dy = rng.random_range(-1.0f32..1.0);
-        let length_sq = dx * dx + dy * dy;
-        if length_sq <= 1.0 && length_sq > 0.0 {
-            let length = length_sq.sqrt();
-            return (dx / length, dy / length);
-        }
-    }
 }
 
 pub(super) fn apply_edge_repulsion(

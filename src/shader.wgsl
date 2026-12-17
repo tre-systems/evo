@@ -8,17 +8,38 @@ struct SimulationUniforms {
     creature_scale: f32, // global creature-size multiplier ("Size" slider)
     color_mode: f32,     // trait lens: 0=lineage hue, 1=speed, 2=health, 3=behaviour
     aspect: f32,         // viewport width / height for isotropic world projection
-    time: f32,           // elapsed seconds for subtle swimming & food shimmer
+    time: f32,           // elapsed seconds for organic swimming, tendrils & caustics
     _pad1: f32,
     _pad2: f32,
     _pad3: f32,
 };
 
-// Isotropic NDC scale so circles and teardrops stay round on any aspect ratio
-// (widescreen, square, or portrait mobile).
+// Isotropic NDC scale so circles and anatomies stay proportioned on any screen.
 fn aspect_scale() -> vec2<f32> {
     let a = max(uniforms.aspect, 0.001);
     return vec2<f32>(min(1.0, 1.0 / a), min(1.0, a));
+}
+
+// Lightweight 2D value noise + FBM for swirling bioluminescent plankton clouds.
+fn hash21(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(123.34, 456.21));
+    let r = q + dot(q, q + 45.32);
+    return fract(r.x * r.y);
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm2(p: vec2<f32>) -> f32 {
+    return vnoise(p) * 0.62 + vnoise(p * 2.07 + vec2<f32>(7.3, 13.1)) * 0.38;
 }
 
 // HSV→RGB for the trait-lens heatmaps.
@@ -43,34 +64,30 @@ fn heat(t: f32) -> vec3<f32> {
 
 // Distinct colour per movement style for the "behaviour" lens.
 fn style_color(s: f32) -> vec3<f32> {
-    if (s > 3.5) { return vec3<f32>(0.30, 1.00, 0.45); } // grazing — green
-    if (s > 2.5) { return vec3<f32>(1.00, 0.32, 0.32); } // predatory — red
-    if (s > 1.5) { return vec3<f32>(0.72, 0.42, 1.00); } // solitary — purple
-    if (s > 0.5) { return vec3<f32>(0.34, 0.62, 1.00); } // flocking — blue
-    return vec3<f32>(0.78, 0.78, 0.82);                  // random — grey
+    if (s > 3.5) { return vec3<f32>(0.24, 1.00, 0.56); } // grazing — emerald medusa
+    if (s > 2.5) { return vec3<f32>(1.00, 0.30, 0.36); } // predatory — crimson hunter
+    if (s > 1.5) { return vec3<f32>(0.76, 0.42, 1.00); } // solitary — violet radiolarian
+    if (s > 0.5) { return vec3<f32>(0.30, 0.72, 1.00); } // flocking — electric cyan minnow
+    return vec3<f32>(0.88, 0.84, 0.74);                  // random — warm ivory amoeba
 }
 
 @group(0) @binding(0)
 var<uniform> uniforms: SimulationUniforms;
 
-// Instance data: prev_pos (xy), curr_pos (xy), radius, color (rgb), and per-
-// creature state (health + movement-style id) so the look reflects what the
-// organism is *doing* and how it's faring.
 struct InstanceInput {
     @location(0) prev_curr_pos: vec4<f32>, // xy = prev_pos, zw = curr_pos
-    @location(1) radius_color: vec4<f32>, // x = radius, yzw = color (rgb)
-    @location(2) state: vec4<f32>, // x=health(0..1), y=style id(0..4), z=speed gene(0..1), w=sense gene(0..1)
+    @location(1) radius_color: vec4<f32>,  // x = radius, yzw = color (rgb)
+    @location(2) state: vec4<f32>,         // x=health, y=style id, z=speed gene, w=sense gene
 }
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec3<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) motion_shape: vec4<f32>,
-    @location(3) state: vec4<f32>, // x=health, y=style id, z=speed gene, w=sense gene
+    @location(2) motion_shape: vec4<f32>, // xy=dir, z=motion(0..1), w=stable seed
+    @location(3) state: vec4<f32>,        // x=health, y=style id, z=speed gene, w=sense gene
 }
 
-// Quad vertices (generated in shader)
 const QUAD_VERTICES: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0),
     vec2<f32>(1.0, -1.0),
@@ -90,7 +107,6 @@ fn vs_main(
     let quad_pos = QUAD_VERTICES[vertex_index];
     let ascale = aspect_scale();
 
-    // GPU Interpolation
     let prev_pos = instance.prev_curr_pos.xy;
     let curr_pos = instance.prev_curr_pos.zw;
     let world_pos = mix(prev_pos, curr_pos, uniforms.interpolation_factor);
@@ -98,28 +114,23 @@ fn vs_main(
     let radius = instance.radius_color.x;
     let world_size = uniforms.world_size;
 
-    // GPU Coordinate Transformation (world -> isotropic NDC)
-    let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
-    let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
-
-    // Apply camera transformation (pan and zoom) with isotropic aspect scale
+    let world_to_screen_x = (world_pos.x + world_size * 0.5) / world_size * 2.0 - 1.0;
+    let world_to_screen_y = -((world_pos.y + world_size * 0.5) / world_size * 2.0 - 1.0);
     let screen_pos = vec2<f32>(
         world_to_screen_x + uniforms.camera_x,
         world_to_screen_y + uniforms.camera_y,
     ) * uniforms.camera_zoom * ascale;
 
-    // Restore real size variation: a sqrt mapping spreads the [min,max] radius
-    // range across a visible on-screen span so a giant predator dwarfs a runt,
-    // while the clamp keeps dense clusters legible. Alpha-blended soft bodies
-    // (not additive) stop overlaps from blowing out.
+    // Generous body presence so distinct living anatomies (jellyfish tendrils,
+    // predator fins & whip tails, schooling spines, radiolarian stars) read clearly.
     let norm = radius / world_size * 2.0;
-    let screen_radius = clamp(0.0034 + sqrt(max(norm, 0.0)) * 0.16, 0.005, 0.03)
+    let screen_radius = clamp(0.0052 + sqrt(max(norm, 0.0)) * 0.23, 0.0085, 0.044)
         * uniforms.camera_zoom * uniforms.creature_scale;
 
-    // A soft halo margin around the body; the bloom pass turns it into a
-    // bioluminescent bleed for healthy creatures.
-    let glow_extension = screen_radius * 0.9;
-    let quad_size = screen_radius + glow_extension;
+    // Extended quad envelope (2.35x body radius) gives space for flowing tails,
+    // tendrils, fins, and sensory bioluminescent halos without clipping.
+    let quad_extent = 2.35;
+    let quad_size = screen_radius * quad_extent;
 
     let motion = curr_pos - prev_pos;
     let motion_len = length(motion);
@@ -127,8 +138,8 @@ fn vs_main(
     if (motion_len > 0.001) {
         motion_dir = vec2<f32>(motion.x, -motion.y) / motion_len;
     }
-    // Stable per-genotype visual seed (independent of instance_index so spawns
-    // and despawns never cause 1-frame silhouette jitter).
+
+    // Genotype-stable seed so silhouettes never jitter on spawns/despawns.
     let seed = fract(
         sin(
             dot(instance.radius_color.yzw, vec3<f32>(12.9898, 78.233, 37.719))
@@ -137,25 +148,23 @@ fn vs_main(
         ) * 43758.5453
     );
 
-    // Trait lens: recolour by a chosen trait so selection is visible at a glance.
-    // 0 = lineage hue (the genetic colour), 1 = speed gene, 2 = health, 3 = style.
     let lineage = instance.radius_color.yzw;
     let mode = uniforms.color_mode;
     var disp = lineage;
     if (mode > 2.5) {
         disp = style_color(instance.state.y);
     } else if (mode > 1.5) {
-        disp = heat(instance.state.x); // health
+        disp = heat(instance.state.x);
     } else if (mode > 0.5) {
-        disp = heat(instance.state.z); // speed gene
+        disp = heat(instance.state.z);
     }
 
     out.position = vec4<f32>(screen_pos + quad_pos * quad_size * ascale, 0.0, 1.0);
     out.color = disp;
-    out.uv = quad_pos;  // -1 to 1 range
-    out.motion_shape = vec4<f32>(motion_dir, clamp(motion_len * 0.4, 0.0, 1.0), seed);
+    // Scale UV to [-2.35, +2.35] so unit radius 1.0 = organism body rim.
+    out.uv = quad_pos * quad_extent;
+    out.motion_shape = vec4<f32>(motion_dir, clamp(motion_len * 0.45, 0.0, 1.0), seed);
     out.state = instance.state;
-
     return out;
 }
 
@@ -163,105 +172,178 @@ fn vs_main(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = in.motion_shape.xy;
     let tangent = vec2<f32>(-dir.y, dir.x);
-    let motion = in.motion_shape.z;          // 0..1 movement speed this frame
+    let motion = in.motion_shape.z;
     let seed = in.motion_shape.w;
     let health = clamp(in.state.x, 0.0, 1.0);
     let style = in.state.y;
     let speed_gene = clamp(in.state.z, 0.0, 1.0);
     let sense_gene = clamp(in.state.w, 0.0, 1.0);
 
-    // Body axes: along the motion vector, and across it.
+    // Local organism axes: `along` points forward (+head, -tail), `across` is lateral.
     let along = dot(in.uv, dir);
     let across = dot(in.uv, tangent);
+    let t = uniforms.time;
+    let phase = t * (2.2 + speed_gene * 3.0 + motion * 2.8) + seed * 6.28318;
+    let heartbeat = 0.88 + 0.12 * sin(t * (2.0 + health * 1.8) + seed * 12.56);
 
-    // Streamlining: a fast genotype (and fast motion) narrows the body into a
-    // dart; a slow one stays round. Width only ever shrinks, so the silhouette
-    // stays inside the quad. This makes the speed gene visible as form.
-    let streamline = clamp(speed_gene * 0.75 + motion * 0.25, 0.0, 1.0);
-    var width = mix(1.0, 0.55, streamline);
+    // Vivid HDR base colour scaled by vitality so healthy life blooms softly.
+    let vitality = (0.36 + health * 1.18) * heartbeat;
+    let vivid = pow(max(in.color, vec3<f32>(0.002)), vec3<f32>(0.78)) * vitality;
+    let rim_tint = mix(vivid, vec3<f32>(0.85, 0.97, 1.0), 0.48);
 
-    // Archetype by movement style — each behaviour gets its own body plan, so
-    // speciation reads as visibly different creatures, not just colours:
-    //   grazer = round & soft, predator = sharp dart, solitary = spiky star,
-    //   flocker = streamlined, random = neutral.
-    var spike_freq = 4.0;
-    var spike_amp = 0.07;
-    if (style > 3.5) {            // Grazing
-        width = mix(width, 1.0, 0.6);
-        spike_amp = 0.03;
-    } else if (style > 2.5) {     // Predatory
-        width = width * 0.82;
-        spike_freq = 3.0;
-        spike_amp = 0.05;
-    } else if (style > 1.5) {     // Solitary
-        spike_freq = 7.0;
-        spike_amp = 0.20;
-    } else if (style > 0.5) {     // Flocking
-        width = width * 0.9;
-        spike_freq = 5.0;
-        spike_amp = 0.06;
+    var body = 0.0;
+    var membrane = 0.0;
+    var core_glow = 0.0;
+    var appendage = 0.0;
+    var accent_rgb = vec3<f32>(0.0);
+
+    if (style > 3.5) {
+        // --- 4: GRAZING — Pulsing Bioluminescent Jellyfish (Medusa) ---
+        let contract = sin(phase * 0.85) * 0.14;
+        let bell_w = 0.94 - contract;
+        let bell_h = 0.72 + contract * 0.6;
+        // Dome bell sitting slightly forward; flat/scalloped underside near along = -0.15
+        let bp = vec2<f32>((along - 0.12) / bell_h, across / bell_w);
+        let bell_r = length(bp);
+        let dome_cut = smoothstep(-0.32, 0.15, along + 0.10 * cos(across * 5.0));
+        body = smoothstep(1.04, 0.56, bell_r) * dome_cut;
+        membrane = (smoothstep(1.08, 0.84, bell_r) - smoothstep(0.84, 0.55, bell_r)) * dome_cut;
+        // Translucent glowing radial canals inside the bell
+        let radial = pow(0.5 + 0.5 * cos(atan2(bp.y, bp.x) * 6.0), 3.0);
+        core_glow = smoothstep(0.76, 0.05, bell_r) * (0.45 + 0.55 * radial) * dome_cut;
+
+        // 3 flowing bioluminescent tendrils trailing smoothly behind the bell
+        let tail_mask = smoothstep(0.05, -0.25, along) * smoothstep(-2.15, -0.35, along);
+        let wave_amp = 0.14 + 0.12 * motion;
+        for (var ti = -1; ti <= 1; ti = ti + 1) {
+            let fi = f32(ti);
+            let sway = sin(along * 3.8 + phase * 1.15 + fi * 1.3) * wave_amp * (-along);
+            let td = abs(across - fi * 0.28 - sway);
+            let width = mix(0.09, 0.03, clamp(-along * 0.5, 0.0, 1.0));
+            appendage += smoothstep(width, 0.0, td) * tail_mask * (0.72 - abs(fi) * 0.18);
+        }
+        accent_rgb = mix(vivid, vec3<f32>(0.55, 1.0, 0.88), 0.35) * core_glow * 0.65;
+    } else if (style > 2.5) {
+        // --- 3: PREDATORY — Finned Abyssal Leviathan Dart with Whip Tail ---
+        let streamline = clamp(0.45 + speed_gene * 0.55, 0.0, 1.0);
+        let sway = sin(phase * 1.45 - along * 3.6) * 0.085 * (0.35 + motion) * smoothstep(0.3, -1.2, along);
+        let lat = across + sway;
+        // Sharp hydrodynamic dart body
+        let taper = 1.0 - 0.52 * smoothstep(-0.1, 1.05, along) * streamline;
+        let torso_w = max(0.56 * taper, 0.14);
+        let torso_d = length(vec2<f32>((along - 0.10) / 1.08, lat / torso_w));
+        body = smoothstep(1.02, 0.52, torso_d);
+        membrane = smoothstep(1.06, 0.80, torso_d) - smoothstep(0.80, 0.48, torso_d);
+
+        // Swept-back translucent pectoral manta fins
+        let fin_along = along + 0.12 + abs(lat) * 0.58;
+        let fin_mask = smoothstep(0.35, 0.05, fin_along) * smoothstep(-0.55, -0.10, fin_along)
+            * smoothstep(1.25, 0.35, abs(lat));
+        let fin = fin_mask * smoothstep(0.28, 0.02, abs(fin_along + 0.14));
+
+        // Whip tail streaming behind (-0.6 to -2.1)
+        let whip_sway = sin(along * 4.8 + phase * 1.85) * (0.16 + 0.14 * motion) * clamp(-along - 0.4, 0.0, 1.6);
+        let whip_d = abs(across - whip_sway);
+        let whip_w = mix(0.14, 0.022, clamp((-along - 0.55) / 1.5, 0.0, 1.0));
+        let whip = smoothstep(whip_w, 0.0, whip_d)
+            * smoothstep(-0.45, -0.75, along)
+            * smoothstep(-2.15, -0.85, along);
+        appendage = clamp(fin * 0.72 + whip * 0.92, 0.0, 1.0);
+
+        // Fierce amber-gold dual eyespots / predatory prow core
+        let eye_l = smoothstep(0.16, 0.0, length(vec2<f32>(along - 0.48, lat - 0.14)));
+        let eye_r = smoothstep(0.16, 0.0, length(vec2<f32>(along - 0.48, lat + 0.14)));
+        let prow = smoothstep(0.55, 0.0, length(vec2<f32>(along - 0.25, lat * 1.4)));
+        core_glow = prow * 0.65;
+        accent_rgb = vec3<f32>(1.35, 0.92, 0.42) * (eye_l + eye_r) * 1.15;
+    } else if (style > 1.5) {
+        // --- 2: SOLITARY — Crystalline Rotating Radiolarian Star ---
+        let spin = t * (0.55 + speed_gene * 0.5) * select(-1.0, 1.0, seed > 0.5);
+        let ca = cos(spin);
+        let sa = sin(spin);
+        let rp = vec2<f32>(along * ca - across * sa, along * sa + across * ca);
+        let r = length(rp);
+        let ang = atan2(rp.y, rp.x);
+        let spikes = 7.0;
+        let ray = pow(max(0.0, cos(ang * spikes + seed * 6.28318)), 4.0);
+        let star_r = 0.66 + 0.62 * ray * (0.85 + 0.15 * sin(phase));
+        let dist = r / star_r;
+        body = smoothstep(1.04, 0.54, dist);
+        membrane = smoothstep(1.08, 0.80, dist) - smoothstep(0.80, 0.45, dist);
+        // Glowing outer spine tips
+        let tips = ray * smoothstep(0.55, 0.95, r) * smoothstep(1.55, 0.95, r);
+        appendage = tips * 0.85;
+        // Suspended jewel-bright central glass sphere
+        core_glow = smoothstep(0.46, 0.0, r);
+        accent_rgb = mix(vec3<f32>(1.0, 0.94, 1.0), vivid, 0.35) * core_glow * 0.9;
+    } else if (style > 0.5) {
+        // --- 1: FLOCKING — Neon Glass Minnow with Glowing Spine & Tail Fin ---
+        let swim = sin(phase * 1.5 - along * 3.2) * 0.095 * (0.3 + motion) * smoothstep(0.35, -1.1, along);
+        let lat = across + swim;
+        let width = mix(0.64, 0.44, speed_gene) * (1.0 - 0.36 * smoothstep(0.0, 0.95, along));
+        let d = length(vec2<f32>((along - 0.06) / 1.02, lat / max(width, 0.18)));
+        body = smoothstep(1.04, 0.56, d);
+        membrane = smoothstep(1.08, 0.82, d) - smoothstep(0.82, 0.52, d);
+
+        // Glowing iridescent dorsal spine stripe
+        let spine = exp(-abs(lat) * 9.5) * smoothstep(-0.85, -0.2, along) * smoothstep(0.85, 0.25, along);
+        core_glow = spine * 0.85;
+
+        // Fluttering forked caudal tail fin behind (-0.75 to -1.75)
+        let tail_x = -along - 0.72;
+        let tail_spread = clamp(tail_x * 0.55, 0.05, 0.58);
+        let lobe_a = smoothstep(0.16, 0.02, abs(lat - tail_spread * 0.65));
+        let lobe_b = smoothstep(0.16, 0.02, abs(lat + tail_spread * 0.65));
+        let tail_len = smoothstep(0.0, 0.22, tail_x) * smoothstep(1.05, 0.25, tail_x);
+        appendage = clamp((lobe_a + lobe_b) * tail_len * 0.85, 0.0, 1.0);
+        accent_rgb = mix(vivid, vec3<f32>(0.78, 0.98, 1.0), 0.55) * spine * 0.65;
+    } else {
+        // --- 0: RANDOM — Translucent Morphing Amoeba with Organelles ---
+        let ang = atan2(across, along);
+        let morph =
+            sin(ang * 3.0 + phase * 0.65 + seed * 6.28) * 0.14 +
+            sin(ang * 5.0 - phase * 0.45 + seed * 11.3) * 0.08;
+        let dist = length(vec2<f32>(along, across)) / (0.88 + morph);
+        body = smoothstep(1.04, 0.56, dist);
+        membrane = smoothstep(1.08, 0.82, dist) - smoothstep(0.82, 0.50, dist);
+        // Drifting nucleus + two glowing cytoplasmic vacuoles
+        let nuc_pos = vec2<f32>(cos(phase * 0.35 + seed * 6.28), sin(phase * 0.35 + seed * 6.28)) * 0.20;
+        let nuc = smoothstep(0.32, 0.0, length(vec2<f32>(along, across) - nuc_pos));
+        let vac1 = smoothstep(0.16, 0.0, length(vec2<f32>(along, across) + nuc_pos * 1.4));
+        core_glow = nuc * 0.75 + vac1 * 0.45;
+        // Subtle cilia shimmer rim
+        appendage = membrane * (0.45 + 0.45 * sin(ang * 14.0 + phase * 1.5)) * 0.5;
+        accent_rgb = vec3<f32>(1.0, 0.96, 0.86) * (nuc * 0.35 + vac1 * 0.22);
     }
 
-    // Teardrop + gentle swimming undulation along the body axis so moving
-    // creatures subtly wiggle as they propel themselves.
-    let swim_phase = uniforms.time * (1.8 + speed_gene * 2.8 + motion * 2.5) + seed * 6.28318;
-    let tail_wave = sin(swim_phase - along * 4.5) * 0.065 * motion * smoothstep(0.2, -0.7, along);
-    let taper = 1.0 - 0.35 * smoothstep(0.0, 0.9, along) * streamline;
-    let eff_width = max(width * taper, 0.22);
-    let shaped = vec2<f32>(along, (across + tail_wave) / eff_width);
+    // Sensory bioluminescent aura widened by the sense_radius gene.
+    let radial_d = length(in.uv) / (1.35 + sense_gene * 0.55);
+    let halo = pow(max(0.0, 1.0 - radial_d), 2.8) * (0.28 + sense_gene * 0.45);
 
-    let angle = atan2(shaped.y, shaped.x);
-    let breathe = uniforms.time * (1.1 + speed_gene * 1.4);
-    let wobble =
-        sin(angle * spike_freq + seed * 6.28318 + breathe) * spike_amp +
-        sin(angle * (spike_freq + 2.0) - seed * 9.1 - breathe * 0.7) * spike_amp * 0.5;
-    // Start spiky shapes from a smaller base so their points fit the quad.
-    let base = 0.92 - spike_amp;
-    let dist = length(shaped) / max(0.6, base + wobble);
+    // Subtle specular glass wetness highlight near the front-top of the organism.
+    let spec = smoothstep(0.34, 0.0, length(vec2<f32>(along - 0.24, across + 0.18))) * body * 0.32;
 
-    let body = smoothstep(1.04, 0.60, dist);
-    let soft_edge = smoothstep(1.10, 0.84, dist);
-    let inner = smoothstep(0.74, 0.12, dist);
-    // Bioluminescent halo, widened for far-sighted (high-sense) genotypes so a
-    // keen perceiver wears a visible aura — the sense gene made visible.
-    let halo = pow(max(0.0, 1.0 - dist), 2.3) * (0.65 + sense_gene * 0.8);
+    // Combine translucent glass-jelly interior + glowing Fresnel membrane + appendages.
+    let interior = vivid * (body * 0.58 + core_glow * 0.78 + halo * 0.42);
+    let rim = rim_tint * (membrane * 0.95 + appendage * 0.72);
+    let rgb = interior + rim + accent_rgb + vec3<f32>(1.0, 0.98, 0.92) * spec;
 
-    let nucleus_offset = vec2<f32>(cos(seed * 6.28318), sin(seed * 6.28318)) * 0.18;
-    let nucleus = smoothstep(0.26, 0.0, length(shaped - nucleus_offset));
-    let highlight_offset = vec2<f32>(-0.22, -0.28) + nucleus_offset * 0.28;
-    let highlight = smoothstep(0.32, 0.0, length(shaped - highlight_offset));
-
-    // Vitality drives luminance: a thriving cell glows brightly (and blooms), a
-    // starving one dims to a faint ember. Newborns spawn at low energy and
-    // brighten as they feed; the dying fade toward dark.
-    let vitality = 0.34 + health * 1.02;
-    // Predators (style id 3) carry a hotter, tighter nucleus — a hungry glint.
-    let is_pred = step(2.5, style) * step(style, 3.5);
-
-    let vivid = pow(max(in.color, vec3<f32>(0.001)), vec3<f32>(0.80)) * vitality;
-    let cytoplasm = vivid * (body * 0.86 + inner * 0.50 + halo * 0.55);
-    let membrane = mix(vivid, vec3<f32>(0.9, 0.98, 1.0), 0.40) * soft_edge * 0.42;
-    let nucleus_tint = mix(vec3<f32>(0.12, 0.16, 0.22), vec3<f32>(1.0, 0.86, 0.6), is_pred);
-    let nucleus_rgb = mix(vivid, nucleus_tint, 0.30) * nucleus * (0.28 + is_pred * 0.55);
-    let highlight_rgb = vec3<f32>(1.0, 0.96, 0.84) * highlight * 0.26;
-    let rgb = cytoplasm + membrane + nucleus_rgb + highlight_rgb;
-
-    // Fade the whole organism with vitality so the dying dissolve into the dark.
-    let alpha = body * (0.45 + health * 0.5);
+    let shape_alpha = clamp(body * 0.88 + membrane * 0.7 + appendage * 0.65 + halo * 0.22, 0.0, 1.0);
+    let alpha = shape_alpha * (0.38 + health * 0.58);
+    if (alpha < 0.004) {
+        discard;
+    }
 
     return vec4<f32>(rgb, alpha);
 }
 
 // ---------------------------------------------------------------------------
-// Food patches: a separate instanced draw of large, soft, dim teal blobs into
-// the HDR scene BEFORE the creatures, so the viewer reads the food structure as
-// ambient nourishment. Low brightness keeps it from competing with the bloom,
-// and it shares the same world→screen + camera transform as the creatures.
+// Food patches: swirling bioluminescent plankton / algae nebulae with
+// multi-octave animated FBM tendrils and microscopic spore glints.
 // ---------------------------------------------------------------------------
 
 struct FoodInstance {
-    // x = world x, y = world y, z = radius (world units), w = intensity fraction (0..1)
-    @location(0) data: vec4<f32>,
+    @location(0) data: vec4<f32>, // x, y, radius, intensity fraction (0..1)
 }
 
 struct FoodVertexOutput {
@@ -284,73 +366,73 @@ fn food_vs(
     let radius = instance.data.z;
     let world_size = uniforms.world_size;
 
-    let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
-    let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
+    let world_to_screen_x = (world_pos.x + world_size * 0.5) / world_size * 2.0 - 1.0;
+    let world_to_screen_y = -((world_pos.y + world_size * 0.5) / world_size * 2.0 - 1.0);
     let screen_pos = vec2<f32>(
         world_to_screen_x + uniforms.camera_x,
         world_to_screen_y + uniforms.camera_y,
     ) * uniforms.camera_zoom * ascale;
 
-    // Shrink the rendered radius as a patch is grazed down (data.w = intensity
-    // fraction), so consumed food visibly shrinks rather than only dimming.
     let screen_radius =
-        radius / world_size * 2.0 * uniforms.camera_zoom * (0.4 + 0.6 * instance.data.w);
+        radius / world_size * 2.0 * uniforms.camera_zoom * (0.42 + 0.58 * instance.data.w);
 
     out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
     out.uv = quad_pos;
     out.intensity = instance.data.w;
-    // Stable per-patch seed from initial radius so drifting patches never jump.
     out.seed = fract(sin(radius * 37.719 + instance.data.w * 0.01) * 43758.5453);
     return out;
 }
 
 @fragment
 fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
-    let intensity = in.intensity; // 0..1 fraction of the patch's capacity
-    let angle = atan2(in.uv.y, in.uv.x);
-    let t = uniforms.time * 0.42;
-    // Low-frequency organic wobble + gentle plankton shimmer so the field reads
-    // as a living bioluminescent nutrient bloom rather than a static disc.
-    let wobble =
-        sin(angle * 3.0 + in.seed * 6.28318 + t) * 0.065 +
-        sin(angle * 5.0 - in.seed * 11.0 - t * 0.7) * 0.035;
-    let dist = length(in.uv) / (1.0 + wobble);
+    let intensity = in.intensity;
+    let t = uniforms.time * 0.24;
+    let p = in.uv;
+    let r = length(p);
+    if (r >= 1.05) {
+        discard;
+    }
 
-    let glow = max(0.0, 1.0 - dist);
-    let soft = glow * glow;       // broad soft halo
-    let core = pow(glow, 4.0);    // tight inner core that blooms when rich
-    let shimmer = 0.93 + 0.07 * sin(uniforms.time * 1.15 + in.seed * 6.28318 + dist * 3.0);
+    // Slow swirling domain-warped FBM gives the cloud living oceanic filaments.
+    let swirl_ang = (1.0 - r) * 1.15 + t * 0.55 + in.seed * 6.28318;
+    let ca = cos(swirl_ang * 0.35);
+    let sa = sin(swirl_ang * 0.35);
+    let sp = vec2<f32>(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    let n1 = fbm2(sp * 3.2 + vec2<f32>(in.seed * 9.0 + t * 0.6, -t * 0.45));
+    let n2 = fbm2(sp * 5.8 + vec2<f32>(n1 * 1.6 - t * 0.4, n1 * 1.4 + t * 0.5));
 
-    // Lush patches glow warm green-gold; grazed-out ones cool to a faint teal, so
-    // a glance tells you which fields are feeding the swarm and which are spent.
-    let lush = vec3<f32>(0.24, 0.86, 0.42);
-    let spent = vec3<f32>(0.05, 0.20, 0.24);
+    let edge_wobble = 0.88 + 0.22 * n1;
+    let falloff = max(0.0, 1.0 - r / edge_wobble);
+    let cloud = falloff * falloff * (0.48 + 0.85 * n2);
+    let core = pow(falloff, 3.6) * (0.65 + 0.55 * n1);
+
+    // Subtle microscopic bioluminescent plankton spores twinkling inside lush clouds.
+    let spore_cell = floor(sp * 11.0 + vec2<f32>(in.seed * 17.0, 0.0));
+    let spore_rnd = hash21(spore_cell);
+    let spore_f = fract(sp * 11.0 + vec2<f32>(in.seed * 17.0, 0.0)) - 0.5;
+    let spore_d = length(spore_f - (vec2<f32>(spore_rnd, fract(spore_rnd * 13.7)) - 0.5) * 0.5);
+    let spore_twinkle = 0.5 + 0.5 * sin(uniforms.time * 2.2 + spore_rnd * 19.0);
+    let spores = step(0.80, spore_rnd) * smoothstep(0.18, 0.0, spore_d) * falloff * spore_twinkle;
+
+    // Lush emerald-turquoise reef glow; grazed patches cool to deep abyssal teal.
+    let lush = vec3<f32>(0.14, 0.78, 0.54);
+    let gold_core = vec3<f32>(0.42, 0.96, 0.68);
+    let spent = vec3<f32>(0.04, 0.16, 0.24);
     let tint = mix(spent, lush, intensity);
 
-    // Scale the WHOLE field by intensity (not just the core) so a grazed patch
-    // fades overall — you can watch food being eaten and dropped food vanish. A
-    // full patch's core still pushes past the bloom threshold (a luminous
-    // feeding ground); a depleted one cools and dims to almost nothing.
-    let field = (soft * 0.5 + core * 1.05) * intensity * shimmer;
-    let rgb = tint * field;
+    let field = (cloud * 0.36 + core * 0.68) * intensity;
+    let rgb = tint * field + gold_core * (core * 0.26 + spores * 0.55) * intensity;
 
-    return vec4<f32>(rgb, soft);
+    return vec4<f32>(rgb, cloud * intensity);
 }
 
 // ---------------------------------------------------------------------------
-// Transient effects: expanding glowing rings for predation flashes (kind 0),
-// bloom/seed bursts (kind 1), and cull shockwaves (kind 2). Drawn additively
-// into the HDR scene AFTER the creatures so they read as flashes on top. The
-// ring animation is interpolated between sim ticks via the shared
-// interpolation_factor, so it stays smooth even though effects age at the
-// (slower) tick rate.
+// Transient effects: luminous double-harmonic expanding underwater shockwaves.
 // ---------------------------------------------------------------------------
 
 struct EffectInstance {
-    // x = world x, y = world y, z = base radius (world), w = life (age/max_age, 0..1)
-    @location(0) a: vec4<f32>,
-    // x = life_step (1/max_age), y = kind (0..2)
-    @location(1) b: vec2<f32>,
+    @location(0) a: vec4<f32>, // x, y, base_radius, life (0..1)
+    @location(1) b: vec2<f32>, // life_step, kind (0=predation, 1=bloom, 2=cull)
 }
 
 struct EffectVertexOutput {
@@ -371,12 +453,11 @@ fn effect_vs(
     let ascale = aspect_scale();
     let world_pos = instance.a.xy;
     let base_radius = instance.a.z;
-    // Interpolate life between ticks for a smooth 60fps expansion.
     let life = clamp(instance.a.w + uniforms.interpolation_factor * instance.b.x, 0.0, 1.0);
     let world_size = uniforms.world_size;
 
-    let world_to_screen_x = (world_pos.x + world_size / 2.0) / world_size * 2.0 - 1.0;
-    let world_to_screen_y = -((world_pos.y + world_size / 2.0) / world_size * 2.0 - 1.0);
+    let world_to_screen_x = (world_pos.x + world_size * 0.5) / world_size * 2.0 - 1.0;
+    let world_to_screen_y = -((world_pos.y + world_size * 0.5) / world_size * 2.0 - 1.0);
     let screen_pos = vec2<f32>(
         world_to_screen_x + uniforms.camera_x,
         world_to_screen_y + uniforms.camera_y,
@@ -395,25 +476,20 @@ fn effect_vs(
 fn effect_fs(in: EffectVertexOutput) -> @location(0) vec4<f32> {
     let d = length(in.uv);
     let life = in.life;
-    // A ring expanding from centre to rim over its life, widening as it goes.
-    let r = life;
-    let thickness = 0.10 + 0.12 * life;
-    let ring = exp(-pow((d - r) / thickness, 2.0));
-    // Dissolve as it reaches the rim.
-    let fade = pow(1.0 - life, 1.5);
-    let intensity = ring * fade;
+    let thickness = 0.08 + 0.11 * life;
+    let primary = exp(-pow((d - life) / thickness, 2.0));
+    let echo = exp(-pow((d - life * 0.68) / (thickness * 0.8), 2.0)) * 0.35;
+    let fade = pow(1.0 - life, 1.6);
+    let intensity = (primary + echo) * fade;
 
-    // Colour and intensity by kind. Predation flashes fire on every kill, so they
-    // are kept small and subtle (a gentle spark); bloom bursts and cull
-    // shockwaves are deliberate user/world events, so they stay bold.
-    var col = vec3<f32>(1.0, 0.85, 0.5); // predation: warm gold
-    var bright = 0.45;
+    var col = vec3<f32>(1.0, 0.82, 0.44); // predation: warm golden spark
+    var bright = 0.52;
     if (in.kind > 1.5) {
-        col = vec3<f32>(1.0, 0.4, 0.45); // cull: alarm red
-        bright = 1.7;
+        col = vec3<f32>(1.0, 0.34, 0.46); // cull: crimson tidal wave
+        bright = 1.6;
     } else if (in.kind > 0.5) {
-        col = vec3<f32>(0.5, 1.0, 0.6); // bloom/seed: life green
-        bright = 1.5;
+        col = vec3<f32>(0.42, 1.0, 0.72); // bloom/seed: bioluminescent aqua-green
+        bright = 1.45;
     }
 
     let rgb = col * intensity * bright;
@@ -423,8 +499,7 @@ fn effect_fs(in: EffectVertexOutput) -> @location(0) vec4<f32> {
 // ---------------------------------------------------------------------------
 // Marine snow: subtle bioluminescent plankton motes drawn purely from
 // instance_index (zero vertex buffer) and advected along the same
-// divergence-free curl current as the simulation, making the ocean eddies
-// quietly visible without competing with the creatures or bloom.
+// divergence-free curl current as the simulation.
 // ---------------------------------------------------------------------------
 
 struct MoteVertexOutput {
@@ -443,14 +518,12 @@ fn mote_vs(
     let quad_pos = QUAD_VERTICES[vertex_index];
     let ascale = aspect_scale();
 
-    // Quasirandom R2 distribution across [-0.5, 0.5]^2 so motes space evenly.
     let idx = f32(instance_index) + 1.0;
     let bx = fract(idx * 0.7548776662) - 0.5;
     let by = fract(idx * 0.5698402910) - 0.5;
     let seed = fract(idx * 0.3819660113);
     let size_var = fract(idx * 0.6180339887);
 
-    // Local curl-noise current tangent (matches ocean_current in forces.rs).
     let phase = uniforms.time * 0.10;
     let nx = bx * 6.2831853;
     let ny = by * 6.2831853;
@@ -459,7 +532,6 @@ fn mote_vs(
     let v = -(cos(nx + phase) * cos(ny - phase * 0.73 - 1.3))
         - 0.90 * cos(2.0 * nx - ny + phase * 0.51 + 2.7);
 
-    // Smooth lifecycle fade so motes glide along the eddy and dissolve with no pop.
     let cycle = fract(uniforms.time * 0.045 + seed);
     let life_fade = sin(cycle * 3.14159265);
     let norm_pos = vec2<f32>(bx, by) + vec2<f32>(u, v) * (cycle - 0.5) * 0.14;
@@ -472,8 +544,8 @@ fn mote_vs(
         world_to_screen_y + uniforms.camera_y,
     ) * uniforms.camera_zoom * ascale;
 
-    let screen_radius = (0.0020 + size_var * 0.0024) * uniforms.camera_zoom;
-    let twinkle = 0.75 + 0.25 * sin(uniforms.time * (1.2 + size_var * 1.4) + seed * 6.28318);
+    let screen_radius = (0.0022 + size_var * 0.0026) * uniforms.camera_zoom;
+    let twinkle = 0.72 + 0.28 * sin(uniforms.time * (1.2 + size_var * 1.4) + seed * 6.28318);
 
     out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
     out.uv = quad_pos;
@@ -484,8 +556,8 @@ fn mote_vs(
 
 @fragment
 fn mote_fs(in: MoteVertexOutput) -> @location(0) vec4<f32> {
-    let soft = pow(max(0.0, 1.0 - length(in.uv)), 2.2);
-    let col = mix(vec3<f32>(0.24, 0.48, 0.80), vec3<f32>(0.24, 0.72, 0.68), in.tint);
-    let intensity = soft * in.alpha * 0.22;
+    let soft = pow(max(0.0, 1.0 - length(in.uv)), 2.4);
+    let col = mix(vec3<f32>(0.22, 0.52, 0.88), vec3<f32>(0.24, 0.78, 0.72), in.tint);
+    let intensity = soft * in.alpha * 0.28;
     return vec4<f32>(col * intensity, intensity);
 }

@@ -944,28 +944,50 @@ impl Simulation {
         spots[(selector as usize) % spots.len()]
     }
 
-    /// Compact feature vector for the generative audio, computed in one pass:
-    /// `[population, avg_health, hue_bin0 .. hue_bin5]` — the live population
-    /// count, the mean energy fraction (0..1), and the share of the population in
-    /// each of six hue sectors. The audio maps these to a drone whose chord is
-    /// the on-screen palette, its brightness the health, its body the population.
+    /// Rich feature vector for the generative audio engine, computed in one pass:
+    /// `[population, avg_health, hue_bin0..hue_bin5, activity, predation, diversity, crowding]`.
+    /// Drives the lineage pad, Lydian/Dorian harmonic mood, ocean-current bed,
+    /// bioluminescent shimmer, and look-ahead melodic note scheduler.
     pub fn audio_features(&self) -> Vec<f32> {
         let mut pop = 0.0f32;
         let mut health_sum = 0.0f32;
+        let mut speed_sum = 0.0f32;
         let mut bins = [0.0f32; 6];
-        for (energy, genes) in self.world.query::<(&Energy, &Genes)>().iter() {
+        for (energy, genes, vel) in self.world.query::<(&Energy, &Genes, &Velocity)>().iter() {
             pop += 1.0;
             if energy.max > 0.0 {
                 health_sum += (energy.current / energy.max).clamp(0.0, 1.0);
             }
+            speed_sum += (vel.x * vel.x + vel.y * vel.y).sqrt();
             let bin = ((genes.appearance.hue * 6.0).floor() as usize).min(5);
             bins[bin] += 1.0;
         }
         let inv = if pop > 0.0 { 1.0 / pop } else { 0.0 };
-        let mut out = Vec::with_capacity(8);
+        let max_v = self.config.physics.max_velocity.max(1.0);
+        let activity = (speed_sum * inv / (max_v * 0.65)).clamp(0.0, 1.0);
+
+        // Normalised Shannon entropy across the 6 hue bins (0 = monoculture, 1 = full rainbow).
+        let mut entropy = 0.0f32;
+        for b in &bins {
+            let p = *b * inv;
+            if p > 1e-6 {
+                entropy -= p * p.ln();
+            }
+        }
+        let diversity = (entropy / 6.0f32.ln()).clamp(0.0, 1.0);
+
+        // Recent predation intensity from active kill-flash effects (kind == 0).
+        let kill_flashes = self.effects.iter().filter(|e| e.kind < 0.5).count() as f32;
+        let predation = (kill_flashes / 10.0).clamp(0.0, 1.0);
+
+        let mut out = Vec::with_capacity(12);
         out.push(pop);
         out.push(health_sum * inv);
         out.extend(bins.iter().map(|b| b * inv));
+        out.push(activity);
+        out.push(predation);
+        out.push(diversity);
+        out.push(self.crowding_pressure.clamp(0.0, 1.0));
         out
     }
 

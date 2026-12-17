@@ -944,9 +944,9 @@ fn test_golden_seed_regression() {
 
     #[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
     {
-        assert_eq!(d1, (145, 17_702_535_704_612_494_646));
-        assert_eq!(b1_100, (91, 16_988_593_479_822_598_422));
-        assert_eq!(b1_400, (510, 7_810_626_353_691_079_833));
+        assert_eq!(d1, (144, 6_689_849_064_381_958_470));
+        assert_eq!(b1_100, (107, 17_368_750_099_301_702_767));
+        assert_eq!(b1_400, (426, 13_555_901_196_360_827_794));
     }
 }
 
