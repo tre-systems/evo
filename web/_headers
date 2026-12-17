@@ -2,17 +2,25 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
 
-# index.html is the unhashed entry point: always revalidate so a new deploy is
-# picked up immediately (it references the new ?v= asset URLs).
+# Entry points and PWA metadata are unhashed: always revalidate so a new
+# deploy (and its new ?v= asset URLs or service-worker revision) lands at once.
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
+/biology
+  Cache-Control: public, max-age=0, must-revalidate
+/sound
+  Cache-Control: public, max-age=0, must-revalidate
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+/manifest.json
+  Cache-Control: public, max-age=0, must-revalidate
 
-# Everything under /js and /pkg is requested with a ?v=<git-sha> query that
-# changes every build, so each build is a distinct URL — cache it immutably.
+# Everything under /js, /pkg, and /css is requested with a ?v=<git-sha> query
+# that changes every build, so each build is a distinct URL — cache it immutably.
 # This keeps the JS glue and the wasm binary in lockstep: for a given ?v= the
 # bytes never change, so a cached glue can never be relinked against a newer
-# wasm (the wasm-bindgen LinkError failure mode). A new build changes
-# index.html's ?v= and pulls a fresh, consistent set.
+# wasm (the wasm-bindgen LinkError failure mode). A new build changes the entry
+# HTML's ?v= and pulls a fresh, consistent set.
 /js/*
   Cache-Control: public, max-age=31536000, immutable
 /pkg/*

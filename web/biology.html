@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Biology &amp; Evolution — Evo</title>
+    <meta
+      name="description"
+      content="How Evo's real-time artificial-life ecosystem works: heritable genetics, assortative speciation, predator–prey chases, drifting plankton fields, curl-noise ocean currents, and threaded Rust + WebGPU simulation."
+    />
+    <link rel="canonical" href="https://evo.tre.systems/biology" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Total Reality Engineering" />
+    <meta property="og:title" content="How Evo's Ecosystem Evolves" />
+    <meta
+      property="og:description"
+      content="Genetics, speciation, predator–prey dynamics, carrion recycling, and threaded Rust + WebGPU rendering behind Evo."
+    />
+    <meta property="og:url" content="https://evo.tre.systems/biology" />
+    <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#05060d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/article.css?v=dev" />
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/">
+        <img class="brand-mark" src="/favicon.svg" alt="" width="26" height="26" />
+        <span>Evo</span>
+      </a>
+      <span class="spacer"></span>
+      <a href="/biology" aria-current="page">Biology</a>
+      <a href="/sound">Sound</a>
+      <a class="cta" href="/">Open the simulation</a>
+    </nav>
+
+    <header class="hero">
+      <p class="eyebrow">Artificial Life · Natural Selection</p>
+      <h1>How Evo’s Ecosystem Evolves</h1>
+      <p class="lede">
+        Every luminous organism on screen carries a small heritable genome. Nothing is scripted:
+        flocks, predators, territorial niches, and boom-and-bust blooms emerge from local rules running
+        across thousands of creatures in parallel.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2><span class="num">01</span>Heritable Genetics</h2>
+        <p>
+          Each creature is born with a compact genome spanning five coupled trait domains:
+          <strong>lineage hue</strong> (its evolutionary colour), <strong>body scale &amp; speed</strong>,
+          <strong>sensory reach</strong>, <strong>metabolic efficiency</strong>, and a matrix of
+          <strong>social affinities</strong> governing how strongly it attracts or repels nearby lineages.
+        </p>
+        <p>
+          When an individual gathers enough energy from drifting plankton or prey to cross the breeding
+          threshold, it divides or mates and passes its genome on with small stochastic mutations.
+          Fast swimmers spend more energy per tick; nimble grazers thrive on dense clouds; bold hunters
+          trade safety for high-calorie catches.
+        </p>
+        <div class="note key">
+          <span class="tag">Deterministic Universes</span>
+          <p>
+            Every world begins from a single integer seed (<code>?seed=12345</code> by default). The
+            seed generates the initial species palettes, particle-life attraction table, and plankton
+            topography — share a link from the drawer and anyone can watch the exact same biosphere unfold.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="num">02</span>Speciation Without Monoculture</h2>
+        <p>
+          Naive artificial-life worlds almost always collapse into a single "winner" genotype within
+          minutes. Evo avoids monoculture with two ecological pressures borrowed from real reefs:
+        </p>
+        <ul>
+          <li>
+            <strong>Assortative hue reproduction:</strong> creatures cluster and breed most readily
+            with kin of similar colour, allowing isolated colour bands to drift apart into distinct
+            species rather than blending back into grey average.
+          </li>
+          <li>
+            <strong>Negative frequency-dependent crowding:</strong> when one lineage grows overly
+            dense in a patch, local metabolic and mortality pressure rises with a slight lag. Rare
+            lineages enjoy open space and rebound, sustaining natural boom-and-bust limit cycles.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><span class="num">03</span>Five Living Body Plans &amp; Chases</h2>
+        <p>
+          Each creature’s shader anatomy is keyed deterministically to a genotype-stable visual seed,
+          so offspring inherit not only their parents’ colour and instincts but their silhouette as well:
+        </p>
+        <div class="card-grid">
+          <div class="card">
+            <h3>Pulsing Jellyfish Grazers</h3>
+            <p>Translucent bells pulsing with rhythmic contraction waves and trailing bioluminescent filaments.</p>
+          </div>
+          <div class="card">
+            <h3>Finned Whip-Tail Predators</h3>
+            <p>Sleek hunting bodies with glowing eyespots and sinusoidal tails that lash faster as they close in.</p>
+          </div>
+          <div class="card">
+            <h3>Schooling Minnows</h3>
+            <p>Glowing-spine swimmers with forked tail fins that weave together in tight, shimmering currents.</p>
+          </div>
+          <div class="card">
+            <h3>Radiolarian Stars &amp; Amoebas</h3>
+            <p>Rotating crystalline radial stars and morphing multi-organelle amoebas pulsing near nutrient blooms.</p>
+          </div>
+        </div>
+        <p>
+          Predators track nearby smaller or slower targets within their sensory radius, while prey
+          execute sharp close-range evasion turns when a hunter closes in. Click anywhere on the canvas
+          to drop a renewable food cloud, or <strong>Shift+click / double-click</strong> to seed a burst
+          of fresh organisms right into the action.
+        </p>
+      </section>
+
+      <section>
+        <h2><span class="num">04</span>Plankton Clouds, Carrion &amp; Currents</h2>
+        <p>
+          Energy enters the world through slowly drifting, swirling fractional-Brownian plankton clouds.
+          Grazing depletes a patch down toward a configurable floor, after which it regenerates — encouraging
+          herds to migrate between blooms like real pelagic schools.
+        </p>
+        <p>
+          When creatures die, they don’t vanish silently: a fraction of their stored energy returns to
+          the water as glowing <strong>carrion wisps</strong> that nearby scavengers rapidly harvest.
+          Beneath it all, a smooth <strong>divergence-free curl-noise ocean current</strong> passively
+          advects the reef in sweeping eddies without draining creatures’ own metabolic budgets.
+        </p>
+        <div class="eq">
+          v<sub>current</sub>(x, y, t) = (&nbsp;∂ψ/∂y,&nbsp; −∂ψ/∂x&nbsp;)
+          <span class="where">A curl field derived from a slowly evolving stream function ψ guarantees zero artificial clumping or sinks.</span>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="num">05</span>Rust, Threaded WASM &amp; WebGPU</h2>
+        <p>
+          The simulation core is written in Rust using the <code>hecs</code> Entity-Component-System
+          and compiled to multi-threaded WebAssembly (<code>wasm-bindgen-rayon</code> over
+          <code>SharedArrayBuffer</code>). Every tick follows a deterministic three-phase pipeline:
+        </p>
+        <ol>
+          <li><strong>Contiguous spatial rebuild:</strong> a zero-hash counting-sort grid packs every entity into cache-contiguous cells.</li>
+          <li><strong>Parallel compute:</strong> Rayon workers evaluate neighbour forces, steering, predation, and metabolism simultaneously across CPU cores.</li>
+          <li><strong>Serial structural pass:</strong> births, deaths, and carrion wisps commit in deterministic entity order so a given seed produces identical trajectories.</li>
+        </ol>
+        <p>
+          On the GPU, custom WGSL shaders render animated organism anatomies, marine-snow current motes,
+          decaying motion trails, a three-tier Karis-weighted bloom pyramid, and AgX Punchy filmic
+          tonemapping with subtle abyssal caustics.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <div class="footer-actions">
+        <a class="crosslink" href="/">← Open the simulation</a>
+        <a class="crosslink" href="/sound">How the Soundscape Works →</a>
+      </div>
+
+      <div class="collection">
+        <p class="collection-label">Total Reality Engineering · Interactive Simulations</p>
+        <div class="collection-links">
+          <a href="https://galacto.org/" target="_blank" rel="noopener noreferrer">Galacto · Galaxy N-body</a>
+          <a href="https://accreto.tre.systems/" target="_blank" rel="noopener noreferrer">Accreto · Planetary Accretion</a>
+          <a href="https://geno-2.tre.systems/" target="_blank" rel="noopener noreferrer">Lattice · Genetic Automaton</a>
+          <a href="https://tre.systems/" target="_blank" rel="noopener noreferrer">tre.systems</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

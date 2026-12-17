@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Generative Soundscape — Evo</title>
+    <meta
+      name="description"
+      content="How Evo's live zero-sample Web Audio soundscape turns ecosystem telemetry — species diversity, predation, health, and camera zoom — into an evolving D Lydian / D Dorian ambient score."
+    />
+    <link rel="canonical" href="https://evo.tre.systems/sound" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Total Reality Engineering" />
+    <meta property="og:title" content="How Evo's Soundscape Works" />
+    <meta
+      property="og:description"
+      content="Zero audio files: five synthesis layers, Chebyshev shimmer, damped hall convolution, and look-ahead modal melodies driven live by Evo's biosphere."
+    />
+    <meta property="og:url" content="https://evo.tre.systems/sound" />
+    <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#05060d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/article.css?v=dev" />
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/">
+        <img class="brand-mark" src="/favicon.svg" alt="" width="26" height="26" />
+        <span>Evo</span>
+      </a>
+      <span class="spacer"></span>
+      <a href="/biology">Biology</a>
+      <a href="/sound" aria-current="page">Sound</a>
+      <a class="cta" href="/">Open the simulation</a>
+    </nav>
+
+    <header class="hero">
+      <p class="eyebrow">Generative Audio · Web Audio API</p>
+      <h1>How Evo’s Soundscape Works</h1>
+      <p class="lede">
+        There isn’t a single pre-recorded loop or sample in Evo. Everything you hear is synthesised
+        live in the browser directly from the ecosystem’s pulse — its diversity, chases, blooms, and
+        even how close your camera is to the water.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2><span class="num">01</span>Twelve Live Ecological Signals</h2>
+        <p>
+          Roughly eight times per second, the Rust simulation summarises the entire population into a
+          compact 12-float telemetry vector (<code>audio_features()</code>) and passes it across the
+          WASM boundary to the Web Audio engine:
+        </p>
+        <ul>
+          <li><strong>Population &amp; mean health</strong> shape the warmth, low-pass cutoff, and fundamental sustain of the abyssal drone.</li>
+          <li><strong>Six spectral hue bins</strong> measure the balance of living colour lineages, gently tilting harmonic overtones as dominant species rise and fade.</li>
+          <li><strong>Activity &amp; predation intensity</strong> control melodic density, sparkle likelihood, and modal tension.</li>
+          <li><strong>Shannon diversity entropy &amp; crowding</strong> govern the crystalline shimmer layer and subtle stereo breathing.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><span class="num">02</span>Modal Harmony: D Lydian ↔ D Dorian</h2>
+        <p>
+          Rather than wandering atonal bleeps, Evo locks every continuous pad voice and generative note
+          to two closely related modes rooted on <strong>D</strong>:
+        </p>
+        <div class="card-grid">
+          <div class="card">
+            <h3>D Lydian (Thriving Reef)</h3>
+            <p><code>D · E · F♯ · G♯ · A · B · C♯</code> — open, luminous, weightless harmony when the ecosystem is healthy and peaceful.</p>
+          </div>
+          <div class="card">
+            <h3>D Dorian (Hunt &amp; Stress)</h3>
+            <p><code>D · E · F · G · A · B · C</code> — darker, introspective tension that smoothly emerges during heavy predation or crowding.</p>
+          </div>
+        </div>
+        <p>
+          Because transitions happen through exponential target smoothing (<code>setTargetAtTime</code>),
+          the harmonic mood shifts imperceptibly over seconds — you feel a reef turning dramatic before
+          you consciously notice a note changed.
+        </p>
+      </section>
+
+      <section>
+        <h2><span class="num">03</span>Five Pure-Synthesis Layers</h2>
+        <p>
+          Inspired by ambient tape-loop and underwater hydrophone compositions, the audio graph blends
+          five continuous and event-driven layers into a shared spatial bus:
+        </p>
+        <ol>
+          <li>
+            <strong>Analog-drifting stereo pad:</strong> detuned triangle and sine oscillators with
+            slow LFO pitch wander, a warm sub-bass anchor, and a gently breathing low-pass filter.
+          </li>
+          <li>
+            <strong>Chebyshev octave-up shimmer:</strong> a waveshaper computing <code>2x² − 1</code>
+            frequency-doubles the pad’s upper harmonics into a glassy halo whenever biodiversity climbs.
+          </li>
+          <li>
+            <strong>7.5-second damped hall reverb &amp; ping-pong echo:</strong> a procedurally generated
+            stereo impulse response with early reflections and high-frequency air absorption gives every
+            note deep underwater space.
+          </li>
+          <li>
+            <strong>Filtered abyssal noise bed:</strong> two cascaded low-pass filters shape soft pink-tinted
+            noise into distant ocean current wash.
+          </li>
+          <li>
+            <strong>Look-ahead polyphonic chorus &amp; sparkle:</strong> a sample-accurate scheduler
+            triggers dual-oscillator chorus bells and upper-harmonic plankton glints, capped at strict
+            polyphony so the mix stays calm and transparent even with thousands of creatures.
+          </li>
+        </ol>
+        <div class="eq">
+          T<sub>2</sub>(x) = 2x² − 1
+          <span class="where">Second-order Chebyshev polynomial waveshaping generates pure octave-up shimmer harmonics without harsh aliasing.</span>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="num">04</span>Tactile Feedback &amp; Camera Depth</h2>
+        <p>
+          Interaction speaks the same musical language as the biosphere:
+        </p>
+        <ul>
+          <li><strong>Clicking to drop food</strong> plays a delicate water-drop chime whose pitch follows vertical position and whose stereo pan tracks where you clicked.</li>
+          <li><strong>Seeding life</strong> (<code>Shift+click</code>, double-click, or <em>Bloom</em>) unfurls an ascending five-note Lydian arpeggio across the stereo field.</li>
+          <li><strong>Culling</strong> breathes out a gentle, non-startling downward tidal sigh into the reverb tail.</li>
+          <li><strong>Zooming in or out</strong> dynamically shifts the melodic register — close-up views glisten with delicate high bells, while wide views sink into warm, cavernous sub-harmonics.</li>
+        </ul>
+        <div class="note info">
+          <span class="tag">Shortcuts</span>
+          <p>
+            Press <code>M</code> at any time to mute or unmute, or <code>↑</code> / <code>↓</code> to
+            nudge volume without opening the control drawer.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="footer-actions">
+        <a class="crosslink" href="/">← Open the simulation</a>
+        <a class="crosslink" href="/biology">How the Biology Works →</a>
+      </div>
+
+      <div class="collection">
+        <p class="collection-label">Total Reality Engineering · Interactive Simulations</p>
+        <div class="collection-links">
+          <a href="https://galacto.org/" target="_blank" rel="noopener noreferrer">Galacto · Galaxy N-body</a>
+          <a href="https://accreto.tre.systems/" target="_blank" rel="noopener noreferrer">Accreto · Planetary Accretion</a>
+          <a href="https://geno-2.tre.systems/" target="_blank" rel="noopener noreferrer">Lattice · Genetic Automaton</a>
+          <a href="https://tre.systems/" target="_blank" rel="noopener noreferrer">tre.systems</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

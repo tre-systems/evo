@@ -50,16 +50,72 @@ main {
   touch-action: none;
 }
 
+/* ===== Boot indicator (dissolves on first rendered WebGPU frame) ===== */
+.loading {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #05060d;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.45s ease, visibility 0.45s ease;
+}
+.loading.done {
+  opacity: 0;
+  visibility: hidden;
+}
+.loading[hidden] {
+  display: none;
+}
+
+/* ===== Ephemeral top-center confirmation toast ===== */
+#status-toast {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translate(-50%, -8px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 14, 28, 0.82);
+  border: 1px solid var(--border-strong);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  z-index: 260;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+}
+#status-toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
 /* ===== Glass control panel ===== */
 #controls {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 100;
-  width: 320px;
+  width: 324px;
   max-width: 92vw;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   /* Reversed so the ⚙ handle stays pinned at the bottom and the panel blooms
      upward from it (a bottom-sheet feel); JS drag switches off the centring. */
@@ -67,12 +123,22 @@ main {
   background: var(--glass);
   border: 1px solid var(--border);
   border-radius: 16px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   color: var(--text);
   user-select: none;
   overflow: hidden;
+  transition: opacity 0.35s ease;
+}
+
+/* Pointer-reveal: when collapsed and idle, even the discreet cog fades out so
+   the simulation is 100% pure unobstructed art. Moves softly back on pointer/key. */
+#controls.collapsed.chrome-hidden {
+  opacity: 0;
+}
+#controls.collapsed.chrome-hidden #controls-toggle {
+  pointer-events: auto;
 }
 
 /* The ⚙ + label: toggles on tap, drags the whole panel on press-and-move. */
@@ -294,13 +360,186 @@ input[type='range'] {
   cursor: pointer;
 }
 
-/* ===== Footer: coffee + credit ===== */
+/* ===== Scenario select, switches, and audio bar (galacto / accreto grammar) ===== */
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.control-row label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+.scenario-select {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(14, 20, 40, 0.72);
+  color: var(--text-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+.scenario-select:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.65);
+  outline-offset: 2px;
+}
+.icon-btn {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.icon-btn:hover {
+  background: rgba(var(--accent-rgb), 0.3);
+  color: var(--text-strong);
+}
+.icon-btn.muted {
+  opacity: 0.52;
+  background: transparent;
+}
+input[type='checkbox'].switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+  flex-shrink: 0;
+}
+input[type='checkbox'].switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #dce6ff;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+input[type='checkbox'].switch:checked {
+  background: rgba(var(--accent-rgb), 0.55);
+  border-color: rgba(var(--accent-rgb), 0.85);
+}
+input[type='checkbox'].switch:checked::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+.volume-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.volume-bar input[type='range'] {
+  flex: 1;
+}
+
+/* ===== Footer: essays, tools, coffee + TRE credit ===== */
 .panel-footer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+.footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+}
+.doclink {
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  opacity: 0.82;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+.doclink:hover,
+.doclink:focus-visible {
+  color: var(--accent);
+  opacity: 1;
+  text-decoration: underline;
+  outline: none;
+}
+
+/* ===== Native Shortcuts Popover ===== */
+.shortcuts-popover {
+  margin: auto;
+  padding: 20px 22px;
+  width: min(26rem, calc(100vw - 2rem));
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: rgba(10, 14, 28, 0.94);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72);
+  color: var(--text);
+}
+.shortcuts-popover::backdrop {
+  background: rgba(2, 4, 10, 0.55);
+  backdrop-filter: blur(3px);
+}
+.shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.shortcuts-head h2 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+.shortcuts-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 9px 14px;
+  align-items: center;
+  font-size: 13px;
+}
+.shortcuts-list kbd {
+  justify-self: start;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+  color: var(--text-strong);
+  white-space: nowrap;
 }
 .coffee {
   display: flex;

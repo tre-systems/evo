@@ -342,12 +342,16 @@ export class AudioEngine {
     }
   }
 
-  adjustVolume(delta) {
-    this.volume = Math.min(Math.max(this.volume + delta, 0), 1);
+  setVolume(level) {
+    this.volume = Math.min(Math.max(level, 0), 1);
     if (this.enabled) {
-      this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.15);
+      this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.12);
     }
     return this.volume;
+  }
+
+  adjustVolume(delta) {
+    return this.setVolume(this.volume + delta);
   }
 
   // Update the continuous layers and schedule look-ahead melodic notes.

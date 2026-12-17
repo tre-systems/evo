@@ -2,38 +2,71 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Evo — Artificial Life Simulation</title>
     <meta
       name="description"
-      content="A browser artificial-life world: thousands of gene-carrying creatures evolve by natural selection — speciating into distinct colours and body plans, hunting, and surging through boom/bust cycles. Rust + WebGPU."
+      content="A browser artificial-life world: thousands of gene-carrying deep-sea creatures evolve by natural selection — speciating into distinct colours and body plans, hunting, and generating a live ambient soundscape. Rust + WebGPU."
     />
-    <meta name="theme-color" content="#05060d" />
     <link rel="canonical" href="https://evo.tre.systems/" />
-    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 
-    <!-- Social cards (image links to the repo screenshot, which auto-refreshes) -->
+    <!-- Open Graph / Twitter social card (self-hosted, matching galacto & accreto) -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Total Reality Engineering" />
     <meta property="og:title" content="Evo — Artificial Life Simulation" />
     <meta
       property="og:description"
-      content="Thousands of gene-carrying creatures evolve by natural selection — speciating into colours and body plans, hunting, and riding boom/bust cycles. Rust + WebGPU, in the browser."
+      content="Thousands of gene-carrying creatures evolve by natural selection — speciating into colours and body plans, hunting, riding ocean currents, and generating ambient music. Rust + WebGPU."
     />
     <meta property="og:url" content="https://evo.tre.systems/" />
+    <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta
-      property="og:image"
-      content="https://raw.githubusercontent.com/tre-systems/evo/main/screenshot.png"
+      property="og:image:alt"
+      content="Bioluminescent deep-sea creatures, swirling emerald plankton clouds, and glowing trails evolving in Evo."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Evo — Artificial Life Simulation" />
     <meta
       name="twitter:description"
-      content="An evolving, speciating swarm of gene-carrying creatures, rendered with WebGPU. Watch natural selection, predation, and boom/bust unfold."
+      content="An evolving, speciating deep-sea swarm of gene-carrying creatures rendered in WebGPU with a live generative soundscape."
     />
-    <meta
-      name="twitter:image"
-      content="https://raw.githubusercontent.com/tre-systems/evo/main/screenshot.png"
-    />
+    <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
+
+    <!-- PWA: installable, offline-capable app shell -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#05060d" />
+    <meta name="application-name" content="Evo" />
+    <meta name="apple-mobile-web-app-title" content="Evo" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Evo",
+        "url": "https://evo.tre.systems/",
+        "description": "A real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with a live generative soundscape.",
+        "applicationCategory": "SimulationApplication",
+        "operatingSystem": "Web browser",
+        "author": {
+          "@type": "Person",
+          "name": "Rob Gilks",
+          "url": "https://tre.systems/"
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "GBP"
+        }
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -50,6 +83,15 @@
           id="simulation-canvas"
           title="Click food · Shift/dbl-click seed life · drag pan · scroll/pinch zoom · Space pause · F frame · A auto-cam · N new world · M sound"
         ></canvas>
+
+        <!-- Minimal boot indicator (dissolves smoothly on first rendered frame) -->
+        <div id="loading" class="loading" aria-live="polite">
+          <img src="/favicon.svg" alt="" width="56" height="56" />
+          <span>Starting Evo…</span>
+        </div>
+
+        <!-- Ephemeral top-center confirmation toast (hidden unless triggered) -->
+        <div id="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
         <section
           id="status-notice"
@@ -71,8 +113,8 @@
           <p id="status-notice-detail" class="status-notice-detail" hidden></p>
         </section>
 
-        <!-- Glass control panel: a ⚙ handle toggles it (tap) and drags it
-             (press + move). Starts collapsed to a discreet cog over the art. -->
+        <!-- Pointer-reveal glass control panel: collapses to a discreet SVG cog
+             that fades away during stillness so the living art stays unobstructed. -->
         <div id="controls" class="collapsed">
           <button
             id="controls-toggle"
@@ -82,22 +124,83 @@
             aria-label="Toggle controls"
             title="Show controls (drag to move)"
           >
-            <span id="controls-icon" aria-hidden="true">⚙</span>
+            <span id="controls-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                <path
+                  d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.21.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
+                />
+              </svg>
+            </span>
             <span id="controls-label">Evo</span>
           </button>
 
           <div id="controls-body">
+            <!-- Scenario picker + Restart (matches galacto & accreto) -->
+            <div class="control-row">
+              <label for="scenario-select">World</label>
+              <select id="scenario-select" class="scenario-select">
+                <option value="reef" selected>Reef Bloom · balanced</option>
+                <option value="hunt">Abyssal Hunt · fast chases</option>
+                <option value="drift">Plankton Drift · meditative</option>
+                <option value="clash">Speciation Clash · territories</option>
+                <option value="random">Random Universe · fresh seed</option>
+              </select>
+              <button
+                id="reset"
+                class="icon-btn"
+                type="button"
+                aria-label="Restart world"
+                title="Restart world (R)"
+              >
+                ↻
+              </button>
+            </div>
+
             <!-- Instant actions -->
             <div class="actions">
-              <button id="reset" class="btn act" type="button">Reset</button>
+              <button id="pause" class="btn act" type="button" title="Pause / Resume (Space)">Pause</button>
               <button id="cull" class="btn act" type="button" title="Remove half the population">Cull</button>
               <button id="bloom" class="btn act" type="button" title="Spawn a burst of new life">Bloom</button>
-              <button id="sound" class="btn sound-btn active" type="button" title="Sound on/off (M) · volume ↑/↓">♪</button>
+            </div>
+
+            <!-- Autopilot camera + Volume / Mute -->
+            <div class="control-row">
+              <label for="autopilot-toggle">Autopilot camera</label>
+              <input
+                id="autopilot-toggle"
+                type="checkbox"
+                class="switch"
+                role="switch"
+                title="Gently glide between hunts, clusters, and blooms (A)"
+              />
+            </div>
+
+            <div class="volume-bar">
+              <label for="volume-slider" style="font-size: 13px; font-weight: 500;">Sound</label>
+              <input
+                id="volume-slider"
+                type="range"
+                min="0"
+                max="100"
+                value="48"
+                step="1"
+                aria-label="Sound volume"
+              />
+              <button
+                id="sound"
+                class="icon-btn"
+                type="button"
+                aria-pressed="true"
+                aria-label="Toggle sound"
+                title="Sound on/off (M) · volume ↑/↓"
+              >
+                🔊
+              </button>
             </div>
 
             <!-- Ecosystem controls -->
-            <div class="group">
-              <div class="group-title">Ecosystem</div>
+            <details class="group" open>
+              <summary>Ecosystem</summary>
               <div class="ctrl">
                 <div class="row"><label for="ambient-energy">Food</label><span class="val" id="food-value">1.10</span></div>
                 <input type="range" id="ambient-energy" min="0" max="2" step="0.05" value="1.1" />
@@ -118,9 +221,9 @@
                 <div class="row"><label for="energy-cost">Metabolism</label><span class="val" id="energy-value">0.22</span></div>
                 <input type="range" id="energy-cost" min="0.02" max="0.7" step="0.01" value="0.22" />
               </div>
-            </div>
+            </details>
 
-            <!-- Food field: how patches regrow, deplete, and persist (collapsible) -->
+            <!-- Food field: how patches regrow, deplete, and persist -->
             <details class="group">
               <summary title="How the food field behaves over time">Food field</summary>
               <div class="ctrl">
@@ -137,7 +240,7 @@
               </div>
             </details>
 
-            <!-- Motion & physics controls (collapsible) -->
+            <!-- Motion & physics controls -->
             <details class="group">
               <summary>Motion &amp; Physics</summary>
               <div class="ctrl">
@@ -161,7 +264,6 @@
             <!-- Visuals: instant, purely-cosmetic eye-candy controls -->
             <details class="group">
               <summary>Visuals</summary>
-              <!-- Trait lens: cycle what creature colour represents. -->
               <div class="actions">
                 <button id="color-mode" class="btn act" type="button" title="Cycle what creature colour shows: lineage, speed, health, behaviour">Colour: Lineage</button>
               </div>
@@ -181,13 +283,24 @@
                 <div class="row"><label for="brightness">Brightness</label><span class="val" id="brightness-value">0.80</span></div>
                 <input type="range" id="brightness" min="0.4" max="1.2" step="0.05" value="0.8" />
               </div>
+              <div class="control-row" id="wake-row" hidden>
+                <label for="keep-awake">Keep screen awake</label>
+                <input id="keep-awake" type="checkbox" class="switch" role="switch" />
+              </div>
             </details>
 
-            <!-- Footer: support + credit -->
+            <!-- Footer: companion essays, collection tools, support + TRE credit -->
             <div class="panel-footer">
-              <a class="coffee" id="bmc-link" href="https://ko-fi.com/N4N31DPNUS" target="_blank" rel="noopener noreferrer">
+              <div class="footer-row">
+                <a class="doclink" href="/biology">Biology</a>
+                <a class="doclink" href="/sound">Sound</a>
+                <button id="share-seed-btn" type="button" class="doclink" title="Copy a direct link to this universe seed">Share Seed</button>
+                <button id="save-poster-btn" type="button" class="doclink" title="Download a crisp PNG snapshot of the current frame">Save Poster</button>
+                <button id="shortcuts-btn" type="button" class="doclink" popovertarget="shortcuts-popover">Shortcuts</button>
+              </div>
+              <a class="coffee" id="bmc-link" href="https://ko-fi.com/robgilks" target="_blank" rel="noopener noreferrer">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 3H4v10a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5v-2h1a3 3 0 0 0 0-6h-1V3zm0 4h1a1 1 0 0 1 0 2h-1V7zM2 21h18v2H2z" /></svg>
-                Buy me a coffee
+                Support this project
               </a>
               <a class="credit" href="https://tre.systems" target="_blank" rel="noopener noreferrer">
                 <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="214" y="288" width="80" height="206" fill="#888" transform="rotate(22,262,295)" /><path d="M256 36 L72 476 L440 476 Z" fill="none" stroke="#888" stroke-width="34" stroke-linejoin="round" /><circle cx="256" cy="288" r="40" fill="#888" /></svg>
@@ -196,12 +309,33 @@
             </div>
           </div>
         </div>
+
+        <!-- On-demand native keyboard & gesture reference popover -->
+        <div id="shortcuts-popover" class="shortcuts-popover" popover>
+          <div class="shortcuts-head">
+            <h2>Controls &amp; Shortcuts</h2>
+            <button type="button" class="icon-btn" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
+          </div>
+          <div class="shortcuts-list">
+            <kbd>Click / Tap</kbd><span>Drop a renewable food cloud</span>
+            <kbd>Shift+Click / Dbl</kbd><span>Seed a burst of new life</span>
+            <kbd>Drag / Pinch</kbd><span>Pan and zoom the camera</span>
+            <kbd>Space</kbd><span>Pause or resume time</span>
+            <kbd>A</kbd><span>Toggle autopilot camera</span>
+            <kbd>F</kbd><span>Frame the whole swarm</span>
+            <kbd>N</kbd><span>Roll a new random universe</span>
+            <kbd>R</kbd><span>Restart current seed</span>
+            <kbd>M</kbd><span>Mute or unmute sound</span>
+            <kbd>↑ / ↓</kbd><span>Adjust sound volume</span>
+            <kbd>H / Esc</kbd><span>Toggle or close controls</span>
+          </div>
+        </div>
       </main>
     </div>
 
     <script src="js/sentry-config.js?v=dev"></script>
     <script src="js/sentry.js?v=dev" defer></script>
-    <script type="module" src="js/app.js?v=9b218cf"></script>
+    <script type="module" src="js/app.js?v=dev"></script>
     <!-- Cloudflare Web Analytics: anonymous visit counts, production origin only. -->
     <script>
       if (location.hostname.endsWith('tre.systems')) {

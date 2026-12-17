@@ -4,7 +4,7 @@ import init, {
   WebGpuRenderer,
   init_panic_hook,
   SimParam,
-} from "../pkg/evo.js?v=bab2bc7";
+} from "../pkg/evo.js?v=dev";
 import { AudioEngine } from "./audio.js?v=dev";
 
 // The simulation's starting parameters live in Rust as the single source of
@@ -15,6 +15,63 @@ import { AudioEngine } from "./audio.js?v=dev";
 // mirror those defaults (display only — the sim uses the Rust values).
 const CONFIG_JSON = "";
 const DEFAULT_SEED = 12345;
+const DEFAULT_VOLUME = 0.48;
+
+// Curated starting worlds — each selects a seed and gentle slider overrides
+// (while leaving `reef` on Rust's canonical `SimulationConfig::browser_default`).
+const SCENARIOS = {
+  reef: {
+    label: "Reef Bloom",
+    seed: DEFAULT_SEED,
+    tempo: 30,
+    params: {},
+    visual: { glow: 0.36, trails: 0.835, brightness: 0.8, size: 0.2 },
+  },
+  hunt: {
+    label: "Abyssal Hunt",
+    seed: 42071,
+    tempo: 42,
+    params: {
+      "predation-reach": 14,
+      "particle-force": 0.4,
+      "ambient-energy": 1.25,
+      "energy-cost": 0.24,
+    },
+    visual: { glow: 0.42, trails: 0.855, brightness: 0.85, size: 0.2 },
+  },
+  drift: {
+    label: "Plankton Drift",
+    seed: 7331,
+    tempo: 18,
+    params: {
+      "predation-reach": 3,
+      "particle-force": 0.1,
+      "particle-friction": 0.97,
+      "ambient-energy": 1.25,
+      "food-regrow": 0.045,
+    },
+    visual: { glow: 0.44, trails: 0.885, brightness: 0.82, size: 0.22 },
+  },
+  clash: {
+    label: "Speciation Clash",
+    seed: 88888,
+    tempo: 34,
+    params: {
+      "particle-force": 0.65,
+      "predation-reach": 11,
+      "repro-threshold": 0.4,
+      "edge-repulsion": 0.45,
+    },
+    visual: { glow: 0.38, trails: 0.84, brightness: 0.82, size: 0.2 },
+  },
+  random: {
+    label: "Random Universe",
+    randomSeed: true,
+    tempo: 30,
+    params: {},
+    visual: { glow: 0.36, trails: 0.835, brightness: 0.8, size: 0.2 },
+  },
+};
 
 // Ecosystem + motion sliders, each mapping one DOM slider to one SimParam.
 // Adding a slider is a one-line entry here plus the markup in index.html.
@@ -76,10 +133,18 @@ class EvolutionApp {
     // interaction (see armAudioAutostart). Toggle with the Sound button or M.
     this.audio = null;
     this.audioEnabled = true;
+    this.volume = DEFAULT_VOLUME;
     this.lastAudioTime = 0;
 
-    // Curated seed by default; overridden by `?seed=<n>` or the `N` hotkey.
-    this.seed = this.resolveInitialSeed();
+    // Optional `?scenario=` and `?seed=` URL parameters.
+    const initial = this.resolveInitialWorld();
+    this.scenarioKey = initial.scenarioKey;
+    this.seed = initial.seed;
+    this.sliderDefaults = new Map();
+    this.toastTimer = null;
+    this.loadingDismissed = false;
+    this.wakeLock = null;
+    this.keepAwake = false;
 
     // Optional nature-documentary auto-director camera (toggle with `A`).
     // Smoothly glides between active clusters, hunts, and feeding patches,
@@ -141,6 +206,7 @@ class EvolutionApp {
       console.log("WebGPU renderer initialized successfully!");
 
       this.setupEventListeners();
+      this.applyScenarioOverrides(this.scenarioKey);
       this.applyVisualParams(); // push the cinematic defaults into the renderer
       this.armAudioAutostart(); // sound is on by default; starts on first gesture
       this.startRenderLoop();
@@ -162,23 +228,46 @@ class EvolutionApp {
 
   setupEventListeners() {
     const panelControls = this.setupPanelControls();
-    this.setupActionButtons();
     this.setupSliders();
+    this.setupActionButtons();
+    this.setupDrawerTools();
     this.setupKeyboardShortcuts(panelControls);
     this.setupCanvasCamera(panelControls);
   }
 
-  // Control panel: a ⚙ handle toggles it (tap) and drags it (press + move),
-  // matching the galacto sandbox. The dragged position persists across loads.
+  // Control panel: a discreet SVG cog toggles it (tap) and drags it (press +
+  // move), and fades away after stillness so the canvas stays 100% unobstructed.
   setupPanelControls() {
     const panel = document.getElementById("controls");
     const handle = document.getElementById("controls-toggle");
+    let hideTimer = null;
+
+    const isOpen = () => !panel.classList.contains("collapsed");
+    const scheduleHide = () => {
+      clearTimeout(hideTimer);
+      if (!isOpen()) {
+        hideTimer = setTimeout(() => {
+          if (!isOpen()) panel.classList.add("chrome-hidden");
+        }, 3200);
+      }
+    };
+    const revealChrome = () => {
+      panel.classList.remove("chrome-hidden");
+      scheduleHide();
+    };
+
     const setCollapsed = (collapsed) => {
       panel.classList.toggle("collapsed", collapsed);
       handle.setAttribute("aria-expanded", String(!collapsed));
       handle.title = collapsed
         ? "Show controls (drag to move)"
         : "Hide controls (drag to move)";
+      if (collapsed) {
+        scheduleHide();
+      } else {
+        clearTimeout(hideTimer);
+        panel.classList.remove("chrome-hidden");
+      }
     };
     const moveTo = (left, top) => {
       panel.style.left = left + "px";
@@ -201,7 +290,14 @@ class EvolutionApp {
       clampIntoView();
     };
     const collapse = () => setCollapsed(true);
-    const isOpen = () => !panel.classList.contains("collapsed");
+
+    // Reveal the collapsed cog on pointer or keyboard activity, then fade again
+    // once the viewer sits back to watch.
+    window.addEventListener("pointermove", revealChrome, { passive: true });
+    window.addEventListener("pointerdown", revealChrome, { passive: true });
+    window.addEventListener("keydown", revealChrome, { passive: true });
+    panel.addEventListener("focusin", revealChrome);
+    scheduleHide();
 
     // Clicking anywhere outside the open panel dismisses it. Using pointerdown
     // ensures dragging a slider thumb outside the panel never closes it.
@@ -273,17 +369,52 @@ class EvolutionApp {
   // Instant actions — immediate, visible effect on the population without
   // touching the (deliberately gradual) ecosystem balance.
   setupActionButtons() {
-    document.getElementById("reset").addEventListener("click", () => this.reset());
+    const scenarioSelect = document.getElementById("scenario-select");
+    if (scenarioSelect) {
+      scenarioSelect.value = this.scenarioKey;
+      scenarioSelect.addEventListener("change", (e) => {
+        this.selectScenario(e.target.value);
+      });
+    }
+
+    document.getElementById("reset").addEventListener("click", () => {
+      this.reset();
+      this.showToast("Restarted world");
+    });
+
+    const pauseBtn = document.getElementById("pause");
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", () => this.togglePause());
+    }
+
     document.getElementById("cull").addEventListener("click", () => {
       this.simulation.cull(0.5);
       if (this.audio && this.audioEnabled) this.audio.cullSigh();
       this.lastRenderedStep = -1; // force a repack so the change shows at once
+      this.showToast("Population culled");
     });
     document.getElementById("bloom").addEventListener("click", () => {
       this.simulation.bloom(500);
       if (this.audio && this.audioEnabled) this.audio.bloomChime(0.5, 0.5);
       this.lastRenderedStep = -1;
+      this.showToast("Life bloomed");
     });
+
+    const autopilotToggle = document.getElementById("autopilot-toggle");
+    if (autopilotToggle) {
+      autopilotToggle.addEventListener("change", (e) => {
+        this.setAutoCamera(e.target.checked);
+      });
+    }
+
+    const volumeSlider = document.getElementById("volume-slider");
+    if (volumeSlider) {
+      volumeSlider.value = String(Math.round(this.volume * 100));
+      volumeSlider.addEventListener("input", (e) => {
+        const level = parseFloat(e.target.value) / 100;
+        this.setVolume(level);
+      });
+    }
 
     // Sound toggle. The click is the user gesture that lets the Web Audio context
     // start; the engine is built lazily on first enable.
@@ -291,21 +422,71 @@ class EvolutionApp {
     if (soundBtn) {
       soundBtn.addEventListener("click", () => this.toggleSound());
     }
+    this.syncSoundControls();
+  }
+
+  // Drawer footer tools & Screen Wake Lock (collection parity with galacto/accreto).
+  setupDrawerTools() {
+    const shareBtn = document.getElementById("share-seed-btn");
+    if (shareBtn) {
+      shareBtn.addEventListener("click", () => this.shareSeed());
+    }
+
+    const posterBtn = document.getElementById("save-poster-btn");
+    if (posterBtn) {
+      posterBtn.addEventListener("click", () => this.savePoster());
+    }
+
+    // Only expose "Keep screen awake" on browsers that implement Wake Lock API.
+    const wakeRow = document.getElementById("wake-row");
+    const wakeToggle = document.getElementById("keep-awake");
+    if ("wakeLock" in navigator && wakeRow && wakeToggle) {
+      wakeRow.hidden = false;
+      wakeToggle.addEventListener("change", async (e) => {
+        this.keepAwake = e.target.checked;
+        if (this.keepAwake) {
+          const ok = await this.acquireWakeLock();
+          if (!ok) {
+            this.keepAwake = false;
+            wakeToggle.checked = false;
+          } else {
+            this.showToast("Screen wake lock on");
+          }
+        } else {
+          await this.releaseWakeLock();
+          this.showToast("Screen wake lock off");
+        }
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.keepAwake) {
+          this.acquireWakeLock();
+        }
+      });
+    }
   }
 
   // Keyboard shortcuts (ignored while editing controls).
   setupKeyboardShortcuts({ toggle, collapse }) {
     document.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "INPUT") return;
+      if (
+        e.target.tagName === "INPUT" ||
+        e.target.tagName === "SELECT" ||
+        e.target.tagName === "TEXTAREA"
+      ) {
+        return;
+      }
       if (e.key === "h" || e.key === "H") {
         toggle();
       } else if (e.key === "Escape") {
+        const popover = document.getElementById("shortcuts-popover");
+        if (popover && popover.matches(":popover-open")) return;
         collapse();
       } else if (e.code === "Space" || e.key === " ") {
         e.preventDefault();
         this.togglePause();
       } else if (e.key === "r" || e.key === "R") {
         this.reset();
+        this.showToast("Restarted world");
       } else if (e.key === "n" || e.key === "N") {
         this.newUniverse();
       } else if (e.key === "a" || e.key === "A") {
@@ -316,10 +497,10 @@ class EvolutionApp {
         this.toggleSound();
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        if (this.audio) this.audio.adjustVolume(0.05);
+        this.setVolume(this.volume + 0.05);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        if (this.audio) this.audio.adjustVolume(-0.05);
+        this.setVolume(this.volume - 0.05);
       }
     });
   }
@@ -329,7 +510,7 @@ class EvolutionApp {
   setupCanvasCamera(panelControls) {
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      this.autoCamera = false;
+      this.setAutoCamera(false, { silent: true });
       const factor = Math.exp(-e.deltaY * 0.001);
       this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.1), 10.0);
       this.cameraTarget.zoom = this.camera.zoom; // manual zoom: no tween lag
@@ -379,7 +560,7 @@ class EvolutionApp {
       } else if (pointers.size === 2) {
         multiTouch = true;
         moved = true;
-        this.autoCamera = false;
+        this.setAutoCamera(false, { silent: true });
         const p = getPinch();
         pinchDist = p.dist;
         pinchMidX = p.midX;
@@ -412,7 +593,7 @@ class EvolutionApp {
       if (pointers.size === 1 && !multiTouch) {
         if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
           moved = true;
-          this.autoCamera = false;
+          this.setAutoCamera(false, { silent: true });
         }
         if (moved) panByPixels(dxPx, dyPx);
       }
@@ -456,6 +637,7 @@ class EvolutionApp {
     for (const s of SLIDERS) {
       const el = document.getElementById(s.id);
       if (!el) continue;
+      this.sliderDefaults.set(s.id, parseFloat(el.value));
       el.addEventListener("input", (e) => {
         const value = parseFloat(e.target.value);
         document.getElementById(s.valueId).textContent = value.toFixed(s.decimals);
@@ -497,16 +679,101 @@ class EvolutionApp {
     });
   }
 
-  // Parse optional `?seed=<n>` URL parameter, falling back to DEFAULT_SEED.
-  resolveInitialSeed() {
+  // Parse optional `?scenario=<key>` and `?seed=<n>` URL parameters.
+  resolveInitialWorld() {
+    let scenarioKey = "reef";
+    let explicitSeed = null;
     try {
-      const raw = new URLSearchParams(window.location.search).get("seed");
+      const params = new URLSearchParams(window.location.search);
+      const scen = params.get("scenario");
+      if (scen && Object.prototype.hasOwnProperty.call(SCENARIOS, scen)) {
+        scenarioKey = scen;
+      }
+      const raw = params.get("seed");
       if (raw !== null && /^\d+$/.test(raw.trim())) {
         const parsed = Number.parseInt(raw.trim(), 10);
-        if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+        if (Number.isSafeInteger(parsed) && parsed >= 0) explicitSeed = parsed;
       }
     } catch {}
-    return DEFAULT_SEED;
+    const spec = SCENARIOS[scenarioKey];
+    const seed =
+      explicitSeed !== null
+        ? explicitSeed
+        : spec.randomSeed
+          ? Math.floor(Math.random() * 1_000_000_000) + 1
+          : spec.seed;
+    return { scenarioKey, seed };
+  }
+
+  // Apply a scenario's slider/param/visual preset onto the live simulation and DOM.
+  applyScenarioOverrides(scenarioKey) {
+    const spec = SCENARIOS[scenarioKey] || SCENARIOS.reef;
+    for (const s of SLIDERS) {
+      const el = document.getElementById(s.id);
+      if (!el) continue;
+      const base = this.sliderDefaults.has(s.id)
+        ? this.sliderDefaults.get(s.id)
+        : parseFloat(el.value);
+      const val =
+        spec.params && Object.prototype.hasOwnProperty.call(spec.params, s.id)
+          ? spec.params[s.id]
+          : base;
+      el.value = String(val);
+      const label = document.getElementById(s.valueId);
+      if (label) label.textContent = val.toFixed(s.decimals);
+      if (this.simulation && val !== base) {
+        this.simulation.update_param(s.param, val);
+      }
+    }
+
+    const simSpeed = document.getElementById("sim-speed");
+    if (simSpeed && Number.isFinite(spec.tempo)) {
+      this.targetFPS = spec.tempo;
+      simSpeed.value = String(spec.tempo);
+      const label = document.getElementById("sim-speed-value");
+      if (label) label.textContent = spec.tempo.toFixed(0);
+    }
+
+    if (spec.visual) {
+      Object.assign(this.visual, spec.visual);
+      for (const s of VISUAL_SLIDERS) {
+        const el = document.getElementById(s.id);
+        const val = this.visual[s.key];
+        if (el) el.value = String(val);
+        const label = document.getElementById(s.valueId);
+        if (label) label.textContent = val.toFixed(s.decimals);
+      }
+      this.applyVisualParams();
+    }
+  }
+
+  selectScenario(scenarioKey) {
+    const spec = SCENARIOS[scenarioKey];
+    if (!spec) return;
+    this.scenarioKey = scenarioKey;
+    this.seed = spec.randomSeed
+      ? Math.floor(Math.random() * 1_000_000_000) + 1
+      : spec.seed;
+    this.syncUrlParams();
+    this.reset();
+    this.showToast(spec.label);
+  }
+
+  syncUrlParams() {
+    try {
+      const url = new URL(window.location.href);
+      if (this.scenarioKey && this.scenarioKey !== "reef") {
+        url.searchParams.set("scenario", this.scenarioKey);
+      } else {
+        url.searchParams.delete("scenario");
+      }
+      if (this.seed !== DEFAULT_SEED || this.scenarioKey !== "reef") {
+        url.searchParams.set("seed", String(this.seed));
+      } else {
+        url.searchParams.delete("seed");
+      }
+      window.history.replaceState(null, "", url);
+    } catch {}
   }
 
   // Size the canvas backing buffer for crisp HiDPI / Retina rendering (capped at 2x).
@@ -536,38 +803,59 @@ class EvolutionApp {
 
   reset() {
     this.paused = false;
-    this.autoCamera = false;
+    this.syncPauseButton();
+    this.setAutoCamera(false, { silent: true });
     this.createSimulation();
+    this.applyScenarioOverrides(this.scenarioKey);
     // Ease back to the default framing as the new world spawns and grows.
     this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
   }
 
-  // Freeze or resume simulation time (Space key). Camera pan/zoom and cursor
-  // actions stay active while paused so you can inspect a moment up close.
+  // Freeze or resume simulation time (Space key or Pause button). Camera
+  // pan/zoom and cursor actions stay active while paused.
   togglePause() {
     this.paused = !this.paused;
     if (!this.paused) {
       this.lastUpdateTime = performance.now();
     }
+    this.syncPauseButton();
+    this.showToast(this.paused ? "Paused" : "Resumed");
+  }
+
+  syncPauseButton() {
+    const btn = document.getElementById("pause");
+    if (!btn) return;
+    btn.textContent = this.paused ? "Resume" : "Pause";
+    btn.classList.toggle("active", this.paused);
   }
 
   // Roll a brand-new random universe (fresh particle-life physics + lineages)
   // and reflect it in `?seed=` so memorable worlds can be bookmarked or shared.
   newUniverse() {
     this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("seed", String(this.seed));
-      window.history.replaceState(null, "", url);
-    } catch {}
+    const select = document.getElementById("scenario-select");
+    if (select) select.value = "random";
+    this.scenarioKey = "random";
+    this.syncUrlParams();
     this.reset();
+    this.showToast("New universe · seed " + this.seed);
   }
 
   // Toggle the optional nature-documentary auto-director camera (`A` key).
   toggleAutoCamera() {
-    this.autoCamera = !this.autoCamera;
-    if (this.autoCamera) {
+    this.setAutoCamera(!this.autoCamera);
+  }
+
+  setAutoCamera(on, { silent = false } = {}) {
+    const changed = this.autoCamera !== on;
+    this.autoCamera = on;
+    const toggle = document.getElementById("autopilot-toggle");
+    if (toggle && toggle.checked !== on) toggle.checked = on;
+    if (on) {
       this.advanceAutoCamera(performance.now());
+    }
+    if (!silent && changed) {
+      this.showToast(on ? "Autopilot camera on" : "Autopilot camera off");
     }
   }
 
@@ -600,7 +888,7 @@ class EvolutionApp {
   // the view. Animated via the camera tween. Bound to the 'f' key.
   frame() {
     if (!this.simulation) return;
-    this.autoCamera = false;
+    this.setAutoCamera(false, { silent: true });
     const f = this.simulation.get_view_focus(); // [cx, cy, radius] in world units
     const half = this.simulation.get_world_size() / 2;
     const r = Math.max(f[2], 1e-3);
@@ -657,6 +945,7 @@ class EvolutionApp {
     if (!this.audio) {
       try {
         this.audio = new AudioEngine();
+        this.audio.setVolume(this.volume);
       } catch (e) {
         console.error("Audio init failed:", e);
         return;
@@ -664,13 +953,32 @@ class EvolutionApp {
     }
     this.audioEnabled = !this.audioEnabled;
     await this.audio.setEnabled(this.audioEnabled);
-    this.syncSoundButton();
+    this.syncSoundControls();
+    this.showToast(this.audioEnabled ? "Sound on" : "Sound muted");
   }
 
-  // Reflect the audio on/off state on the Sound button (highlighted = on).
-  syncSoundButton() {
+  setVolume(level) {
+    this.volume = Math.min(Math.max(level, 0), 1);
+    if (this.audio) {
+      this.audio.setVolume(this.volume);
+    }
+    this.syncSoundControls();
+  }
+
+  // Reflect audio mute & volume level on the drawer controls.
+  syncSoundControls() {
     const btn = document.getElementById("sound");
-    if (btn) btn.classList.toggle("active", this.audioEnabled);
+    if (btn) {
+      const muted = !this.audioEnabled || this.volume <= 0.001;
+      btn.textContent = muted ? "🔇" : "🔊";
+      btn.setAttribute("aria-pressed", String(!muted));
+      btn.classList.toggle("muted", muted);
+    }
+    const slider = document.getElementById("volume-slider");
+    if (slider) {
+      const pct = String(Math.round(this.volume * 100));
+      if (slider.value !== pct) slider.value = pct;
+    }
   }
 
   // Audio is on by default, but a Web Audio context can't start until a user
@@ -683,16 +991,106 @@ class EvolutionApp {
       if (!this.audio) {
         try {
           this.audio = new AudioEngine();
+          this.audio.setVolume(this.volume);
         } catch (e) {
           console.error("Audio init failed:", e);
           return;
         }
       }
       this.audio.setEnabled(true);
-      this.syncSoundButton();
+      this.syncSoundControls();
     };
     window.addEventListener("pointerdown", start);
     window.addEventListener("keydown", start);
+  }
+
+  // Ephemeral top-center confirmation toast (never stays on screen).
+  showToast(message) {
+    const el = document.getElementById("status-toast");
+    if (!el) return;
+    el.textContent = message;
+    el.classList.add("show");
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      el.classList.remove("show");
+    }, 1800);
+  }
+
+  // Dissolve the initial boot overlay right after the first rendered frame.
+  dismissLoading() {
+    if (this.loadingDismissed) return;
+    this.loadingDismissed = true;
+    const el = document.getElementById("loading");
+    if (!el) return;
+    el.classList.add("done");
+    setTimeout(() => {
+      el.hidden = true;
+    }, 520);
+  }
+
+  // Copy a direct bookmarkable link to the current universe seed.
+  async shareSeed() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("seed", String(this.seed));
+    if (this.scenarioKey && this.scenarioKey !== "reef") {
+      url.searchParams.set("scenario", this.scenarioKey);
+    }
+    const href = url.toString();
+    try {
+      await navigator.clipboard.writeText(href);
+      this.showToast("Seed link copied");
+    } catch {
+      window.history.replaceState(null, "", url);
+      this.showToast("Seed updated in URL");
+    }
+  }
+
+  // Capture a crisp PNG snapshot synchronously after a WebGPU render pass
+  // so the swapchain buffer is guaranteed to contain the live frame.
+  savePoster() {
+    if (!this.canvas || !this.renderer) return;
+    requestAnimationFrame((now) => {
+      this.render(now);
+      this.canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            this.showToast("Unable to export poster");
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `evo-seed-${this.seed}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          this.showToast("Saved poster");
+        },
+        "image/png"
+      );
+    });
+  }
+
+  async acquireWakeLock() {
+    if (!("wakeLock" in navigator)) return false;
+    try {
+      this.wakeLock = await navigator.wakeLock.request("screen");
+      this.wakeLock.addEventListener("release", () => {
+        this.wakeLock = null;
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async releaseWakeLock() {
+    if (!this.wakeLock) return;
+    try {
+      await this.wakeLock.release();
+    } catch {}
+    this.wakeLock = null;
   }
 
   // Push the cosmetic visual params (Glow / Trails / Brightness / Size) to the
@@ -722,6 +1120,7 @@ class EvolutionApp {
       // render.
       this.updateCamera(currentTime);
       this.render(currentTime);
+      this.dismissLoading();
 
       // Drive the soundscape from the live sim features (~8x/sec; look-ahead
       // scheduler keeps notes sample-accurate regardless of frame rate).
@@ -784,6 +1183,7 @@ class EvolutionApp {
     );
   }
   showUnsupportedNotice({ title, body, hint, detail = "" }) {
+    this.dismissLoading();
     const notice = document.getElementById("status-notice");
     if (!notice) return;
     document.getElementById("status-notice-title").textContent = title;
@@ -812,6 +1212,10 @@ class EvolutionApp {
 // Start the application when the page loads
 window.addEventListener("load", () => {
   const app = new EvolutionApp();
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
 
   // Handle window resize (preserving HiDPI backing scale)
   window.addEventListener("resize", () => {

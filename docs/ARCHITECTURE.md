@@ -33,7 +33,7 @@ src/
 ├── web/                # WebGPU renderer + bloom post-process (wasm32-only deps)
 ├── shader.wgsl         # Particle shader: vertex (interpolation + camera) + fragment (additive glow)
 └── post.wgsl           # Bloom: bright-pass → Gaussian blur → tonemapped composite
-web/                    # Static frontend (index.html, css/style.css, js/app.js, js/audio.js, _headers) — the deploy root
+web/                    # Static frontend (index.html, biology.html, sound.html, css/, js/, manifest.json, sw.js, icons, og-card.png, _headers) — the deploy root
 scripts/                # build-web.sh, wasm-pack.mjs (pinned binary runner), check-routing.mjs, smoke-test.mjs, setup.sh
 examples/               # headless.rs — fixed-seed CLI timing and stats runner
 benches/                # simulation.rs — Criterion benchmarks over the per-tick hot loop
@@ -117,9 +117,9 @@ The thread pool is initialised from JS via `wasm-bindgen-rayon`. The atomics-ena
 
 ## Build & Deploy
 
-- `npm run build` → `scripts/build-web.sh`: builds via `scripts/wasm-pack.mjs` (pinned official `wasm-pack` binary cached under `target/wasm-pack/`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs in `web/index.html`, `web/js/app.js`, and `web/js/sentry-config.js`.
+- `npm run build` → `scripts/build-web.sh`: builds via `scripts/wasm-pack.mjs` (pinned official `wasm-pack` binary cached under `target/wasm-pack/`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs and cache revisions in `web/index.html`, `web/biology.html`, `web/sound.html`, `web/js/app.js`, `web/js/sentry-config.js`, and `web/sw.js`.
 - `npm run dev` → `wrangler pages dev web` (serves `web/`, honours `_headers`, port 8788).
-- `npm run test:smoke` → `scripts/smoke-test.mjs` (Playwright smoke test verifying cross-origin isolation, canvas render or WebGPU fallback notice, and zero page/request errors).
+- `npm run test:smoke` → `scripts/smoke-test.mjs` (Playwright smoke test verifying cross-origin isolation, canvas render or WebGPU fallback notice, scenario switching, shortcuts popover, companion essay pages `/biology` & `/sound`, and zero page/request errors).
 - `npm run deploy` → build, then `wrangler pages deploy web --project-name evo`.
 - `cargo run --release --example headless` → native fixed-seed CLI runner for timing and stats (renderer dependencies are gated to `wasm32`, keeping native builds fast).
 - `cargo bench` → Criterion benchmarks over `spatial_grid_rebuild`, `neighbor_lookup`, `movement`, `interaction`, and `full_tick`.

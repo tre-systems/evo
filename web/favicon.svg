@@ -1,3 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <text x="16" y="20" font-family="Arial, sans-serif" font-size="20" text-anchor="middle" fill="#000000">🦠</text>
-</svg> 
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#0e1e36"/>
+      <stop offset="55%" stop-color="#070c19"/>
+      <stop offset="100%" stop-color="#05060d"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="40%" r="44%">
+      <stop offset="0%" stop-color="#4de3a7" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#79d6ff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#05060d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bell" x1="20%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#7ef7c9"/>
+      <stop offset="48%" stop-color="#3cd7c2"/>
+      <stop offset="100%" stop-color="#6ca6ff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#79d6ff"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c39bff"/>
+    </linearGradient>
+    <linearGradient id="tentacle" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#79f2d0" stop-opacity="0.95"/>
+      <stop offset="65%" stop-color="#7aa2f7" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#b794ff" stop-opacity="0.08"/>
+    </linearGradient>
+    <radialGradient id="core" cx="50%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#a8ffea"/>
+      <stop offset="100%" stop-color="#4de3a7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Deep abyssal badge -->
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect x="6" y="6" width="500" height="500" rx="110" fill="none" stroke="#79d6ff" stroke-opacity="0.18" stroke-width="4"/>
+
+  <!-- Bioluminescent aura -->
+  <circle cx="256" cy="218" r="205" fill="url(#halo)"/>
+
+  <!-- Undulating tentacles -->
+  <g fill="none" stroke="url(#tentacle)" stroke-linecap="round">
+    <path d="M204 274 C188 326, 218 358, 196 418" stroke-width="14"/>
+    <path d="M256 282 C272 336, 238 378, 258 438" stroke-width="16"/>
+    <path d="M308 274 C324 326, 294 358, 316 418" stroke-width="14"/>
+    <path d="M164 264 C146 308, 166 344, 148 386" stroke-width="9" opacity="0.65"/>
+    <path d="M348 264 C366 308, 346 344, 364 386" stroke-width="9" opacity="0.65"/>
+  </g>
+
+  <!-- Outer translucent medusa bell -->
+  <path
+    d="M120 248 C120 144, 180 94, 256 94 C332 94, 392 144, 392 248 C392 268, 368 282, 336 276 C308 271, 286 286, 256 286 C226 286, 204 271, 176 276 C144 282, 120 268, 120 248 Z"
+    fill="url(#bell)"
+    fill-opacity="0.28"
+    stroke="url(#rim)"
+    stroke-width="10"
+  />
+
+  <!-- Inner harmonic bell arch -->
+  <path
+    d="M156 244 C156 168, 200 128, 256 128 C312 128, 356 168, 356 244"
+    fill="none"
+    stroke="#a8ffea"
+    stroke-opacity="0.5"
+    stroke-width="6"
+    stroke-linecap="round"
+  />
+
+  <!-- Glowing genetic nucleus -->
+  <circle cx="256" cy="204" r="64" fill="url(#core)" opacity="0.9"/>
+  <circle cx="256" cy="204" r="24" fill="#ffffff" opacity="0.95"/>
+
+  <!-- Drifting bioluminescent plankton motes -->
+  <circle cx="116" cy="134" r="7" fill="#79d6ff" opacity="0.85"/>
+  <circle cx="398" cy="132" r="6" fill="#4de3a7" opacity="0.8"/>
+  <circle cx="394" cy="348" r="5" fill="#c39bff" opacity="0.75"/>
+  <circle cx="114" cy="342" r="5" fill="#4de3a7" opacity="0.7"/>
+</svg>

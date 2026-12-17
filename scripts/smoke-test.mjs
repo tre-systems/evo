@@ -84,6 +84,16 @@ async function checkPrimaryBoot(browser) {
     assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join("; ")}`);
     assert.equal(noticeHidden, true, "status notice must stay hidden when WebGPU is active");
 
+    // Boot loader must dissolve once rendering starts.
+    await page.waitForFunction(
+      () => {
+        const el = document.getElementById("loading");
+        return !el || el.hidden || el.classList.contains("done");
+      },
+      null,
+      { timeout: 5_000 },
+    );
+
     // Controls start collapsed so the simulation stays full-bleed by default.
     const collapsedInitial = await page
       .locator("#controls")
@@ -96,6 +106,15 @@ async function checkPrimaryBoot(browser) {
       .locator("#controls")
       .evaluate((el) => !el.classList.contains("collapsed"));
     assert.equal(expanded, true, "clicking controls toggle must expand panel");
+
+    // Switching scenarios and opening the shortcuts popover work cleanly.
+    await page.locator("#scenario-select").selectOption("hunt");
+    await page.locator("#shortcuts-btn").click();
+    const popoverOpen = await page
+      .locator("#shortcuts-popover")
+      .evaluate((el) => el.matches(":popover-open"));
+    assert.equal(popoverOpen, true, "shortcuts popover must open");
+    await page.keyboard.press("Escape");
 
     await page.mouse.click(40, 40);
     const collapsedAfterOutside = await page
@@ -110,7 +129,7 @@ async function checkPrimaryBoot(browser) {
       .locator("#controls")
       .evaluate((el) => el.classList.contains("collapsed"));
     assert.equal(collapsedAfterEsc, true, "pressing Escape must collapse panel");
-    console.log("Smoke test passed (live WebGPU canvas + controls toggle verified).");
+    console.log("Smoke test passed (live WebGPU canvas, scenarios, popover + controls toggle verified).");
   } else {
     assert.equal(noticeHidden, false, "expected #status-notice when WebGPU is unavailable");
     const title = await page.locator("#status-notice-title").textContent();
@@ -148,10 +167,27 @@ async function checkNoWebGpuFallback(browser) {
   await context.close();
 }
 
+async function checkCompanionPages(browser) {
+  for (const path of ["/biology", "/sound"]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const { pageErrors, consoleErrors, failedRequests } = attachListeners(page, origin);
+    await page.goto(new URL(path, origin).toString(), { waitUntil: "domcontentloaded", timeout: 15_000 });
+    const h1 = await page.locator("header.hero h1").textContent();
+    assert.ok(h1 && h1.trim().length > 0, `${path} must render hero heading`);
+    assert.deepEqual(pageErrors, [], `unexpected page errors on ${path}: ${pageErrors.join("; ")}`);
+    assert.deepEqual(consoleErrors, [], `unexpected console errors on ${path}: ${consoleErrors.join("; ")}`);
+    assert.deepEqual(failedRequests, [], `failed requests on ${path}: ${failedRequests.join("; ")}`);
+    await context.close();
+  }
+  console.log("Companion essay pages (/biology, /sound) smoke check passed.");
+}
+
 const browser = await launchBrowser();
 try {
   await checkPrimaryBoot(browser);
   await checkNoWebGpuFallback(browser);
+  await checkCompanionPages(browser);
 } finally {
   await browser.close();
 }

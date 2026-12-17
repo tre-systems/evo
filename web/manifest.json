@@ -1,0 +1,53 @@
+{
+  "id": "/",
+  "name": "Evo — Artificial Life Simulation",
+  "short_name": "Evo",
+  "description": "Real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with a live generative soundscape.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05060d",
+  "theme_color": "#05060d",
+  "categories": ["education", "entertainment", "simulation"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Random Universe",
+      "short_name": "Random",
+      "url": "/?scenario=random",
+      "description": "Launch a freshly rolled evolutionary seed"
+    },
+    {
+      "name": "How the Biology Works",
+      "short_name": "Biology",
+      "url": "/biology",
+      "description": "Read about genetics, speciation, and currents"
+    },
+    {
+      "name": "How the Sound Works",
+      "short_name": "Sound",
+      "url": "/sound",
+      "description": "Read about the live generative soundscape"
+    }
+  ]
+}

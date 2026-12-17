@@ -16,6 +16,27 @@ assert.match(await home.text(), /<canvas\b/);
 assert.equal(home.headers.get("cross-origin-opener-policy"), "same-origin");
 assert.equal(home.headers.get("cross-origin-embedder-policy"), "require-corp");
 
+const biology = await check("/biology", 200);
+assert.match(await biology.text(), /How Evo[’']s Ecosystem Evolves/);
+
+const sound = await check("/sound", 200);
+assert.match(await sound.text(), /How Evo[’']s Soundscape Works/);
+
+const manifestRes = await check("/manifest.json", 200);
+const manifest = await manifestRes.json();
+assert.equal(manifest.short_name, "Evo");
+assert.equal(manifest.display, "standalone");
+
+const sw = await check("/sw.js", 200);
+assert.match(await sw.text(), /const CACHE = "evo-v/);
+
+const robots = await check("/robots.txt", 200);
+assert.match(await robots.text(), /Allow:\s*\//);
+
+const ogCard = await check("/og-card.png", 200);
+assert.match(ogCard.headers.get("content-type") ?? "", /^image\/png\b/);
+await ogCard.body?.cancel();
+
 const wasm = await check("/pkg/evo_bg.wasm", 200);
 assert.match(wasm.headers.get("content-type") ?? "", /^application\/wasm\b/);
 await wasm.body?.cancel();
@@ -27,4 +48,4 @@ for (const path of ["/routing-check/missing-page", "/pkg/missing.wasm", "/assets
   assert.match(body, /href="\/"/);
   assert.doesNotMatch(body, /<canvas\b/i);
 }
-console.log("Homepage, isolation headers, WASM and 404 routes passed.");
+console.log("Homepage, companion pages, PWA shell, isolation headers, WASM and 404 routes passed.");
