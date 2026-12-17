@@ -379,7 +379,8 @@ fn food_vs(
     out.position = vec4<f32>(screen_pos + quad_pos * screen_radius * ascale, 0.0, 1.0);
     out.uv = quad_pos;
     out.intensity = instance.data.w;
-    out.seed = fract(sin(radius * 37.719 + instance.data.w * 0.01) * 43758.5453);
+    // Smooth, slowly varying phase per patch (no chaotic hash jump during grazing).
+    out.seed = fract(radius * 0.137 + sin(world_pos.x * 0.017 + world_pos.y * 0.023) * 0.5 + 0.5);
     return out;
 }
 
@@ -389,7 +390,7 @@ fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
     let t = uniforms.time * 0.24;
     let p = in.uv;
     let r = length(p);
-    if (r >= 1.05) {
+    if (r >= 0.99) {
         discard;
     }
 
@@ -401,10 +402,13 @@ fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
     let n1 = fbm2(sp * 3.2 + vec2<f32>(in.seed * 9.0 + t * 0.6, -t * 0.45));
     let n2 = fbm2(sp * 5.8 + vec2<f32>(n1 * 1.6 - t * 0.4, n1 * 1.4 + t * 0.5));
 
-    let edge_wobble = 0.88 + 0.22 * n1;
-    let falloff = max(0.0, 1.0 - r / edge_wobble);
+    // Keep the organic boundary strictly inside the inscribed circle (<= 0.92)
+    // and apply a smooth outer mask so the cloud never touches the square quad edge.
+    let edge_wobble = 0.72 + 0.20 * n1;
+    let radial_mask = smoothstep(0.98, 0.72, r);
+    let falloff = max(0.0, 1.0 - r / edge_wobble) * radial_mask;
     let cloud = falloff * falloff * (0.48 + 0.85 * n2);
-    let core = pow(falloff, 3.6) * (0.65 + 0.55 * n1);
+    let core = pow(falloff, 3.4) * (0.65 + 0.55 * n1);
 
     // Subtle microscopic bioluminescent plankton spores twinkling inside lush clouds.
     let spore_cell = floor(sp * 11.0 + vec2<f32>(in.seed * 17.0, 0.0));
@@ -412,7 +416,7 @@ fn food_fs(in: FoodVertexOutput) -> @location(0) vec4<f32> {
     let spore_f = fract(sp * 11.0 + vec2<f32>(in.seed * 17.0, 0.0)) - 0.5;
     let spore_d = length(spore_f - (vec2<f32>(spore_rnd, fract(spore_rnd * 13.7)) - 0.5) * 0.5);
     let spore_twinkle = 0.5 + 0.5 * sin(uniforms.time * 2.2 + spore_rnd * 19.0);
-    let spores = step(0.80, spore_rnd) * smoothstep(0.18, 0.0, spore_d) * falloff * spore_twinkle;
+    let spores = step(0.80, spore_rnd) * smoothstep(0.18, 0.0, spore_d) * falloff * radial_mask * spore_twinkle;
 
     // Lush emerald-turquoise reef glow; grazed patches cool to deep abyssal teal.
     let lush = vec3<f32>(0.14, 0.78, 0.54);
@@ -475,12 +479,19 @@ fn effect_vs(
 @fragment
 fn effect_fs(in: EffectVertexOutput) -> @location(0) vec4<f32> {
     let d = length(in.uv);
+    if (d >= 0.99) {
+        discard;
+    }
     let life = in.life;
-    let thickness = 0.08 + 0.11 * life;
-    let primary = exp(-pow((d - life) / thickness, 2.0));
-    let echo = exp(-pow((d - life * 0.68) / (thickness * 0.8), 2.0)) * 0.35;
+    // Keep expanding rings strictly inside the inscribed circle with a smooth
+    // radial envelope so they never clip against the square quad edges.
+    let ring_r = life * 0.76;
+    let thickness = 0.065 + 0.085 * life;
+    let primary = exp(-pow((d - ring_r) / thickness, 2.0));
+    let echo = exp(-pow((d - ring_r * 0.66) / (thickness * 0.8), 2.0)) * 0.35;
+    let edge_mask = smoothstep(0.98, 0.78, d);
     let fade = pow(1.0 - life, 1.6);
-    let intensity = (primary + echo) * fade;
+    let intensity = (primary + echo) * fade * edge_mask;
 
     var col = vec3<f32>(1.0, 0.82, 0.44); // predation: warm golden spark
     var bright = 0.52;
