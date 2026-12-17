@@ -2,20 +2,89 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#05060d" />
     <title>Page not found · Evo</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
-      body { background: #0b1019; color: #e8eef6; font: 1.1rem/1.5 system-ui, sans-serif; }
-      main { max-width: 32rem; margin: 15vh auto; padding: 1rem; }
-      a { color: #85e1d1; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background:
+          radial-gradient(55% 55% at 50% 28%, rgba(77, 227, 167, 0.11), transparent 72%),
+          #05060d;
+        color: #d7def5;
+        font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        width: min(440px, 100%);
+        padding: 32px 28px;
+        border-radius: 16px;
+        background: rgba(14, 19, 38, 0.72);
+        border: 1px solid rgba(141, 162, 255, 0.18);
+        box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+        text-align: center;
+      }
+      .mark {
+        width: 52px;
+        height: 52px;
+        margin: 0 auto 14px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
+        color: #f3f6ff;
+        letter-spacing: -0.015em;
+      }
+      p {
+        margin: 0 0 22px;
+        color: #9aa6c8;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        padding: 9px 16px;
+        border-radius: 999px;
+        border: 1px solid rgba(141, 162, 255, 0.22);
+        background: rgba(122, 162, 247, 0.08);
+        color: #d7def5;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a.primary {
+        border-color: rgba(77, 227, 167, 0.42);
+        background: rgba(77, 227, 167, 0.14);
+        color: #f3f6ff;
+      }
+      a:hover {
+        border-color: rgba(77, 227, 167, 0.7);
+      }
     </style>
   </head>
   <body>
     <main>
+      <img class="mark" src="/favicon.svg" alt="" width="52" height="52" />
       <h1>Page not found</h1>
       <p>There’s no page or file at this address.</p>
-      <a href="/">Return to Evo</a>
+      <div class="links">
+        <a class="primary" href="/">Return to Evo</a>
+        <a href="/biology">Biology</a>
+        <a href="/sound">Sound</a>
+      </div>
     </main>
   </body>
 </html>
