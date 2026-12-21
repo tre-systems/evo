@@ -24,6 +24,9 @@ use std::f32::consts::{PI, TAU};
 pub const MAX_EXPRESSED_CELLS: usize = 16;
 /// Maximum heritable gene modules in a body plan (mirrored modules express 2 cells).
 pub const MAX_MODULES: usize = 10;
+/// Angular deadzone around the anterior (`0`) and posterior (`PI`) midline where
+/// modules express as a single midline cell rather than a mirrored pair.
+pub const MIRROR_DEADZONE: f32 = 0.22;
 
 /// Functional biological cell / organ type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -114,8 +117,8 @@ pub struct CellModule {
     pub parent: u8,
     /// Attachment angle in `[0, PI]` relative to the parent's anterior axis
     /// (`0` = dead ahead, `PI/2` = lateral right, `PI` = tail/posterior).
-    /// When `mirror = true` and `0.18 < angle < PI - 0.18`, embryogenesis
-    /// expresses BOTH `+angle` and `-angle` bilaterally!
+    /// When `mirror = true` and `MIRROR_DEADZONE < angle < PI - MIRROR_DEADZONE`,
+    /// embryogenesis expresses BOTH `+angle` (right) and `-angle` (left) bilaterally!
     pub angle: f32,
     /// Physical cell radius in world units (`[2.8, 7.2]`).
     pub radius: f32,
@@ -177,7 +180,7 @@ pub struct ExpressedBody {
     pub armor_count: u8,
     /// Streamlining aspect ratio (`length / width` clamped `[0.7, 2.6]`).
     pub elongation: f32,
-    /// Visual sense reach derived from actual `Eye` organs (`44` blind → up to `235` sighted).
+    /// Visual sense reach derived from actual `Eye` organs (`48` blind → up to `235` sighted).
     pub sense_range: f32,
 }
 
@@ -250,15 +253,16 @@ impl BodyPlan {
                 continue;
             }
             let p_slot = (m.parent as usize).min(module_cells.len() - 1);
-            let (p_left, p_right) = module_cells[p_slot];
-            let Some(primary_parent) = p_left else {
+            // `.0` is starboard/right (`+angle`, `side = +1`), `.1` is port/left (`-angle`, `side = -1`).
+            let (p_right, p_left) = module_cells[p_slot];
+            let Some(primary_parent) = p_right else {
                 module_cells.push((None, None));
                 continue;
             };
 
             let r = m.radius.clamp(2.6, 7.4);
             let ang = m.angle.clamp(0.0, PI);
-            let is_off_midline = ang > 0.22 && ang < PI - 0.22;
+            let is_off_midline = ang > MIRROR_DEADZONE && ang < PI - MIRROR_DEADZONE;
 
             // Helper to attach one concrete cell onto `parent_idx` at `signed_angle`.
             let attach = |cells: &mut Vec<ExpressedCell>,
@@ -276,8 +280,9 @@ impl BodyPlan {
                 let dir_angle = if parent_idx == 0 {
                     signed_angle
                 } else {
-                    // Inherit parent branch heading subtly for graceful articulated chains.
-                    p.local_angle * 0.55 + signed_angle * 0.45
+                    // Wrap shortest arc around ±PI so posterior chains never flip forward.
+                    let delta = (signed_angle - p.local_angle + PI).rem_euclid(TAU) - PI;
+                    (p.local_angle + delta * 0.45 + PI).rem_euclid(TAU) - PI
                 };
                 let lx = p.lx + dir_angle.cos() * dist;
                 let ly = p.ly + dir_angle.sin() * dist;
@@ -293,10 +298,15 @@ impl BodyPlan {
                     let dy = fy - existing.ly;
                     let d = (dx * dx + dy * dy).sqrt();
                     let min_d = (r + existing.radius) * 0.72;
-                    if d < min_d && d > 1e-3 {
+                    if d < min_d {
                         let push = min_d - d;
-                        fx += (dx / d) * push;
-                        fy += (dy / d) * push;
+                        if d > 1e-3 {
+                            fx += (dx / d) * push;
+                            fy += (dy / d) * push;
+                        } else {
+                            fx += dir_angle.cos() * push;
+                            fy += dir_angle.sin() * push;
+                        }
                     }
                 }
 
@@ -316,16 +326,16 @@ impl BodyPlan {
                 Some(idx)
             };
 
-            if let Some(mirror_parent) = p_right {
-                // Parent itself is a bilateral pair → attach left child to left parent and right to right!
-                let c_pos = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
-                let c_neg = attach(&mut cells, &mut bonds, mirror_parent, -ang, -1);
-                module_cells.push((c_pos, c_neg));
+            if let Some(left_parent) = p_left {
+                // Parent itself is a bilateral pair → attach right child to right parent and left to left.
+                let c_right = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
+                let c_left = attach(&mut cells, &mut bonds, left_parent, -ang, -1);
+                module_cells.push((c_right, c_left));
             } else if m.mirror && is_off_midline {
-                // Bilateral split off a midline parent!
-                let c_pos = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
-                let c_neg = attach(&mut cells, &mut bonds, primary_parent, -ang, -1);
-                module_cells.push((c_pos, c_neg));
+                // Bilateral split off a midline parent.
+                let c_right = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
+                let c_left = attach(&mut cells, &mut bonds, primary_parent, -ang, -1);
+                module_cells.push((c_right, c_left));
             } else {
                 // Single midline (or asymmetric Gen-0) cell.
                 let side = if !is_off_midline { 0 } else { 1 };
@@ -406,7 +416,12 @@ impl BodyPlan {
             let size_scale = (c.radius / 4.5).clamp(0.6, 1.8);
             max_energy += c.cell_type.energy_capacity() * size_scale;
             repro_cost += c.cell_type.build_cost() * size_scale;
-            base_upkeep += c.cell_type.base_upkeep() * size_scale.powf(1.15);
+            let upkeep_exp = if c.cell_type == CellType::Photo {
+                1.30
+            } else {
+                1.15
+            };
+            base_upkeep += c.cell_type.base_upkeep() * size_scale.powf(upkeep_exp);
 
             match c.cell_type {
                 CellType::Core => {}
@@ -418,12 +433,21 @@ impl BodyPlan {
             }
         }
 
-        // Kleiber-like allometric economy of scale: coordinated multicellular
-        // bodies share core metabolic overhead (scaling as ~n^0.82), while
-        // extreme bloat past 11 cells incurs rising complexity cost.
+        // Mild self-shadowing across multiple chloroplasts prevents giant Photo blobs
+        // from strictly dominating every niche.
+        if photo_count > 1 {
+            let shade = 1.0 / (1.0 + 0.11 * (photo_count - 1) as f32);
+            for c in &mut cells {
+                if c.cell_type == CellType::Photo {
+                    c.exposure = (c.exposure * shade).clamp(0.25, 1.0);
+                }
+            }
+        }
+
+        // Kleiber-like allometric economy of scale on resting upkeep only;
+        // structural construction cost (`repro_cost`) stays strictly conserved!
         let kleiber = (n as f32 / 3.0).max(1.0).powf(-0.18);
         base_upkeep *= kleiber;
-        repro_cost *= (n as f32 / 3.0).max(1.0).powf(-0.22);
         if n > 11 {
             base_upkeep += (n - 11) as f32 * 0.025;
         }
@@ -446,8 +470,8 @@ impl BodyPlan {
             total_mass,
             inertia: inertia.max(12.0),
             bounding_radius,
-            max_energy: max_energy.clamp(65.0, 380.0),
-            repro_cost: repro_cost.clamp(38.0, 260.0),
+            max_energy: max_energy.clamp(24.0, 420.0),
+            repro_cost: repro_cost.max(10.0),
             base_upkeep,
             photo_count,
             flagellum_count,
@@ -499,11 +523,11 @@ impl BodyPlan {
             structural_change = true;
         }
 
-        // 4. Structural cell budding (grow a new organ or bilaterally mirrored pair!).
+        // 4. Structural cell budding (grow a new organ or bilaterally mirrored pair).
         let current_cells = next.express().cells.len();
         if next.modules.len() < MAX_MODULES
             && current_cells < MAX_EXPRESSED_CELLS - 1
-            && rng.random::<f32>() < (0.24 * s).min(0.65)
+            && rng.random::<f32>() < (0.10 * s).min(0.32)
         {
             let parent = rng.random_range(0..=(next.modules.len() as u8));
             let cell_type = CellType::random_organ(rng);
@@ -515,7 +539,9 @@ impl BodyPlan {
                 CellType::Flagellum => rng.random_range(1.65..PI),
                 CellType::Photo | CellType::Armor | CellType::Core => rng.random_range(0.0..PI),
             };
-            let mirror = angle > 0.25 && angle < PI - 0.25 && rng.random::<f32>() < 0.78;
+            let mirror = angle > MIRROR_DEADZONE
+                && angle < PI - MIRROR_DEADZONE
+                && rng.random::<f32>() < 0.72;
             next.modules.push(CellModule {
                 parent,
                 angle,
@@ -527,19 +553,10 @@ impl BodyPlan {
             structural_change = true;
         }
 
-        // 5. Pruning (drop a terminal module so inefficient organs can be shed).
-        if next.modules.len() > 1 && rng.random::<f32>() < (0.07 * s).min(0.28) {
+        // 5. Balanced pruning (shed either a leaf module or an entire branch subtree).
+        if next.modules.len() > 1 && rng.random::<f32>() < (0.10 * s).min(0.32) {
             let drop_idx = rng.random_range(0..next.modules.len());
-            let dropped_slot = (drop_idx + 1) as u8;
-            // Only prune leaf modules to preserve valid parent indices.
-            let has_child = next.modules.iter().any(|m| m.parent == dropped_slot);
-            if !has_child {
-                next.modules.remove(drop_idx);
-                for m in &mut next.modules {
-                    if m.parent > dropped_slot {
-                        m.parent -= 1;
-                    }
-                }
+            if prune_module_subtree(&mut next.modules, drop_idx) {
                 structural_change = true;
             }
         }
@@ -572,9 +589,9 @@ pub struct Genome {
     pub brain: BrainGenome,
     /// Lineage pigment hue on `[0, 1)` (wraps circularly, shifts cleanly on speciation).
     pub hue: f32,
-    /// Per-synapse mutation rate (`[0.08, 0.42]`).
+    /// Per-synapse mutation rate (`[0.005, 0.25]`).
     pub neural_mutation_rate: f32,
-    /// Fraction of max energy kept by parent vs invested into daughter (`[0.35, 0.62]`).
+    /// Fraction of post-build surplus energy invested into daughter (`[0.32, 0.64]`).
     pub offspring_share: f32,
     /// True if this organism is a reintroduced Gen-0 living ancestor.
     #[serde(default)]
@@ -588,7 +605,7 @@ impl Genome {
             body: BodyPlan::primitive_protocell(pure_soup, rng),
             brain: BrainGenome::primitive_random(rng),
             hue: hue.rem_euclid(1.0),
-            neural_mutation_rate: rng.random_range(0.18..0.30),
+            neural_mutation_rate: rng.random_range(0.03..0.05),
             offspring_share: rng.random_range(0.42..0.52),
             is_reintroduced_ancestor: false,
         }
@@ -602,8 +619,8 @@ impl Genome {
             .brain
             .mutate(rng, self.neural_mutation_rate, mutation_scale);
         let hue = (self.hue + rng.random_range(-0.012..0.012)).rem_euclid(1.0);
-        let neural_mutation_rate = if rng.random::<f32>() < 0.25 {
-            (self.neural_mutation_rate + rng.random_range(-0.03..0.03)).clamp(0.08, 0.44)
+        let neural_mutation_rate = if rng.random::<f32>() < 0.20 {
+            (self.neural_mutation_rate + rng.random_range(-0.008..0.008)).clamp(0.005, 0.25)
         } else {
             self.neural_mutation_rate
         };
@@ -639,10 +656,73 @@ impl Genome {
         (d.min(1.0 - d) * 2.0).clamp(0.0, 1.0)
     }
 
-    /// Convert lineage hue into luminous bioluminescent RGB in `[0, 1]`.
-    pub fn lineage_rgb(&self) -> [f32; 3] {
+    /// Convert lineage hue into luminous bioluminescent sRGB in `[0, 1]` (for JSON/UI).
+    pub fn lineage_srgb(&self) -> [f32; 3] {
         hsv_to_rgb(self.hue, 0.78, 0.96)
     }
+
+    /// Convert lineage hue into linear-light RGB via exact sRGB EOTF (for GPU buffers).
+    pub fn lineage_linear_rgb(&self) -> [f32; 3] {
+        let [r, g, b] = self.lineage_srgb();
+        [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
+    }
+
+    /// Convert lineage hue into linear-light RGB for GPU rendering (`lineage_linear_rgb`).
+    pub fn lineage_rgb(&self) -> [f32; 3] {
+        self.lineage_linear_rgb()
+    }
+}
+
+/// Exact IEC 61966-2-1 sRGB→linear transfer function.
+#[inline]
+pub fn srgb_to_linear(c: f32) -> f32 {
+    let x = c.clamp(0.0, 1.0);
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Remove `drop_idx` and all descendants from a body-plan module list while
+/// keeping remaining parent slot indices valid. Returns `false` if dropping the
+/// subtree would empty the module list.
+fn prune_module_subtree(modules: &mut Vec<CellModule>, drop_idx: usize) -> bool {
+    let len = modules.len();
+    if drop_idx >= len {
+        return false;
+    }
+    let mut dropped = vec![false; len];
+    dropped[drop_idx] = true;
+    // Modules only reference earlier slots (`parent <= idx`), so a single forward pass suffices.
+    for i in 0..len {
+        let p = modules[i].parent as usize;
+        if p > 0 && p <= len && dropped[p - 1] {
+            dropped[i] = true;
+        }
+    }
+    if dropped.iter().all(|&d| d) {
+        return false;
+    }
+
+    let mut remap = vec![0u8; len + 1];
+    let mut next_slot = 1u8;
+    for (i, &is_dropped) in dropped.iter().enumerate() {
+        if !is_dropped {
+            remap[i + 1] = next_slot;
+            next_slot += 1;
+        }
+    }
+
+    let mut kept = Vec::with_capacity(len);
+    for (i, mut m) in modules.drain(..).enumerate() {
+        if !dropped[i] {
+            m.parent = remap[(m.parent as usize).min(len)];
+            kept.push(m);
+        }
+    }
+    *modules = kept;
+    true
 }
 
 /// Convert HSV `(h in [0, 1), s, v)` to RGB `[r, g, b]`.

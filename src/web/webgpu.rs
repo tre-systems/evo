@@ -1,23 +1,45 @@
 use crate::web::postprocess::{PostProcess, HDR_FORMAT};
 use bytemuck::{Pod, Zeroable};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
 
+const FLOATS_PER_CELL: u32 = 20;
+const FLOATS_PER_BOND: u32 = 12;
+const FLOATS_PER_ROCK: u32 = 4;
+const FLOATS_PER_NUTRIENT: u32 = 4;
+const FLOATS_PER_EFFECT: u32 = 8;
+
+/// Cell instance layout (20 floats / 80 bytes, matching Track A shared ABI).
+/// `color` is already linear RGB.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct CellInstance {
-    prev_curr_pos: [f32; 4], // prev_x, prev_y, x, y
-    radius_color: [f32; 4],  // radius, r, g, b
-    organ_a: [f32; 4],       // cell_type, world_angle, health, neural_activity
-    organ_b: [f32; 4],       // phase_drive, birth_progress, highlight, ancestor_flag
+    prev_pos: [f32; 2],   // offset 0  -> @location(0)
+    curr_pos: [f32; 2],   // offset 8  -> @location(1)
+    radius: f32,          // offset 16 -> @location(2)
+    color: [f32; 3],      // offset 20 -> @location(3) linear RGB
+    cell_type: f32,       // offset 32 -> @location(4)
+    world_angle: f32,     // offset 36 -> @location(5)
+    health: f32,          // offset 40 -> @location(6)
+    neural_activity: f32, // offset 44 -> @location(7)
+    phase_drive: f32,     // offset 48 -> @location(8)
+    birth_progress: f32,  // offset 52 -> @location(9)
+    highlight: f32,       // offset 56 -> @location(10)
+    ancestor_flag: f32,   // offset 60 -> @location(11)
+    extra: [f32; 4],      // offset 64 -> @location(12) (age_frac, org_seed, squash, 0.0)
 }
 
+/// Bond instance layout (12 floats / 48 bytes, matching Track A shared ABI).
+/// `color_meta.rgb` is already linear RGB; `color_meta.w` carries width + highlight tag.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct BondInstance {
-    endpoints: [f32; 4],  // x0, y0, x1, y1
-    color_meta: [f32; 4], // r, g, b, width_highlight
+    prev_endpoints: [f32; 4], // offset 0  -> @location(0) (prev_x0, prev_y0, prev_x1, prev_y1)
+    curr_endpoints: [f32; 4], // offset 16 -> @location(1) (x0, y0, x1, y1)
+    color_meta: [f32; 4],     // offset 32 -> @location(2) (r, g, b, width_highlight)
 }
 
 #[repr(C)]
@@ -38,6 +60,34 @@ struct EffectInstance {
     pos_aux: [f32; 4],
     meta: [f32; 4],
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<CellInstance>() == (FLOATS_PER_CELL as usize) * 4);
+    assert!(std::mem::size_of::<CellInstance>() == 80);
+    assert!(std::mem::offset_of!(CellInstance, prev_pos) == 0);
+    assert!(std::mem::offset_of!(CellInstance, curr_pos) == 8);
+    assert!(std::mem::offset_of!(CellInstance, radius) == 16);
+    assert!(std::mem::offset_of!(CellInstance, color) == 20);
+    assert!(std::mem::offset_of!(CellInstance, cell_type) == 32);
+    assert!(std::mem::offset_of!(CellInstance, world_angle) == 36);
+    assert!(std::mem::offset_of!(CellInstance, health) == 40);
+    assert!(std::mem::offset_of!(CellInstance, neural_activity) == 44);
+    assert!(std::mem::offset_of!(CellInstance, phase_drive) == 48);
+    assert!(std::mem::offset_of!(CellInstance, birth_progress) == 52);
+    assert!(std::mem::offset_of!(CellInstance, highlight) == 56);
+    assert!(std::mem::offset_of!(CellInstance, ancestor_flag) == 60);
+    assert!(std::mem::offset_of!(CellInstance, extra) == 64);
+
+    assert!(std::mem::size_of::<BondInstance>() == (FLOATS_PER_BOND as usize) * 4);
+    assert!(std::mem::size_of::<BondInstance>() == 48);
+    assert!(std::mem::offset_of!(BondInstance, prev_endpoints) == 0);
+    assert!(std::mem::offset_of!(BondInstance, curr_endpoints) == 16);
+    assert!(std::mem::offset_of!(BondInstance, color_meta) == 32);
+
+    assert!(std::mem::size_of::<RockInstance>() == (FLOATS_PER_ROCK as usize) * 4);
+    assert!(std::mem::size_of::<NutrientInstance>() == (FLOATS_PER_NUTRIENT as usize) * 4);
+    assert!(std::mem::size_of::<EffectInstance>() == (FLOATS_PER_EFFECT as usize) * 4);
+};
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -62,6 +112,7 @@ pub struct WebGpuRenderer {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    device_lost: Arc<AtomicBool>,
     backdrop_pipeline: wgpu::RenderPipeline,
     rock_pipeline: wgpu::RenderPipeline,
     mote_pipeline: wgpu::RenderPipeline,
@@ -73,6 +124,7 @@ pub struct WebGpuRenderer {
     cell_buffer: wgpu::Buffer,
     bond_buffer: wgpu::Buffer,
     rock_buffer: wgpu::Buffer,
+    rock_cache: Vec<u8>,
     nutrient_buffer: wgpu::Buffer,
     effect_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
@@ -127,11 +179,20 @@ impl WebGpuRenderer {
             .map_err(|e| JsValue::from_str(&format!("Failed to find WebGPU adapter: {e:?}")))?;
 
         let (device, queue) = Self::request_device_with_downlevel(&adapter).await?;
-        device.on_uncaptured_error(std::sync::Arc::new(|err| {
+        device.on_uncaptured_error(Arc::new(|err| {
             web_sys::console::error_1(&JsValue::from_str(&format!(
                 "WebGPU uncaptured error: {err}"
             )));
         }));
+
+        let device_lost = Arc::new(AtomicBool::new(false));
+        let lost_flag = Arc::clone(&device_lost);
+        device.set_device_lost_callback(move |reason, message| {
+            lost_flag.store(true, Ordering::Release);
+            web_sys::console::error_1(&JsValue::from_str(&format!(
+                "WebGPU device lost ({reason:?}): {message}"
+            )));
+        });
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -141,6 +202,19 @@ impl WebGpuRenderer {
             .find(|f| f.is_srgb())
             .or_else(|| surface_caps.formats.first().copied())
             .ok_or_else(|| JsValue::from_str("WebGPU surface reports no supported formats"))?;
+
+        let alpha_mode = if surface_caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::Opaque)
+        {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            surface_caps
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
 
         let max_dim = device.limits().max_texture_dimension_2d.max(1);
         let width = canvas.width().max(1).min(max_dim);
@@ -152,7 +226,7 @@ impl WebGpuRenderer {
             width,
             height,
             present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: surface_caps.alpha_modes[0],
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -221,9 +295,76 @@ impl WebGpuRenderer {
             },
             alpha: wgpu::BlendComponent::OVER,
         });
-        let alpha_blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+        let premul_blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
 
         let cell_attributes = [
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x2,
+            },
+            wgpu::VertexAttribute {
+                offset: 8,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x2,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 20,
+                shader_location: 3,
+                format: wgpu::VertexFormat::Float32x3,
+            },
+            wgpu::VertexAttribute {
+                offset: 32,
+                shader_location: 4,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 36,
+                shader_location: 5,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 40,
+                shader_location: 6,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 44,
+                shader_location: 7,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 48,
+                shader_location: 8,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 52,
+                shader_location: 9,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 56,
+                shader_location: 10,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 60,
+                shader_location: 11,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 64,
+                shader_location: 12,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+        ];
+        let bond_attributes = [
             wgpu::VertexAttribute {
                 offset: 0,
                 shader_location: 0,
@@ -237,11 +378,6 @@ impl WebGpuRenderer {
             wgpu::VertexAttribute {
                 offset: 32,
                 shader_location: 2,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 48,
-                shader_location: 3,
                 format: wgpu::VertexFormat::Float32x4,
             },
         ];
@@ -306,7 +442,7 @@ impl WebGpuRenderer {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &vec4_attr,
             }],
-            alpha_blend,
+            premul_blend,
         );
         let mote_pipeline =
             make_pipeline("Mote Pipeline", "mote_vs", "mote_fs", &[], additive_blend);
@@ -339,9 +475,9 @@ impl WebGpuRenderer {
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<BondInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &two_vec4_attrs,
+                attributes: &bond_attributes,
             }],
-            alpha_blend,
+            premul_blend,
         );
         let cell_pipeline = make_pipeline(
             "Cell Pipeline",
@@ -352,7 +488,7 @@ impl WebGpuRenderer {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &cell_attributes,
             }],
-            alpha_blend,
+            premul_blend,
         );
         let effect_pipeline = make_pipeline(
             "Effect Pipeline",
@@ -411,6 +547,7 @@ impl WebGpuRenderer {
             queue,
             surface,
             config,
+            device_lost,
             backdrop_pipeline,
             rock_pipeline,
             mote_pipeline,
@@ -422,6 +559,7 @@ impl WebGpuRenderer {
             cell_buffer,
             bond_buffer,
             rock_buffer,
+            rock_cache: Vec::new(),
             nutrient_buffer,
             effect_buffer,
             uniform_buffer,
@@ -465,7 +603,14 @@ impl WebGpuRenderer {
             .map_err(|e| JsValue::from_str(&format!("Failed to get device: {e:?}")))
     }
 
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost.load(Ordering::Acquire)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
+        if self.device_lost.load(Ordering::Acquire) {
+            return;
+        }
         if width > 0 && height > 0 {
             let max_dim = self.device.limits().max_texture_dimension_2d.max(1);
             let width = width.min(max_dim);
@@ -479,8 +624,10 @@ impl WebGpuRenderer {
 
     pub fn set_visual_params(&mut self, glow: f32, trails: f32, brightness: f32, size: f32) {
         self.creature_scale = size;
-        self.postprocess
-            .set_params(&self.queue, glow, trails, brightness);
+        if !self.device_lost.load(Ordering::Acquire) {
+            self.postprocess
+                .set_params(&self.queue, glow, trails, brightness);
+        }
     }
 
     pub fn set_color_mode(&mut self, mode: u32) {
@@ -521,6 +668,10 @@ impl WebGpuRenderer {
         camera_y: f32,
         time: f32,
     ) {
+        if self.device_lost.load(Ordering::Acquire) {
+            return;
+        }
+
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         self.postprocess.set_frame_state(
             &self.queue,
@@ -556,7 +707,7 @@ impl WebGpuRenderer {
             "Cell Buffer",
             cells_ptr,
             cell_count,
-            16,
+            FLOATS_PER_CELL,
         );
         upload_slice::<BondInstance>(
             &self.device,
@@ -566,18 +717,27 @@ impl WebGpuRenderer {
             "Bond Buffer",
             bonds_ptr,
             bond_count,
-            8,
+            FLOATS_PER_BOND,
         );
-        upload_slice::<RockInstance>(
-            &self.device,
-            &self.queue,
-            &mut self.rock_buffer,
-            &mut self.rock_capacity,
-            "Rock Buffer",
-            rocks_ptr,
-            rock_count,
-            4,
-        );
+        // Cache static rock buffer contents to skip redundant queue uploads every frame.
+        if rock_count > 0 && !rocks_ptr.is_null() {
+            let byte_len = (rock_count * FLOATS_PER_ROCK) as usize * std::mem::size_of::<f32>();
+            let raw_bytes = unsafe { std::slice::from_raw_parts(rocks_ptr as *const u8, byte_len) };
+            if rock_count > self.rock_capacity || self.rock_cache.as_slice() != raw_bytes {
+                upload_slice::<RockInstance>(
+                    &self.device,
+                    &self.queue,
+                    &mut self.rock_buffer,
+                    &mut self.rock_capacity,
+                    "Rock Buffer",
+                    rocks_ptr,
+                    rock_count,
+                    FLOATS_PER_ROCK,
+                );
+                self.rock_cache.clear();
+                self.rock_cache.extend_from_slice(raw_bytes);
+            }
+        }
         upload_slice::<NutrientInstance>(
             &self.device,
             &self.queue,
@@ -586,7 +746,7 @@ impl WebGpuRenderer {
             "Nutrient Buffer",
             nutrients_ptr,
             nutrient_count,
-            4,
+            FLOATS_PER_NUTRIENT,
         );
         upload_slice::<EffectInstance>(
             &self.device,
@@ -596,13 +756,25 @@ impl WebGpuRenderer {
             "Effect Buffer",
             effects_ptr,
             effect_count,
-            8,
+            FLOATS_PER_EFFECT,
         );
 
+        let mut reconfigure_after_present = false;
         let output = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            _ => return,
+            wgpu::CurrentSurfaceTexture::Success(t) => t,
+            wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+                reconfigure_after_present = true;
+                t
+            }
+            wgpu::CurrentSurfaceTexture::Outdated
+            | wgpu::CurrentSurfaceTexture::Lost
+            | wgpu::CurrentSurfaceTexture::Timeout => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Validation => {
+                return;
+            }
         };
         let view = output
             .texture
@@ -614,7 +786,7 @@ impl WebGpuRenderer {
                 label: Some("Evo Microscopy Encoder"),
             });
 
-        // Pass 1: World-reprojected half-res wake trails.
+        // Pass 1: World-reprojected half-res wake trails (or full clear after reset/resize).
         self.postprocess.advance_trails(&mut encoder);
         if cell_count > 0 {
             let mut trail_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -658,20 +830,20 @@ impl WebGpuRenderer {
                 multiview_mask: None,
             });
 
-            // 1) Aquatic habitat backdrop (sunlight shafts, caustics, currents).
-            pass.set_pipeline(&self.backdrop_pipeline);
+            // Bind shared simulation uniforms once for all scene pipelines sharing this layout.
             pass.set_bind_group(0, &self.bind_group, &[]);
+
+            // 1) Aquatic habitat backdrop (volumetric light shafts, Voronoi caustics, vent plumes).
+            pass.set_pipeline(&self.backdrop_pipeline);
             pass.draw(0..3, 0..1);
 
             // 2) Parallax marine snow.
             pass.set_pipeline(&self.mote_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
             pass.draw(0..6, 0..240);
 
             // 3) Sculpted basalt reef obstacles.
             if rock_count > 0 {
                 pass.set_pipeline(&self.rock_pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.rock_buffer.slice(..));
                 pass.draw(0..6, 0..rock_count);
             }
@@ -679,18 +851,20 @@ impl WebGpuRenderer {
             // 4) Drifting organic nutrient particles.
             if nutrient_count > 0 {
                 pass.set_pipeline(&self.nutrient_pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.nutrient_buffer.slice(..));
                 pass.draw(0..6, 0..nutrient_count);
             }
 
-            // 5) Soft hue-preserving compressed fluid wakes.
+            // 5) Soft hue-preserving compressed fluid wakes (uses PostProcess group 0 layout).
             self.postprocess.draw_trails_into_scene(&mut pass);
+
+            if bond_count > 0 || cell_count > 0 || effect_count > 0 {
+                pass.set_bind_group(0, &self.bind_group, &[]);
+            }
 
             // 6) Translucent cytoplasmic membrane bridges connecting multi-cell bodies.
             if bond_count > 0 {
                 pass.set_pipeline(&self.bond_pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.bond_buffer.slice(..));
                 pass.draw(0..6, 0..bond_count);
             }
@@ -698,15 +872,13 @@ impl WebGpuRenderer {
             // 7) High-res organ-specific cells (Core / Photo / Flagellum / Eye / Jaw / Armor).
             if cell_count > 0 {
                 pass.set_pipeline(&self.cell_pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.cell_buffer.slice(..));
                 pass.draw(0..6, 0..cell_count);
             }
 
-            // 8) Biological events (bites, mitosis tethers, armor deflections, speciation bursts).
+            // 8) Microscopic biological events (lysis sprays, feeding siphons, mitosis tethers, armor deflections, speciation halos).
             if effect_count > 0 {
                 pass.set_pipeline(&self.effect_pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
                 pass.draw(0..6, 0..effect_count);
             }
@@ -717,6 +889,9 @@ impl WebGpuRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
+        if reconfigure_after_present {
+            self.surface.configure(&self.device, &self.config);
+        }
     }
 }
 

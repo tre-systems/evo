@@ -6,10 +6,10 @@ const ORGAN_META = [
   { key: "flagellum", label: "Flagella", color: "#42dcff" },
   { key: "eye", label: "Eyes", color: "#ffd248" },
   { key: "jaw", label: "Jaws", color: "#ff4e56" },
-  { key: "armor", label: "Armor", color: "#c2adf9" },
+  { key: "armor", label: "Armor", color: "#8ec6cf" },
 ];
 
-const INPUT_LABELS = ["Food", "Ahead", "Other", "Threat", "Rock", "Light", "Energy", "CPG"];
+const INPUT_LABELS = ["Food", "Ahead", "Prey", "Threat", "Kin", "Rock", "Light", "Energy", "Plume", "CPG"];
 const OUTPUT_LABELS = ["Drive", "Turn", "Burst"];
 
 function hueToCss(h, s = 82, l = 58, a = 1) {
@@ -17,23 +17,29 @@ function hueToCss(h, s = 82, l = 58, a = 1) {
   return `hsla(${deg.toFixed(1)}, ${s}%, ${l}%, ${a})`;
 }
 
-/**
- * Render a crisp vector cellular anatomy miniature of any expressed organism or
- * preserved fossil onto a HiDPI 2D canvas.
- */
-function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false } = {}) {
-  if (!canvas || !cells || cells.length === 0) return;
+function syncCanvasSize(canvas, cachedSize, fallbackW, fallbackH) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(48, Math.round(rect.width || canvas.width));
-  const h = Math.max(48, Math.round(rect.height || canvas.height));
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+  const w = Math.max(48, Math.round(cachedSize?.w || Number(canvas.getAttribute("width")) || fallbackW));
+  const h = Math.max(36, Math.round(cachedSize?.h || Number(canvas.getAttribute("height")) || fallbackH));
+  const pw = Math.round(w * dpr);
+  const ph = Math.round(h * dpr);
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
   }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+/**
+ * Render a crisp vector cellular anatomy miniature of any expressed organism or
+ * preserved fossil onto a HiDPI 2D canvas.
+ */
+function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false, size = null } = {}) {
+  if (!canvas || !cells || cells.length === 0) return;
+  const { ctx, w, h } = syncCanvasSize(canvas, size, 116, 130);
 
   const cx = w * 0.5;
   const cy = h * 0.5;
@@ -152,27 +158,18 @@ function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { s
 }
 
 /**
- * Draw the live firing 8→6→3 CTRNN + Braitenberg skip-connection neural network.
+ * Draw the live firing 10→6→3 CTRNN + Braitenberg skip-connection neural network,
+ * including hidden→hidden recurrent arcs and self-loops.
  */
-function drawLiveBrain(canvas, brain) {
+function drawLiveBrain(canvas, brain, { size = null } = {}) {
   if (!canvas || !brain) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(120, Math.round(rect.width || canvas.width));
-  const h = Math.max(90, Math.round(rect.height || canvas.height));
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  const { ctx, w, h } = syncCanvasSize(canvas, size, 172, 130);
 
   const inputs = brain.inputs || [];
   const hidden = brain.hidden || [];
   const outputs = brain.outputs || [];
 
-  const padY = 10;
+  const padY = 12;
   const xCols = [44, w * 0.54, w - 38];
   const layerPos = (count, col) => {
     const out = [];
@@ -191,8 +188,39 @@ function drawLiveBrain(canvas, brain) {
   ];
   const acts = [inputs, hidden, outputs];
 
-  // 1. Synapses (green = excitatory +, coral = inhibitory -, brighter when presynaptic fires!)
-  for (const [fl, fi, tl, ti, weight] of brain.synapses || []) {
+  // 1a. Delicate hidden→hidden recurrent edges & self-loops drawn underneath feedforward edges
+  const synapses = brain.synapses || [];
+  for (const [fl, fi, tl, ti, weight] of synapses) {
+    if (fl !== 1 || tl !== 1) continue;
+    const p0 = pos[1]?.[fi];
+    const p1 = pos[1]?.[ti];
+    if (!p0 || !p1) continue;
+    const preAct = Math.abs(hidden[fi] ?? 0);
+    const strength = Math.min(1, Math.abs(weight) / 2.2);
+    const alpha = 0.14 + strength * 0.28 + preAct * strength * 0.34;
+    ctx.strokeStyle =
+      weight >= 0
+        ? `rgba(86, 224, 200, ${alpha.toFixed(2)})`
+        : `rgba(255, 102, 114, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 0.55 + strength * 0.95;
+    ctx.beginPath();
+    if (fi === ti) {
+      const side = fi % 2 === 0 ? -1 : 1;
+      const lr = 6.5;
+      ctx.arc(p0[0] + side * lr, p0[1], lr * 0.82, 0, Math.PI * 2);
+    } else {
+      const dy = p1[1] - p0[1];
+      const dir = fi < ti ? -1 : 1;
+      const bulge = (10 + Math.min(18, Math.abs(dy) * 0.28)) * dir;
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.quadraticCurveTo(p0[0] + bulge, (p0[1] + p1[1]) * 0.5, p1[0], p1[1]);
+    }
+    ctx.stroke();
+  }
+
+  // 1b. Feedforward & Braitenberg skip synapses (green = excitatory +, coral = inhibitory -)
+  for (const [fl, fi, tl, ti, weight] of synapses) {
+    if (fl === 1 && tl === 1) continue;
     const p0 = pos[fl]?.[fi];
     const p1 = pos[tl]?.[ti];
     if (!p0 || !p1) continue;
@@ -250,10 +278,22 @@ function drawLiveBrain(canvas, brain) {
 }
 
 export class EvolutionHud {
-  constructor({ onSelectClade, onClearInspection, onToggleFollow }) {
+  constructor({
+    onSelectClade,
+    onClearInspection,
+    onToggleFollow,
+    onFossilsOpened,
+    onFossilsClosed,
+    onInspectorOpened,
+    onSpecimenDied,
+  }) {
     this.onSelectClade = onSelectClade;
     this.onClearInspection = onClearInspection;
     this.onToggleFollow = onToggleFollow;
+    this.onFossilsOpened = onFossilsOpened;
+    this.onFossilsClosed = onFossilsClosed;
+    this.onInspectorOpened = onInspectorOpened;
+    this.onSpecimenDied = onSpecimenDied;
 
     this.dockGen = document.getElementById("hud-gen");
     this.dockPop = document.getElementById("hud-pop");
@@ -261,6 +301,7 @@ export class EvolutionHud {
 
     this.fossilDrawer = document.getElementById("fossil-drawer");
     this.fossilSummary = document.getElementById("fossil-summary");
+    this.fossilMetrics = document.getElementById("fossil-metrics");
     this.fossilStrip = document.getElementById("fossil-strip");
     this.organPills = document.getElementById("organ-mix-pills");
     this.mullerCanvas = document.getElementById("muller-canvas");
@@ -286,9 +327,57 @@ export class EvolutionHud {
     this.highlightedClade = 0;
     this.lastColumnBands = [];
     this.lastFossilSig = "";
+    this.lastOrganSig = "";
+    this.lastMixSig = "";
     this.lastAnatomyId = -1;
+    this.lastInspected = null;
+    this.lastPayload = null;
+    this.suppressDeathNotice = false;
+    this.canvasSizes = new Map();
 
+    this.installResizeObserver();
     this.bindEvents();
+  }
+
+  installResizeObserver() {
+    if (typeof ResizeObserver !== "function") return;
+    this.resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width <= 0 || height <= 0) continue;
+        const target = entry.target;
+        this.canvasSizes.set(target, { w: width, h: height });
+        if (target === this.mullerCanvas && this.isFossilsOpen() && this.lastPayload) {
+          this.drawMuller(this.lastPayload.snapshots || []);
+        } else if (target === this.anatomyCanvas && this.lastInspected?.alive) {
+          drawSpecimenAnatomy(this.anatomyCanvas, this.lastInspected, {
+            showAxes: true,
+            size: { w: width, h: height },
+          });
+        } else if (target === this.brainCanvas && this.lastInspected?.alive) {
+          drawLiveBrain(this.brainCanvas, this.lastInspected.brain, {
+            size: { w: width, h: height },
+          });
+        }
+      }
+    });
+    for (const cv of [this.anatomyCanvas, this.brainCanvas, this.mullerCanvas]) {
+      if (cv) this.resizeObserver.observe(cv);
+    }
+  }
+
+  reset() {
+    this.highlightedClade = 0;
+    this.lastColumnBands = [];
+    this.lastFossilSig = "";
+    this.lastOrganSig = "";
+    this.lastMixSig = "";
+    this.lastAnatomyId = -1;
+    this.lastInspected = null;
+    this.lastPayload = null;
+    this.suppressDeathNotice = true;
+    if (this.inspectorCard) this.inspectorCard.hidden = true;
+    if (this.fossilMetrics) this.fossilMetrics.hidden = true;
   }
 
   bindEvents() {
@@ -329,12 +418,18 @@ export class EvolutionHud {
 
   setFossilsOpen(open) {
     if (!this.fossilDrawer) return;
+    const wasOpen = this.isFossilsOpen();
     this.fossilDrawer.hidden = !open;
-    this.fossilsBtn?.setAttribute("aria-pressed", String(open));
+    this.fossilsBtn?.setAttribute("aria-expanded", String(open));
     this.dockStatusBtn?.setAttribute("aria-expanded", String(open));
-    if (open && this.lastPayload) {
-      this.renderFossilStrip(this.lastPayload);
-      this.drawMuller(this.lastPayload.snapshots || []);
+    if (open) {
+      if (!wasOpen) this.onFossilsOpened?.();
+      if (this.lastPayload) {
+        this.renderFossilStrip(this.lastPayload);
+        this.drawMuller(this.lastPayload.snapshots || []);
+      }
+    } else if (wasOpen) {
+      this.onFossilsClosed?.();
     }
   }
 
@@ -358,15 +453,45 @@ export class EvolutionHud {
           const anc = payload.ancestor_alive > 0 ? ` · ${payload.ancestor_alive} Gen-0 alive` : "";
           this.fossilSummary.textContent = `${latest.active_clades} clades · ${latest.mean_synapses.toFixed(0)} syn${anc}`;
         }
+        if (this.fossilMetrics) {
+          const parts = [];
+          if (typeof payload.shannon_diversity === "number" && Number.isFinite(payload.shannon_diversity)) {
+            parts.push(`H′ ${payload.shannon_diversity.toFixed(2)}`);
+          }
+          if (typeof payload.extinction_count === "number" && Number.isFinite(payload.extinction_count)) {
+            parts.push(`${payload.extinction_count} extinct`);
+          }
+          if (typeof payload.mean_hunting_score === "number" && Number.isFinite(payload.mean_hunting_score)) {
+            parts.push(`hunt ${payload.mean_hunting_score.toFixed(2)}`);
+          }
+          if (parts.length > 0) {
+            this.fossilMetrics.textContent = parts.join(" · ");
+            this.fossilMetrics.hidden = false;
+          } else {
+            this.fossilMetrics.hidden = true;
+          }
+        }
         if (this.organPills) {
-          this.organPills.innerHTML =
-            `<span class="organ-dot"><i style="background:#2bf08a"></i>${Math.round(latest.photo_share * 100)}%</span>` +
-            `<span class="organ-dot"><i style="background:#42dcff"></i>${Math.round(latest.flagellum_share * 100)}%</span>` +
-            `<span class="organ-dot"><i style="background:#ffd248"></i>${Math.round(latest.eye_share * 100)}%</span>` +
-            `<span class="organ-dot"><i style="background:#ff4e56"></i>${Math.round(latest.jaw_share * 100)}%</span>` +
-            `<span class="organ-dot"><i style="background:#c2adf9"></i>${Math.round(latest.armor_share * 100)}%</span>`;
+          const mixItems = [
+            ["Photo", "#2bf08a", Math.round(latest.photo_share * 100)],
+            ["Flagella", "#42dcff", Math.round(latest.flagellum_share * 100)],
+            ["Eyes", "#ffd248", Math.round(latest.eye_share * 100)],
+            ["Jaws", "#ff4e56", Math.round(latest.jaw_share * 100)],
+            ["Armor", "#c2adf9", Math.round(latest.armor_share * 100)],
+          ];
+          const mixSig = mixItems.map(([, , pct]) => pct).join(",");
+          if (mixSig !== this.lastMixSig) {
+            this.lastMixSig = mixSig;
+            this.organPills.innerHTML = mixItems
+              .map(
+                ([label, color, pct]) =>
+                  `<span class="organ-dot" title="${label}: ${pct}%"><i style="background:${color}" aria-hidden="true"></i>${pct}%<span class="sr-only"> ${label}</span></span>`,
+              )
+              .join("");
+          }
         }
         this.renderFossilStrip(payload);
+        this.syncFossilCardPressed();
         this.drawMuller(snaps);
       }
     }
@@ -402,6 +527,8 @@ export class EvolutionHud {
       const card = document.createElement("button");
       card.type = "button";
       card.className = "fossil-card" + (f.isLive ? " is-live" : "");
+      card.dataset.cladeId = String(f.clade_id);
+      card.setAttribute("aria-pressed", String(f.clade_id === this.highlightedClade));
       card.title = `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id}`;
       card.addEventListener("click", () => {
         const next = f.clade_id === this.highlightedClade ? 0 : f.clade_id;
@@ -420,23 +547,35 @@ export class EvolutionHud {
 
       card.append(cv, genEl, roleEl);
       this.fossilStrip.appendChild(card);
-      drawSpecimenAnatomy(cv, f);
+      drawSpecimenAnatomy(cv, f, { size: { w: 58, h: 58 } });
+    }
+  }
+
+  syncFossilCardPressed() {
+    if (!this.fossilStrip) return;
+    for (const card of this.fossilStrip.querySelectorAll(".fossil-card")) {
+      const cid = Number.parseInt(card.dataset.cladeId || "0", 10);
+      card.setAttribute("aria-pressed", String(cid > 0 && cid === this.highlightedClade));
     }
   }
 
   drawMuller(snapshots) {
-    if (!this.mullerCanvas || snapshots.length < 2) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = this.mullerCanvas.getBoundingClientRect();
-    const w = Math.max(160, Math.round(rect.width || 520));
-    const h = Math.max(36, Math.round(rect.height || 44));
-    if (this.mullerCanvas.width !== Math.round(w * dpr) || this.mullerCanvas.height !== Math.round(h * dpr)) {
-      this.mullerCanvas.width = Math.round(w * dpr);
-      this.mullerCanvas.height = Math.round(h * dpr);
+    if (!this.mullerCanvas) return;
+    const { ctx, w, h } = syncCanvasSize(
+      this.mullerCanvas,
+      this.canvasSizes.get(this.mullerCanvas),
+      520,
+      44,
+    );
+    if (snapshots.length < 2) {
+      this.lastColumnBands = [];
+      ctx.font = '11px "JetBrains Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(218, 234, 248, 0.72)";
+      ctx.fillText("Collecting lineage history…", w * 0.5, h * 0.5);
+      return;
     }
-    const ctx = this.mullerCanvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
 
     const cladeMeta = new Map();
     const cladeOrder = [];
@@ -517,14 +656,27 @@ export class EvolutionHud {
     return null;
   }
 
+  suppressNextDeathNotice() {
+    this.suppressDeathNotice = true;
+  }
+
   renderInspector(spec) {
     if (!this.inspectorCard) return;
+    const wasOpen = this.isInspectorOpen();
     if (!spec || !spec.alive) {
       this.inspectorCard.hidden = true;
       this.lastAnatomyId = -1;
+      this.lastOrganSig = "";
+      this.lastInspected = null;
+      const died = wasOpen && !this.suppressDeathNotice;
+      this.suppressDeathNotice = false;
+      if (died) this.onSpecimenDied?.();
       return;
     }
+    this.suppressDeathNotice = false;
     this.inspectorCard.hidden = false;
+    this.lastInspected = spec;
+    if (!wasOpen) this.onInspectorOpened?.();
 
     const cssCol = hueToCss(spec.hue, 84, 60);
     if (this.inspectSwatch) {
@@ -554,10 +706,15 @@ export class EvolutionHud {
     // Re-draw magnified anatomy when organism changes
     if (this.lastAnatomyId !== spec.id) {
       this.lastAnatomyId = spec.id;
-      drawSpecimenAnatomy(this.anatomyCanvas, spec, { showAxes: true });
+      drawSpecimenAnatomy(this.anatomyCanvas, spec, {
+        showAxes: true,
+        size: this.canvasSizes.get(this.anatomyCanvas) || null,
+      });
     }
     // Always update the live firing neural network diagram!
-    drawLiveBrain(this.brainCanvas, spec.brain);
+    drawLiveBrain(this.brainCanvas, spec.brain, {
+      size: this.canvasSizes.get(this.brainCanvas) || null,
+    });
 
     if (this.inspectOrgans) {
       const counts = [
@@ -567,12 +724,16 @@ export class EvolutionHud {
         [4, spec.jaw_count],
         [5, spec.armor_count],
       ].filter(([, c]) => c > 0);
-      this.inspectOrgans.innerHTML = counts
-        .map(([idx, cnt]) => {
-          const m = ORGAN_META[idx];
-          return `<span class="organ-chip"><i style="background:${m.color}"></i>${cnt} ${m.label}</span>`;
-        })
-        .join("");
+      const organSig = counts.map(([idx, cnt]) => `${idx}:${cnt}`).join(",");
+      if (organSig !== this.lastOrganSig) {
+        this.lastOrganSig = organSig;
+        this.inspectOrgans.innerHTML = counts
+          .map(([idx, cnt]) => {
+            const m = ORGAN_META[idx];
+            return `<span class="organ-chip"><i style="background:${m.color}" aria-hidden="true"></i>${cnt} ${m.label}</span>`;
+          })
+          .join("");
+      }
     }
 
     if (this.inspectEnergy) {

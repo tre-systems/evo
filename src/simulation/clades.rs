@@ -3,10 +3,10 @@
 //! generations so viewers can compare Gen 0 ancestors directly against evolved
 //! descendants).
 
-use crate::genes::{CellType, Genome};
+use crate::genes::Genome;
 use rand::Rng;
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_HISTORY: usize = 160;
 const MAX_FOSSILS: usize = 6;
@@ -47,6 +47,7 @@ pub struct CladeInfo {
     pub founder_genome: Genome,
     pub peak_pop: u32,
     pub established: bool,
+    pub extinct_counted: bool,
 }
 
 /// One clade's headcount in a rolling Muller-plot snapshot.
@@ -83,6 +84,12 @@ pub struct EvolutionPayload {
     pub fossils: Vec<FossilEntry>,
     pub current_dominant: Option<FossilEntry>,
     pub ancestor_alive: u32,
+    /// Shannon diversity index `H' = -sum(p_i * ln(p_i))` over active clades (nats).
+    pub shannon_diversity: f32,
+    /// Cumulative number of established clades that have gone extinct.
+    pub extinction_count: u32,
+    /// Mean predation trophic fraction (`[0.0, 1.0]`) across living organisms.
+    pub mean_hunting_score: f32,
 }
 
 /// Input sample passed from [`super::Simulation`] when recording a telemetry slice.
@@ -102,14 +109,16 @@ pub struct OrganismSample<'a> {
 /// Deterministic phylogenetic clade & fossil registry.
 pub struct CladeRegistry {
     next_id: u32,
-    clades: HashMap<u32, CladeInfo>,
+    clades: BTreeMap<u32, CladeInfo>,
+    pinned_founders: BTreeSet<u32>,
     history: VecDeque<EvolutionSnapshot>,
     fossils: Vec<FossilEntry>,
-    live_counts: HashMap<u32, u32>,
+    live_counts: BTreeMap<u32, u32>,
     last_fossil_gen: u32,
     recent_speciation_hue: Option<f32>,
     current_dominant: Option<FossilEntry>,
     ancestor_alive: u32,
+    extinction_count: u32,
 }
 
 impl Default for CladeRegistry {
@@ -122,15 +131,23 @@ impl CladeRegistry {
     pub fn new() -> Self {
         Self {
             next_id: 1,
-            clades: HashMap::new(),
+            clades: BTreeMap::new(),
+            pinned_founders: BTreeSet::new(),
             history: VecDeque::with_capacity(MAX_HISTORY),
             fossils: Vec::with_capacity(MAX_FOSSILS),
-            live_counts: HashMap::new(),
+            live_counts: BTreeMap::new(),
             last_fossil_gen: 0,
             recent_speciation_hue: None,
             current_dominant: None,
             ancestor_alive: 0,
+            extinction_count: 0,
         }
+    }
+
+    /// Pin an initial canonical founder clade so it is never pruned when empty
+    /// (allows `reintroduce_ancestors` to reference it cleanly).
+    pub fn pin_founder(&mut self, clade_id: u32) {
+        self.pinned_founders.insert(clade_id);
     }
 
     pub fn register_founder(
@@ -154,9 +171,27 @@ impl CladeRegistry {
                 founder_genome,
                 peak_pop: 1,
                 established: parent_clade == 0,
+                extinct_counted: false,
             },
         );
         id
+    }
+
+    /// Update cached live counts & `ancestor_alive` immediately after spawns/deaths
+    /// without pushing an off-cadence telemetry snapshot.
+    pub fn recount_live<I>(&mut self, entries: I)
+    where
+        I: IntoIterator<Item = (u32, bool)>,
+    {
+        self.live_counts.clear();
+        let mut anc = 0u32;
+        for (cid, is_anc) in entries {
+            *self.live_counts.entry(cid).or_insert(0) += 1;
+            if is_anc {
+                anc += 1;
+            }
+        }
+        self.ancestor_alive = anc;
     }
 
     /// Decide whether a mutated daughter has diverged enough in morphology or
@@ -177,7 +212,7 @@ impl CladeRegistry {
             .map(|c| c.founder_genome.evolutionary_distance(child_genome))
             .unwrap_or(0.0);
 
-        let diverged = dist > 0.20 || (structural_mutation && dist > 0.13);
+        let diverged = dist > 0.26 || (structural_mutation && dist > 0.20);
         if !diverged {
             return (parent_clade_id, false);
         }
@@ -192,15 +227,25 @@ impl CladeRegistry {
         (new_id, true)
     }
 
-    /// Record one telemetry snapshot and preserve milestone fossil body plans.
+    /// Record one telemetry snapshot, prune extinct unpinned clades, and preserve
+    /// representative medoid fossil body plans.
     pub fn record_snapshot(&mut self, samples: &[OrganismSample<'_>], step: u32) {
         if samples.is_empty() {
+            for (&cid, info) in &mut self.clades {
+                if info.established && !info.extinct_counted && self.live_counts.contains_key(&cid)
+                {
+                    info.extinct_counted = true;
+                    self.extinction_count = self.extinction_count.saturating_add(1);
+                }
+            }
             self.live_counts.clear();
+            let pinned = &self.pinned_founders;
+            self.clades.retain(|cid, _| pinned.contains(cid));
             self.ancestor_alive = 0;
             return;
         }
 
-        let mut counts: HashMap<u32, u32> = HashMap::new();
+        let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
         let mut gen_sum = 0u64;
         let mut max_gen = 0u32;
         let mut cell_sum = 0u32;
@@ -229,8 +274,16 @@ impl CladeRegistry {
         }
         self.ancestor_alive = ancestor_alive;
 
-        // Track established new clades to trigger subtle speciation audio cues.
-        for (&cid, &cnt) in &counts {
+        let pop = samples.len() as u32;
+        let inv = 1.0 / pop as f32;
+        let organ_total = (photo_sum + flag_sum + eye_sum + jaw_sum + armor_sum).max(1) as f32;
+
+        let mut ranked: Vec<(u32, u32)> = counts.iter().map(|(&id, &c)| (id, c)).collect();
+        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        // Update peak_pop, established, and `recent_speciation_hue` in deterministic
+        // ranked order (avoids HashMap nondeterminism!).
+        for &(cid, cnt) in &ranked {
             if let Some(info) = self.clades.get_mut(&cid) {
                 if cnt > info.peak_pop {
                     info.peak_pop = cnt;
@@ -239,15 +292,24 @@ impl CladeRegistry {
                     info.established = true;
                     self.recent_speciation_hue = Some(info.founder_hue);
                 }
+                // If a pinned founder went extinct and was reintroduced, allow re-tracking.
+                if info.extinct_counted && cnt > 0 {
+                    info.extinct_counted = false;
+                }
             }
         }
 
-        let pop = samples.len() as u32;
-        let inv = 1.0 / pop as f32;
-        let organ_total = (photo_sum + flag_sum + eye_sum + jaw_sum + armor_sum).max(1) as f32;
-
-        let mut ranked: Vec<(u32, u32)> = counts.iter().map(|(&id, &c)| (id, c)).collect();
-        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        // Count extinctions of established clades and free extinct unpinned genomes.
+        for (&cid, info) in &mut self.clades {
+            let live = counts.get(&cid).copied().unwrap_or(0);
+            if live == 0 && info.established && !info.extinct_counted {
+                info.extinct_counted = true;
+                self.extinction_count = self.extinction_count.saturating_add(1);
+            }
+        }
+        let pinned = &self.pinned_founders;
+        self.clades
+            .retain(|cid, _| counts.contains_key(cid) || pinned.contains(cid));
 
         let active_clades = ranked.iter().filter(|&&(_, c)| c >= 2).count().max(1) as u32;
 
@@ -276,43 +338,70 @@ impl CladeRegistry {
             });
         }
 
-        // Build live dominant specimen snapshot for the Fossil Strip ("Now") and
-        // capture milestone fossils whenever evolution crosses a meaningful step.
+        // Pick the clade medoid (organism closest to mean organ vector in the dominant clade)
+        // rather than max (generation, cell_count), so fossils represent the clade truthfully.
         if let Some(&(dom_clade, _)) = ranked.first() {
-            if let Some(rep) = samples
-                .iter()
-                .filter(|s| s.clade_id == dom_clade)
-                .max_by_key(|s| (s.generation, s.cell_count))
-            {
-                let entry = build_fossil_entry(rep.genome, rep.clade_id, rep.generation, step);
-                self.current_dominant = Some(entry.clone());
+            let mut mean = [0.0f32; 6];
+            let mut dom_count = 0usize;
+            for s in samples.iter().filter(|s| s.clade_id == dom_clade) {
+                mean[0] += s.photo_count as f32;
+                mean[1] += s.flagellum_count as f32;
+                mean[2] += s.eye_count as f32;
+                mean[3] += s.jaw_count as f32;
+                mean[4] += s.armor_count as f32;
+                mean[5] += s.cell_count as f32;
+                dom_count += 1;
+            }
+            if dom_count > 0 {
+                let inv_d = 1.0 / dom_count as f32;
+                for m in &mut mean {
+                    *m *= inv_d;
+                }
+                if let Some(rep) =
+                    samples
+                        .iter()
+                        .filter(|s| s.clade_id == dom_clade)
+                        .min_by(|a, b| {
+                            let da = medoid_dist_sq(a, &mean);
+                            let db = medoid_dist_sq(b, &mean);
+                            da.total_cmp(&db)
+                                .then_with(|| b.generation.cmp(&a.generation))
+                                .then_with(|| a.cell_count.cmp(&b.cell_count))
+                        })
+                {
+                    let entry = build_fossil_entry(rep.genome, rep.clade_id, rep.generation, step);
+                    self.current_dominant = Some(entry.clone());
 
-                let should_fossilize = if self.fossils.is_empty() {
-                    true
-                } else {
-                    let gen_gap = match self.fossils.len() {
-                        1 => 8,
-                        2 => 16,
-                        3 => 24,
-                        _ => 36,
+                    let should_fossilize = if self.fossils.is_empty() {
+                        true
+                    } else {
+                        let gen_gap = match self.fossils.len() {
+                            1 => 8,
+                            2 => 16,
+                            3 => 24,
+                            _ => 36,
+                        };
+                        let gen_elapsed = max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap;
+                        let distinct = self
+                            .fossils
+                            .last()
+                            .map(|prev| {
+                                prev.cell_count != entry.cell_count || prev.role != entry.role
+                            })
+                            .unwrap_or(true);
+                        gen_elapsed
+                            && (distinct
+                                || max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap * 2)
                     };
-                    let gen_elapsed = max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap;
-                    let distinct = self
-                        .fossils
-                        .last()
-                        .map(|prev| prev.cell_count != entry.cell_count || prev.role != entry.role)
-                        .unwrap_or(true);
-                    gen_elapsed
-                        && (distinct || max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap * 2)
-                };
 
-                if should_fossilize {
-                    self.last_fossil_gen = max_gen;
-                    if self.fossils.len() >= MAX_FOSSILS {
-                        // Always keep index 0 (the original Gen-0 ancestor fossil!) and compact middle slots.
-                        self.fossils.remove(1);
+                    if should_fossilize {
+                        self.last_fossil_gen = max_gen;
+                        if self.fossils.len() >= MAX_FOSSILS {
+                            // Always keep index 0 (the original Gen-0 ancestor fossil!) and compact middle slots.
+                            self.fossils.remove(1);
+                        }
+                        self.fossils.push(entry);
                     }
-                    self.fossils.push(entry);
                 }
             }
         }
@@ -343,6 +432,14 @@ impl CladeRegistry {
         self.live_counts.get(&clade_id).copied().unwrap_or(0)
     }
 
+    pub fn clades_len(&self) -> usize {
+        self.clades.len()
+    }
+
+    pub fn total_clades_created(&self) -> u32 {
+        self.next_id.saturating_sub(1)
+    }
+
     pub fn get(&self, clade_id: u32) -> Option<&CladeInfo> {
         self.clades.get(&clade_id)
     }
@@ -355,14 +452,49 @@ impl CladeRegistry {
         self.history.back()
     }
 
-    pub fn payload(&self) -> EvolutionPayload {
+    pub fn payload(&self, mean_hunting_score: f32) -> EvolutionPayload {
+        let total_live: u32 = self.live_counts.values().copied().sum();
+        let shannon_diversity = if total_live == 0 {
+            0.0
+        } else {
+            let inv = 1.0 / total_live as f32;
+            let mut h = 0.0f32;
+            for &cnt in self.live_counts.values() {
+                if cnt > 0 {
+                    let p = cnt as f32 * inv;
+                    h -= p * p.ln();
+                }
+            }
+            h.max(0.0)
+        };
         EvolutionPayload {
             snapshots: self.history.iter().cloned().collect(),
             fossils: self.fossils.clone(),
             current_dominant: self.current_dominant.clone(),
             ancestor_alive: self.ancestor_alive,
+            shannon_diversity,
+            extinction_count: self.extinction_count,
+            mean_hunting_score: mean_hunting_score.clamp(0.0, 1.0),
         }
     }
+
+    pub fn extinction_count(&self) -> u32 {
+        self.extinction_count
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+}
+
+fn medoid_dist_sq(s: &OrganismSample<'_>, mean: &[f32; 6]) -> f32 {
+    let d0 = s.photo_count as f32 - mean[0];
+    let d1 = s.flagellum_count as f32 - mean[1];
+    let d2 = s.eye_count as f32 - mean[2];
+    let d3 = s.jaw_count as f32 - mean[3];
+    let d4 = s.armor_count as f32 - mean[4];
+    let d5 = s.cell_count as f32 - mean[5];
+    d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5
 }
 
 /// Derive a concise, biologically accurate ecological niche label from an
@@ -439,17 +571,5 @@ fn build_fossil_entry(genome: &Genome, clade_id: u32, generation: u32, step: u32
         bounding_radius: body.bounding_radius,
         cells,
         bonds: body.bonds,
-    }
-}
-
-/// Colour-coded organ summary helper used by tests & UI.
-pub fn organ_label(t: CellType) -> &'static str {
-    match t {
-        CellType::Core => "Core",
-        CellType::Photo => "Chloroplast",
-        CellType::Flagellum => "Flagellum",
-        CellType::Eye => "Photoreceptor",
-        CellType::Jaw => "Mandible",
-        CellType::Armor => "Chitin Armor",
     }
 }

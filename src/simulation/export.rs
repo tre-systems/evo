@@ -1,0 +1,498 @@
+//! Zero-allocation GPU render buffer writers, audio telemetry (26 floats),
+//! focus queries, specimen inspector export, and evolution payload export.
+
+use crate::genes::CellType;
+use crate::simulation::clades::{classify_role, EvolutionPayload, FossilCell};
+use crate::simulation::organism::{
+    org_seed, EffectRenderTuple, InspectedSpecimen, Organism, RenderBond, RenderCell,
+    RenderNutrient, RenderRock, BIRTH_ANIM_TICKS,
+};
+use crate::simulation::Simulation;
+
+pub const FLOATS_PER_CELL: usize = 20;
+pub const FLOATS_PER_BOND: usize = 12;
+pub const FLOATS_PER_ROCK: usize = 4;
+pub const FLOATS_PER_NUTRIENT: usize = 4;
+pub const FLOATS_PER_EFFECT: usize = 8;
+pub const AUDIO_FEATURE_COUNT: usize = 26;
+
+impl Simulation {
+    /// Write packed linear-light cell (20 floats) and bond (12 floats) GPU buffers
+    /// directly into caller-owned slices with zero intermediate heap allocations.
+    pub fn write_render_geometry_into(&self, cell_out: &mut Vec<f32>, bond_out: &mut Vec<f32>) {
+        cell_out.clear();
+        bond_out.clear();
+        cell_out.reserve(self.organisms.len() * 6 * FLOATS_PER_CELL);
+        bond_out.reserve(self.organisms.len() * 5 * FLOATS_PER_BOND);
+
+        for org in &self.organisms {
+            let [r, g, b] = org.genome.lineage_linear_rgb();
+            let health = (org.energy / org.body.max_energy.max(1.0)).clamp(0.0, 1.0);
+            let neural_act = org.brain.activity();
+            let birth_progress = (org.birth_age as f32 / BIRTH_ANIM_TICKS).clamp(0.0, 1.0);
+            let highlight = self.org_highlight(org.id, org.clade_id);
+            let ancestor_flag = if org.genome.is_reintroduced_ancestor {
+                1.0
+            } else {
+                0.0
+            };
+            let age_frac = (org.age as f32 / org.max_age.max(1) as f32).clamp(0.0, 1.0);
+            let seed = org_seed(org.id);
+            let squash = org.squash.clamp(-1.0, 1.0);
+            let drive =
+                (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
+
+            for &(p_idx, c_idx) in &org.body.bonds {
+                let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
+                let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
+                let (px, py, pr, _) = org.world_cells[p_idx as usize];
+                let (cx, cy, cr, _) = org.world_cells[c_idx as usize];
+                let width = pr.min(cr) * 0.62;
+                let encoded = width
+                    + if highlight < -0.2 {
+                        -100.0
+                    } else if highlight > 0.25 {
+                        100.0
+                    } else {
+                        0.0
+                    };
+                bond_out
+                    .extend_from_slice(&[p_px, p_py, c_px, c_py, px, py, cx, cy, r, g, b, encoded]);
+            }
+
+            for (ci, c) in org.body.cells.iter().enumerate() {
+                let (wx, wy, rad, wa) = org.world_cells[ci];
+                let (px, py) = org.prev_world_cells[ci];
+                let wave_phase = org.brain.cpg_phase + c.phase;
+                let phase_drive = match c.cell_type {
+                    CellType::Jaw => org.bite_flash.clamp(0.0, 1.0),
+                    CellType::Core => (wave_phase.sin() * 0.5 + 0.5) * 0.5 + org.bite_flash * 0.5,
+                    _ => (wave_phase.sin() * 0.5 + 0.5) * 0.6 + drive * 0.4,
+                };
+                let cell_health =
+                    (health + org.bite_flash * 0.25 - org.hurt_flash * 0.35).clamp(0.08, 1.25);
+                let cell_highlight = if ci == 0 {
+                    highlight
+                } else if highlight > 0.75 {
+                    0.55
+                } else {
+                    highlight
+                };
+                cell_out.extend_from_slice(&[
+                    px,
+                    py,
+                    wx,
+                    wy,
+                    rad,
+                    r,
+                    g,
+                    b,
+                    c.cell_type.as_f32(),
+                    wa,
+                    cell_health,
+                    neural_act,
+                    phase_drive,
+                    birth_progress,
+                    cell_highlight,
+                    ancestor_flag,
+                    age_frac,
+                    seed,
+                    squash,
+                    0.0,
+                ]);
+            }
+        }
+    }
+
+    pub fn write_rocks_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.reserve(self.habitat.rocks.len() * FLOATS_PER_ROCK);
+        for r in &self.habitat.rocks {
+            out.extend_from_slice(&[r.x, r.y, r.radius, r.seed]);
+        }
+    }
+
+    pub fn write_nutrients_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.reserve(self.habitat.nutrients.len() * FLOATS_PER_NUTRIENT);
+        for n in &self.habitat.nutrients {
+            let intensity = (n.energy / 32.0).clamp(0.15, 0.96);
+            out.extend_from_slice(&[n.x, n.y, n.radius, n.kind.as_f32() + intensity]);
+        }
+    }
+
+    pub fn write_effects_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.reserve(self.effects.len() * FLOATS_PER_EFFECT);
+        for e in &self.effects {
+            let life = (e.age as f32 / e.max_age as f32).clamp(0.0, 1.0);
+            let step = 1.0 / e.max_age as f32;
+            out.extend_from_slice(&[e.x, e.y, e.aux_x, e.aux_y, life, step, e.kind, e.hue]);
+        }
+    }
+
+    #[inline]
+    fn org_highlight(&self, id: u32, clade_id: u32) -> f32 {
+        if self.inspected_id == Some(id) {
+            1.0
+        } else if let Some(cid) = self.highlighted_clade {
+            if clade_id == cid {
+                0.5
+            } else {
+                -0.55
+            }
+        } else {
+            0.0
+        }
+    }
+
+    /// Export all expressed physical cells and cytoplasmic bonds (linear-light RGB).
+    pub fn build_render_geometry(&self) -> (Vec<RenderCell>, Vec<RenderBond>) {
+        let mut cells = Vec::with_capacity(self.organisms.len() * 6);
+        let mut bonds = Vec::with_capacity(self.organisms.len() * 5);
+
+        for org in &self.organisms {
+            let [r, g, b] = org.genome.lineage_linear_rgb();
+            let health = (org.energy / org.body.max_energy.max(1.0)).clamp(0.0, 1.0);
+            let neural_act = org.brain.activity();
+            let birth_progress = (org.birth_age as f32 / BIRTH_ANIM_TICKS).clamp(0.0, 1.0);
+            let highlight = self.org_highlight(org.id, org.clade_id);
+            let ancestor_flag = if org.genome.is_reintroduced_ancestor {
+                1.0
+            } else {
+                0.0
+            };
+            let age_frac = (org.age as f32 / org.max_age.max(1) as f32).clamp(0.0, 1.0);
+            let seed = org_seed(org.id);
+            let squash = org.squash.clamp(-1.0, 1.0);
+            let drive =
+                (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
+
+            for &(p_idx, c_idx) in &org.body.bonds {
+                let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
+                let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
+                let (px, py, pr, _) = org.world_cells[p_idx as usize];
+                let (cx, cy, cr, _) = org.world_cells[c_idx as usize];
+                let width = pr.min(cr) * 0.62;
+                let encoded = width
+                    + if highlight < -0.2 {
+                        -100.0
+                    } else if highlight > 0.25 {
+                        100.0
+                    } else {
+                        0.0
+                    };
+                bonds.push(RenderBond {
+                    prev_x0: p_px,
+                    prev_y0: p_py,
+                    prev_x1: c_px,
+                    prev_y1: c_py,
+                    x0: px,
+                    y0: py,
+                    x1: cx,
+                    y1: cy,
+                    r,
+                    g,
+                    b,
+                    width_highlight: encoded,
+                });
+            }
+
+            for (ci, c) in org.body.cells.iter().enumerate() {
+                let (wx, wy, rad, wa) = org.world_cells[ci];
+                let (px, py) = org.prev_world_cells[ci];
+                let wave_phase = org.brain.cpg_phase + c.phase;
+                let phase_drive = match c.cell_type {
+                    CellType::Jaw => org.bite_flash.clamp(0.0, 1.0),
+                    CellType::Core => (wave_phase.sin() * 0.5 + 0.5) * 0.5 + org.bite_flash * 0.5,
+                    _ => (wave_phase.sin() * 0.5 + 0.5) * 0.6 + drive * 0.4,
+                };
+                let cell_health =
+                    (health + org.bite_flash * 0.25 - org.hurt_flash * 0.35).clamp(0.08, 1.25);
+                let cell_highlight = if ci == 0 {
+                    highlight
+                } else if highlight > 0.75 {
+                    0.55
+                } else {
+                    highlight
+                };
+                cells.push(RenderCell {
+                    prev_x: px,
+                    prev_y: py,
+                    x: wx,
+                    y: wy,
+                    radius: rad,
+                    r,
+                    g,
+                    b,
+                    cell_type: c.cell_type.as_f32(),
+                    world_angle: wa,
+                    health: cell_health,
+                    neural_activity: neural_act,
+                    phase_drive,
+                    birth_progress,
+                    highlight: cell_highlight,
+                    ancestor_flag,
+                    age_frac,
+                    org_seed: seed,
+                    squash,
+                    _pad: 0.0,
+                });
+            }
+        }
+
+        (cells, bonds)
+    }
+
+    pub fn get_rocks(&self) -> Vec<RenderRock> {
+        self.habitat
+            .rocks
+            .iter()
+            .map(|r| RenderRock {
+                x: r.x,
+                y: r.y,
+                radius: r.radius,
+                seed: r.seed,
+            })
+            .collect()
+    }
+
+    pub fn get_nutrients(&self) -> Vec<RenderNutrient> {
+        self.habitat
+            .nutrients
+            .iter()
+            .map(|n| {
+                let intensity = (n.energy / 32.0).clamp(0.15, 0.96);
+                RenderNutrient {
+                    x: n.x,
+                    y: n.y,
+                    radius: n.radius,
+                    kind_energy: n.kind.as_f32() + intensity,
+                }
+            })
+            .collect()
+    }
+
+    pub fn get_effects(&self) -> Vec<EffectRenderTuple> {
+        self.effects
+            .iter()
+            .map(|e| {
+                let life = (e.age as f32 / e.max_age as f32).clamp(0.0, 1.0);
+                let step = 1.0 / e.max_age as f32;
+                (e.x, e.y, e.aux_x, e.aux_y, life, step, e.kind, e.hue)
+            })
+            .collect()
+    }
+
+    pub fn inspected_specimen(&self) -> Option<InspectedSpecimen> {
+        let id = self.inspected_id?;
+        let org = self.organisms.iter().find(|o| o.id == id)?;
+        let pop = self.organisms.len().max(1) as f32;
+        let clade_pop = self
+            .organisms
+            .iter()
+            .filter(|o| o.clade_id == org.clade_id)
+            .count()
+            .max(1) as u32;
+        let role = classify_role(
+            org.body.photo_count,
+            org.body.flagellum_count,
+            org.body.eye_count,
+            org.body.jaw_count,
+            org.body.armor_count,
+            org.body.cells.len(),
+        );
+        let cells = org
+            .body
+            .cells
+            .iter()
+            .map(|c| FossilCell {
+                lx: c.lx,
+                ly: c.ly,
+                r: c.radius,
+                cell_type: c.cell_type as u8,
+                angle: c.local_angle,
+            })
+            .collect();
+        Some(InspectedSpecimen {
+            alive: true,
+            id: org.id,
+            clade_id: org.clade_id,
+            parent_clade: org.parent_clade,
+            generation: org.generation,
+            role: role.to_string(),
+            age: org.age,
+            max_age: org.max_age,
+            x: org.x,
+            y: org.y,
+            heading: org.heading,
+            energy: org.energy,
+            max_energy: org.body.max_energy,
+            hue: org.genome.hue,
+            cell_count: org.body.cells.len() as u8,
+            photo_count: org.body.photo_count,
+            flagellum_count: org.body.flagellum_count,
+            eye_count: org.body.eye_count,
+            jaw_count: org.body.jaw_count,
+            armor_count: org.body.armor_count,
+            sense_range: org.body.sense_range,
+            offspring_count: org.offspring_count,
+            kills: org.kills,
+            clade_pop,
+            clade_share: (clade_pop as f32 / pop).clamp(0.0, 1.0),
+            is_ancestor: org.genome.is_reintroduced_ancestor,
+            bounding_radius: org.body.bounding_radius,
+            cells,
+            bonds: org.body.bonds.clone(),
+            brain: org.brain.snapshot(&org.genome.brain),
+        })
+    }
+
+    pub fn evolution_payload(&self) -> EvolutionPayload {
+        let mean_hunting_score = if self.organisms.is_empty() {
+            0.0
+        } else {
+            self.organisms
+                .iter()
+                .map(Organism::hunting_score)
+                .sum::<f32>()
+                / self.organisms.len() as f32
+        };
+        self.clades.payload(mean_hunting_score)
+    }
+
+    pub fn view_focus(&self) -> (f32, f32, f32) {
+        if self.organisms.is_empty() {
+            return (0.0, 0.0, self.habitat.world_size * 0.45);
+        }
+        let n = self.organisms.len() as f32;
+        let cx = self.organisms.iter().map(|o| o.x).sum::<f32>() / n;
+        let cy = self.organisms.iter().map(|o| o.y).sum::<f32>() / n;
+        let mut max_r = 120.0f32;
+        for o in &self.organisms {
+            let d = ((o.x - cx).powi(2) + (o.y - cy).powi(2)).sqrt() + o.body.bounding_radius;
+            max_r = max_r.max(d);
+        }
+        (cx, cy, max_r.min(self.habitat.world_size * 0.5))
+    }
+
+    pub fn hotspot_focus(&self, selector: u32) -> (f32, f32, f32) {
+        if self.organisms.is_empty() {
+            return (0.0, 0.0, self.habitat.world_size * 0.35);
+        }
+        let mut ranked: Vec<(usize, u32)> = self
+            .organisms
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let score = (o.body.cells.len() as u32) * 10
+                    + (o.body.eye_count as u32 + o.body.jaw_count as u32) * 18
+                    + o.kills as u32 * 20;
+                (i, score)
+            })
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let idx = ranked[(selector as usize) % ranked.len().min(8)].0;
+        let o = &self.organisms[idx];
+        (o.x, o.y, (o.body.bounding_radius * 5.2).clamp(95.0, 210.0))
+    }
+
+    /// 26-float evolutionary acoustic telemetry vector (backward compatible with `0..20`):
+    /// `[0]` pop, `[1]` mean_health, `[2..8]` 6 hue-sector shares,
+    /// `[8]` swim_activity, `[9]` bite_intensity, `[10]` shannon_diversity,
+    /// `[11]` avg_cells_norm, `[12]` photo_share, `[13]` flagellum_share,
+    /// `[14]` eye_share, `[15]` jaw_share, `[16]` armor_share,
+    /// `[17]` neural_activity, `[18]` recent_event_pan (`-1..1`, resets to `0.0` when idle),
+    /// `[19]` speciation_hue (`>= 0` when established, else `-1.0`),
+    /// `[20]` division_intensity, `[21]` lysis_intensity, `[22]` deflect_intensity,
+    /// `[23]` avg_depth (`0.0` surface → `1.0` benthic), `[24]` solar_level (`0.0..1.0`),
+    /// `[25]` mutagen_level (`0.0..1.0`).
+    pub fn audio_features(&mut self) -> Vec<f32> {
+        let mut out = vec![0.0f32; AUDIO_FEATURE_COUNT];
+        let pop = self.organisms.len();
+        out[0] = pop as f32;
+        out[19] = self.clades.take_recent_speciation_hue().unwrap_or(-1.0);
+        out[20] = (self.recent_divisions as f32 / 4.0).clamp(0.0, 1.0);
+        out[21] = (self.recent_lysis as f32 / 3.0).clamp(0.0, 1.0);
+        out[22] = (self.recent_deflect as f32 / 4.0).clamp(0.0, 1.0);
+        out[24] = self.solar_level();
+        out[25] = self.mutagen_level();
+
+        if pop == 0 {
+            self.recent_bites = 0;
+            self.recent_divisions = 0;
+            self.recent_lysis = 0;
+            self.recent_deflect = 0;
+            self.recent_event_pan = 0.0;
+            self.has_recent_event = false;
+            out[18] = 0.0;
+            return out;
+        }
+
+        let half = (self.habitat.world_size * 0.5).max(1.0);
+        let mut health_sum = 0.0f32;
+        let mut bins = [0.0f32; 6];
+        let mut spd_sum = 0.0f32;
+        let mut cell_sum = 0.0f32;
+        let mut photo_sum = 0.0f32;
+        let mut flag_sum = 0.0f32;
+        let mut eye_sum = 0.0f32;
+        let mut jaw_sum = 0.0f32;
+        let mut armor_sum = 0.0f32;
+        let mut neural_sum = 0.0f32;
+        let mut depth_sum = 0.0f32;
+
+        for o in &self.organisms {
+            health_sum += (o.energy / o.body.max_energy.max(1.0)).clamp(0.0, 1.0);
+            let sec = ((o.genome.hue * 6.0).floor() as usize).min(5);
+            bins[sec] += 1.0;
+            spd_sum += (o.vx * o.vx + o.vy * o.vy).sqrt();
+            cell_sum += o.body.cells.len() as f32;
+            photo_sum += o.body.photo_count as f32;
+            flag_sum += o.body.flagellum_count as f32;
+            eye_sum += o.body.eye_count as f32;
+            jaw_sum += o.body.jaw_count as f32;
+            armor_sum += o.body.armor_count as f32;
+            neural_sum += o.brain.activity();
+            depth_sum += ((o.y / half) * 0.5 + 0.5).clamp(0.0, 1.0);
+        }
+
+        let inv = 1.0 / pop as f32;
+        out[1] = health_sum * inv;
+
+        let mut entropy = 0.0f32;
+        for i in 0..6 {
+            let p = bins[i] * inv;
+            out[2 + i] = p;
+            if p > 1e-5 {
+                entropy -= p * p.ln();
+            }
+        }
+        let organs = (photo_sum + flag_sum + eye_sum + jaw_sum + armor_sum).max(1.0);
+
+        out[8] = ((spd_sum * inv) / 3.2).clamp(0.0, 1.0);
+        out[9] = (self.recent_bites as f32 / 5.0).clamp(0.0, 1.0);
+        out[10] = (entropy / 6.0f32.ln()).clamp(0.0, 1.0);
+        out[11] = ((cell_sum * inv - 2.0) / 10.0).clamp(0.0, 1.0);
+        out[12] = photo_sum / organs;
+        out[13] = flag_sum / organs;
+        out[14] = eye_sum / organs;
+        out[15] = jaw_sum / organs;
+        out[16] = armor_sum / organs;
+        out[17] = (neural_sum * inv).clamp(0.0, 1.0);
+        out[18] = if self.has_recent_event {
+            self.recent_event_pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        out[23] = (depth_sum * inv).clamp(0.0, 1.0);
+
+        self.recent_bites = 0;
+        self.recent_divisions = 0;
+        self.recent_lysis = 0;
+        self.recent_deflect = 0;
+        self.recent_event_pan = 0.0;
+        self.has_recent_event = false;
+        out
+    }
+}

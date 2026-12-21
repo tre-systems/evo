@@ -2,19 +2,21 @@
 //! Braitenberg sensor-to-motor skip connections.
 //!
 //! No steering, food-seeking, chasing, or fleeing is hardcoded anywhere in the
-//! simulation. Every organism maps its 8 physical sensory channels directly
+//! simulation. Every organism maps its 10 physical sensory channels directly
 //! through evolvable synaptic weights into 6 leaky recurrent interneurons and 3
 //! motor commands:
 //!
-//! Inputs (`NUM_INPUTS = 8`):
-//! - `0`: Nutrient gradient left–right contrast (`[-1, 1]`, + = right)
+//! Inputs (`NUM_INPUTS = 10`):
+//! - `0`: Nutrient gradient + visual food left–right contrast (`[-1, 1]`, + = right)
 //! - `1`: Nutrient forward proximity (`[0, 1]`)
-//! - `2`: Non-kin organism left–right contrast (`[-1, 1]`, + = right)
-//! - `3`: Threat / larger jawed organism proximity (`[-1, 1]`, + = threat, - = edible prey)
-//! - `4`: Obstacle / wall left–right clearance cue (`[-1, 1]`, + = obstacle on right)
-//! - `5`: Local sunlight irradiance (`[0, 1]`)
-//! - `6`: Internal energy ratio (`[-1, 1]`, -1 = starving, +1 = full)
-//! - `7`: Internal central-pattern-generator oscillator (`sin(phase)`)
+//! - `2`: Edible prey left–right contrast (`[-1, 1]`, + = right)
+//! - `3`: Predator threat left–right contrast (`[-1, 1]`, + = right; visual eyes only)
+//! - `4`: Kin / close-contact density (`[0, 1]`)
+//! - `5`: Obstacle / wall left–right clearance cue (`[-1, 1]`, + = obstacle on right)
+//! - `6`: Local sunlight irradiance (`[0, 1]`)
+//! - `7`: Internal energy ratio (`[-1, 1]`, -1 = starving, +1 = full)
+//! - `8`: Carrion / alarm chemical plume left–right gradient (`[-1, 1]`, + = right)
+//! - `9`: Internal central-pattern-generator oscillator (`sin(phase)`)
 //!
 //! Outputs (`NUM_OUTPUTS = 3`):
 //! - `0`: Forward propulsion drive (`[0, 1]`)
@@ -23,8 +25,9 @@
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::f32::consts::TAU;
 
-pub const NUM_INPUTS: usize = 8;
+pub const NUM_INPUTS: usize = 10;
 pub const NUM_HIDDEN: usize = 6;
 pub const NUM_OUTPUTS: usize = 3;
 
@@ -116,15 +119,15 @@ impl BrainGenome {
     /// Mutate synaptic weights, biases, leak rates, and CPG cadence.
     pub fn mutate(&self, rng: &mut impl Rng, rate: f32, scale: f32) -> Self {
         let mut next = self.clone();
-        let p = (rate * scale).clamp(0.02, 0.75);
-        let sigma = 0.22 * scale.sqrt().clamp(0.7, 2.0);
+        let p = (rate * scale).clamp(0.005, 0.75);
+        let sigma = 0.20 * scale.sqrt().clamp(0.7, 2.0);
 
         fn mutate_w(w: &mut f32, rng: &mut impl Rng, p: f32, sigma: f32) {
             let r = rng.random::<f32>();
-            if r < p * 0.14 {
+            if r < p * 0.03 {
                 // Rare macro-synapse flip or rewiring (sparks Braitenberg breakthroughs)
                 *w = rng.random_range(-1.8..1.8);
-            } else if r < p * 0.22 {
+            } else if r < p * 0.06 {
                 // Synaptic pruning (keeps networks sparse & clean)
                 *w = 0.0;
             } else if r < p {
@@ -138,9 +141,10 @@ impl BrainGenome {
                 mutate_w(w, rng, p, sigma);
             }
         }
+        // Gently lower recurrent mutation rate so temporal motifs remain stable.
         for row in &mut next.w_hh {
             for w in row {
-                mutate_w(w, rng, p, sigma);
+                mutate_w(w, rng, p * 0.65, sigma * 0.85);
             }
         }
         for b in &mut next.b_h {
@@ -266,7 +270,7 @@ impl BrainState {
         }
     }
 
-    /// Step the CTRNN one tick given the 7 external sensory channels (channel 7
+    /// Step the CTRNN one tick given the 9 external sensory channels (channel 9
     /// is populated automatically from the internal CPG oscillator).
     /// Returns `[thrust (0..1), turn (-1..1), burst (0..1)]`.
     pub fn step(
@@ -274,8 +278,8 @@ impl BrainState {
         genome: &BrainGenome,
         mut senses: [f32; NUM_INPUTS],
     ) -> [f32; NUM_OUTPUTS] {
-        self.cpg_phase = (self.cpg_phase + genome.cpg_freq) % std::f32::consts::TAU;
-        senses[7] = self.cpg_phase.sin();
+        self.cpg_phase = (self.cpg_phase + genome.cpg_freq).rem_euclid(TAU);
+        senses[NUM_INPUTS - 1] = self.cpg_phase.sin();
         self.inputs = senses;
 
         // Update leaky recurrent hidden interneurons.
@@ -344,6 +348,12 @@ impl BrainState {
                 let w = genome.w_ih[h][i];
                 if w.abs() > threshold {
                     synapses.push((0, i as u8, 1, h as u8, w));
+                }
+            }
+            for dst_h in 0..NUM_HIDDEN {
+                let w = genome.w_hh[dst_h][h];
+                if w.abs() > threshold {
+                    synapses.push((1, h as u8, 1, dst_h as u8, w));
                 }
             }
         }

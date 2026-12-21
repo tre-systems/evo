@@ -9,7 +9,9 @@ const SHELL = [
   "/favicon.svg",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-maskable.png",
   "/apple-touch-icon.png",
+  "/css/article.css",
 ];
 
 self.addEventListener("install", (event) => {
@@ -39,17 +41,19 @@ self.addEventListener("fetch", (event) => {
 
   // Network-first for HTML navigations so fresh deploys and ?v= asset versions
   // take effect immediately while falling back to the cached shell offline.
+  // Key navigation cache by pathname so ?habitat=...&seed=... variants don't duplicate entries.
   if (request.mode === "navigate" || (request.headers.get("accept") || "").includes("text/html")) {
+    const cacheKey = url.pathname;
     event.respondWith(
       fetch(request)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            caches.open(CACHE).then((cache) => cache.put(cacheKey, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match(request).then((hit) => hit || caches.match("/"))),
+        .catch(() => caches.match(cacheKey).then((hit) => hit || caches.match("/"))),
     );
     return;
   }

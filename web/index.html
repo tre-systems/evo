@@ -69,8 +69,8 @@
           </div>
         </section>
 
-        <!-- Subtle transient feedback toast (appears only briefly on explicit actions) -->
-        <div id="status-toast" class="status-toast" role="status" aria-live="polite" hidden></div>
+        <!-- Subtle transient feedback toast (persistently mounted live region for screen readers) -->
+        <div id="status-toast" class="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
         <!-- Expandable Fossil Record + Muller Ribbon (pinned above bottom dock when toggled) -->
         <aside id="fossil-drawer" class="fossil-drawer ui-chrome" aria-label="Fossil record and phylogeny" hidden>
@@ -82,6 +82,7 @@
             <div class="fossil-organ-pills" id="organ-mix-pills"></div>
             <button id="fossil-close-btn" type="button" class="icon-mini" aria-label="Hide fossil record">✕</button>
           </div>
+          <div id="fossil-metrics" class="fossil-metrics" hidden></div>
           <div id="fossil-strip" class="fossil-strip" aria-label="Evolved body plans across generations"></div>
           <div class="muller-wrap">
             <canvas
@@ -133,11 +134,11 @@
           <div class="inspect-visuals">
             <div class="inspect-pane">
               <span class="pane-label">Anatomy</span>
-              <canvas id="anatomy-canvas" width="116" height="116" aria-label="Magnified cellular anatomy"></canvas>
+              <canvas id="anatomy-canvas" width="116" height="130" aria-label="Magnified cellular anatomy"></canvas>
             </div>
             <div class="inspect-pane pane-brain">
               <span class="pane-label">Live Neural Net <span id="inspect-syn-count" class="pane-sub">0 syn</span></span>
-              <canvas id="brain-canvas" width="172" height="116" aria-label="Live CTRNN neural network activations"></canvas>
+              <canvas id="brain-canvas" width="172" height="130" aria-label="Live CTRNN neural network activations"></canvas>
             </div>
           </div>
 
@@ -163,8 +164,8 @@
           >
             <span id="hud-gen" class="dock-gen">Gen 0</span>
             <span class="dock-sep" aria-hidden="true">·</span>
-            <span id="hud-pop">0</span>
-            <span class="dock-sep" aria-hidden="true">·</span>
+            <span id="hud-pop">0</span><span class="sr-only"> organisms</span>
+            <span class="dock-sep dock-sep-cells" aria-hidden="true">·</span>
             <span id="hud-cells">3.0 cells</span>
           </button>
 
@@ -198,7 +199,7 @@
             id="fossils-btn"
             class="dock-pill"
             type="button"
-            aria-pressed="false"
+            aria-expanded="false"
             aria-controls="fossil-drawer"
             title="Show Fossil Record comparing Gen 0 to Now (E)"
           >
@@ -209,7 +210,7 @@
             id="dock-sound-btn"
             class="dock-icon-btn"
             type="button"
-            aria-pressed="true"
+            aria-pressed="false"
             aria-label="Toggle sound"
             title="Sound on/off (M)"
           >
@@ -273,7 +274,7 @@
             </div>
 
             <div class="actions">
-              <button id="pause" class="btn act" type="button" title="Pause / Resume (Space)">Pause</button>
+              <button id="pause" class="btn act" type="button" aria-pressed="false" title="Pause / Resume (Space)">Pause</button>
               <button id="cull" class="btn act" type="button" title="Bottleneck population by half">Bottleneck</button>
               <button id="color-mode" class="btn act" type="button" title="Cycle microscope lens: Anatomy, Lineage, Neural, Energy">Lens: Anatomy</button>
             </div>
@@ -364,9 +365,9 @@
         </div>
 
         <!-- Native Keyboard & Gesture Popover -->
-        <div id="shortcuts-popover" class="shortcuts-popover" popover>
+        <div id="shortcuts-popover" class="shortcuts-popover" popover aria-labelledby="shortcuts-title">
           <div class="shortcuts-head">
-            <h2>Microscope Controls</h2>
+            <h2 id="shortcuts-title">Microscope Controls</h2>
             <button type="button" class="icon-mini" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
           </div>
           <div class="shortcuts-list">
@@ -394,6 +395,7 @@
       if (location.hostname.endsWith("tre.systems")) {
         const beacon = document.createElement("script");
         beacon.defer = true;
+        beacon.crossOrigin = "anonymous";
         beacon.src = "https://static.cloudflareinsights.com/beacon.min.js";
         beacon.setAttribute("data-cf-beacon", '{"token": "893eaee1dc1d46109119d2b54cdf023e"}');
         document.head.appendChild(beacon);

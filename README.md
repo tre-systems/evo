@@ -1,32 +1,37 @@
-# Evo — Artificial Life Simulation
+# Evo — Evo-Devo & Neuroevolution Artificial Life
 
 [![CI/CD](https://github.com/tre-systems/evo/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/tre-systems/evo/actions/workflows/ci-cd.yml)
 [![Live Demo](https://img.shields.io/badge/live-evo.tre.systems-4de3a7)](https://evo.tre.systems)
 [![License: MIT](https://img.shields.io/badge/license-MIT-7aa2f7)](LICENSE)
 
-A real-time artificial-life evolution simulation written in **Rust**, compiled to **multi-threaded WebAssembly** (`rayon` + `SharedArrayBuffer`), rendered on **WebGPU** with custom WGSL shaders, and scored by a **zero-sample Web Audio soundscape** — running entirely in the browser.
+A real-time artificial-life simulation written in **Rust**, compiled to **multi-threaded WebAssembly** (`rayon` + `SharedArrayBuffer`), rendered on **WebGPU** with custom WGSL shaders, and scored by a **zero-sample Web Audio engine** — running entirely in the browser.
 
-**Live:** [evo.tre.systems](https://evo.tre.systems) · **Essays:** [How the Biology Works](https://evo.tre.systems/biology) · [How the Sound Works](https://evo.tre.systems/sound)
+**Live:** [evo.tre.systems](https://evo.tre.systems) · **Essays:** [Biology &amp; Evo-Devo](https://evo.tre.systems/biology) · [Generative Soundscape](https://evo.tre.systems/sound)
 
-Needs a WebGPU-capable browser (Chrome, Edge, Safari, or WebGPU-enabled Firefox). Thousands of gene-carrying deep-sea creatures evolve by natural selection — speciating into distinct hues and animated body plans, hunting, evading, riding curl-noise ocean currents, and driving a live D Lydian / D Dorian ambient score. Installable as an offline-capable PWA.
+Requires a WebGPU-capable browser (Chrome, Edge, Safari, or WebGPU-enabled Firefox) and cross-origin isolation headers. Primitive 2- to 3-cell protocells develop bilateral multi-cell bodies, wire 10-6-3 recurrent neural brains through evolution, navigate basalt reefs via vision and diffusing chemical plumes, and drive a live Lydian / Dorian generative score. Installable as an offline-capable PWA.
 
 ![Evo Artificial Life Simulation](screenshot.png)
 
 ## Engineering Highlights
 
-- **Deterministic threaded ECS** ([`src/simulation/mod.rs`](src/simulation/mod.rs)): Read-all → parallel `rayon` compute (`par_chunks` over `SharedArrayBuffer`) → serial structural apply over `hecs`, using counter-based SplitMix64 per-entity RNG (`mix_seed(seed, id, tick)`) so every `?seed=` replays bit-for-bit identically regardless of thread scheduling.
-- **Zero-hash counting-sort spatial grid & SoA cache** ([`src/spatial_grid.rs`](src/spatial_grid.rs), [`src/systems/mod.rs`](src/systems/mod.rs)): Flat 3-pass counting sort packs entities into cache-contiguous cells backed by Structure-of-Arrays neighbour buffers, verified with Criterion benchmarks ([`benches/simulation.rs`](benches/simulation.rs)) and a native CLI runner ([`examples/headless.rs`](examples/headless.rs)).
-- **Zero-copy WASM → WebGPU HDR pipeline** ([`src/web/webgpu.rs`](src/web/webgpu.rs), [`src/shader.wgsl`](src/shader.wgsl), [`src/post.wgsl`](src/post.wgsl)): Packs entity, plankton-cloud, and shockwave instances directly from WASM linear memory into instanced GPU draws — rendering 5 procedural deep-sea anatomies, marine-snow current motes, decaying motion trails, a 3-tier Karis-weighted bloom pyramid, abyssal caustics, and AgX Punchy filmic tonemapping.
-- **Live zero-sample generative audio** ([`web/js/audio.js`](web/js/audio.js)): Streams 12 ecological telemetry features (`audio_features()`) ~8×/sec to drive an analog-drifting stereo pad, Chebyshev `2x² − 1` octave shimmer, 7.5 s procedural hall convolver, filtered ocean noise bed, and look-ahead modal chorus voices.
-- **End-to-end verification**: 113 Rust unit, property (`proptest`), and golden-seed determinism tests plus headless Chromium Playwright smoke tests ([`scripts/smoke-test.mjs`](scripts/smoke-test.mjs)) verifying COOP/COEP isolation, live WebGPU rendering, WebGPU-unavailable fallback, and companion pages on every deploy.
+- **Bilateral Evo-Devo morphology** ([`src/genes/mod.rs`](src/genes/mod.rs)): Heritable `BodyPlan` trees (up to `10` modules, `16` expressed physical cells) unfold into `Core`, `Photo`, `Flagellum`, `Eye`, `Jaw`, and `Armor` organs, re-centered on true center of mass with exact moment of inertia, streamlining aspect ratio, and self-shading.
+- **Unscripted 10-6-3 CTRNN controllers** ([`src/brain.rs`](src/brain.rs)): `144` synaptic weights combining leaky recurrent interneurons (`w_hh`), internal CPG oscillator, and direct Braitenberg skip links (`w_io`) — zero hardcoded steering, chasing, or fleeing functions.
+- **Deterministic hybrid parallel tick** ([`src/simulation/mod.rs`](src/simulation/mod.rs)): Parallel `rayon` sensory/neural evaluation (`sense_eval.rs`) over immutable snapshots, followed by deterministic serial integration, `32×20` Eulerian chemical plume diffusion, rock ray-occlusion, predation with 8-tick jaw cooldowns, and strict energy-conserving mitosis (`parent_after + child_energy + build_cost == parent_before`). SplitMix64 per-entity RNG (`mix_seed`) guarantees bit-exact `?habitat=...&seed=...` replays.
+- **Linear HDR WebGPU microscopy** ([`src/web/webgpu.rs`](src/web/webgpu.rs), [`src/shader.wgsl`](src/shader.wgsl), [`src/post.wgsl`](src/post.wgsl)): Zero-allocation WASM buffers (`20` floats / 80 B per cell, `12` floats / 48 B per bond, linear RGB via exact sRGB EOTF) feed **8 scene draw pipelines** with oblique DIC relief, sculpted basalt normals, Voronoi caustics, half-res world-reprojected wake trails, feeding siphons, lysis bursts, 3-tier Karis bloom (threshold `1.10`), and AgX Punchy tone mapping.
+- **Zero-sample generative audio** ([`web/js/audio.js`](web/js/audio.js)): Starts muted until enabled; polls **26 telemetry floats** every `160 ms` to drive dual-voiced `D/G/A` Lydian↔Dorian pads, Lydian `#4` whisper, post-dip Chebyshev `T2` shimmer, `6.0 s` `-60 dB` hall IR (`3400 Hz` post-LP), asymmetric `535/357 ms` ping-pong delay, brown air + benthic rumble, inspected-organism pulse, and a fixed-drive mastering chain with post-limiter volume.
+- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `25` Rust `#[test]` functions (23 active under `cargo test`, including a `proptest` structural-invariant check, plus 2 `#[ignore]` soak/ablation tests), `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright smoke tests (`scripts/smoke-test.mjs`).
 
 ## Controls
 
-The simulation stays completely unobstructed: the collapsed **⚙** handle fades away during stillness and reappears on pointer or keyboard activity. Clicking anywhere outside the open drawer closes it.
+The dock starts hidden (`ui-idle`) and reveals on pointer or keyboard activity. Sound starts muted until you click the speaker button or press `M`.
 
-- **Canvas:** **Click / Tap** drops a renewable plankton cloud; **Shift+click / Double-click** seeds a burst of new life; **Drag** pans; **Scroll / Pinch** zooms.
-- **Hotkeys:** **Space** pause/resume · **A** autopilot camera · **F** frame swarm · **N** new random universe (`?seed=`) · **R** restart seed · **M** mute/unmute · **↑ / ↓** volume · **H / Esc** toggle or close controls.
-- **Drawer:** Switch curated worlds (**Reef Bloom**, **Abyssal Hunt**, **Plankton Drift**, **Speciation Clash**, **Random Universe**), trigger **Pause / Cull / Bloom**, tune **Ecosystem**, **Food field**, **Motion & Physics**, and **Visuals** (Glow, Trails, Size, Brightness, Colour lens, Wake Lock), **Share Seed**, **Save Poster** (crisp PNG export), or open **Shortcuts**.
+- **Canvas:** **Click organism** opens the Microscope Specimen Inspector (anatomy + live 10-6-3 neural graph including `w_hh` arcs); **Click water** drops 14 plankton droplets; **Shift+Click / Double-click** seeds 8 protocells; **Drag** pans; **Scroll / Pinch** zooms.
+- **Dock & Hotkeys:** **1 / 4** warp (`1×` / `4×`) · **G** hyper-lapse `+25 Gen` · **B** drop 14 Gen-0 ancestors · **E** toggle Fossil Record &amp; Muller ribbon · **Space** pause/resume · **A** autopilot microscope · **F** frame habitat · **N** new random seed · **R** restart habitat · **M** mute/unmute · **↑ / ↓** volume · **H / Esc** toggle lab drawer or close active overlay.
+- **Lab Drawer:** Switch habitats (**Tidal Pool**, **Abyssal Gradient**, **Open Pelagic**, **Primordial Soup**, **Random Seed**), run **Pause / Bottleneck / Lens** (`Anatomy`, `Lineage`, `Neural`, `Energy`), trigger **Selection Experiments** (**Solar Dim**, **Drop Gen 0**, **Mutagen**, **Nutrients**), tune **Habitat Physics** (`Sunlight`, `Nutrients`, `Mutation`, `Jaw Power`, `Currents`) and **Optics** (`Bioluminescence`, `Fluid Wakes`, `Magnification`, `Exposure`, `Keep screen awake`), **Share Seed**, **Save Poster**, or open **Shortcuts**.
+
+Try reproducible seeds directly:
+- [`?habitat=abyss&seed=202607`](https://evo.tre.systems/?habitat=abyss&seed=202607) — Abyssal Gradient (single ancestor across a barrier ridge)
+- [`?habitat=soup&seed=202607`](https://evo.tre.systems/?habitat=soup&seed=202607) — Primordial Soup (2-cell single ancestor)
 
 ## Quick Start
 
@@ -55,18 +60,20 @@ npm run dev
 | `npm run dev` | Start local Cloudflare Pages dev server (`127.0.0.1:8788`) |
 | `npm run build` | Compile threaded WASM and stamp cache-busting versions |
 | `npm run test:smoke` | Run Playwright live WebGPU + fallback + companion-page smoke tests |
+| `npm run diagrams` | Render `docs/diagrams/*.dot` to PNG via Graphviz `dot` |
+| `npm run check:diagrams` | Verify DOT diagrams render cleanly and committed PNGs exist |
 | `npm run deploy` | Build and deploy to Cloudflare Pages |
-| `cargo test` | Run Rust unit, property, and golden-seed determinism tests |
+| `cargo test` | Run Rust unit, property (`proptest`), and determinism tests (`23` active, `2` ignored soaks) |
 | `cargo clippy --all-targets -- -D warnings` | Run strict Rust linter across lib, tests, examples, and benches |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` | Build API docs with zero warnings |
-| `cargo run --release --example headless` | Run fixed-seed native headless benchmark/stats |
-| `cargo bench` | Run Criterion hot-loop benchmarks |
+| `cargo run --release --example headless -- [ticks] [seed] [habitat]` | Run fixed-seed native headless profiling/stats |
+| `cargo bench` | Run Criterion `evo_devo_tick` benchmark |
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — crate layout, ECS tick pipeline, WebGPU post-processing, and PWA shell
+- [Architecture](docs/ARCHITECTURE.md) — module layout, tick pipeline, GPU ABI, post-processing, audio graph, and CI gates
 - [Diagrams](docs/diagrams/README.md) — Graphviz architecture diagrams (system overview, simulation tick)
-- [Simulation System](docs/SIMULATION_SYSTEM.md) — genetics, speciation, predation, currents, and food field
+- [Simulation System](docs/SIMULATION_SYSTEM.md) — bilateral Evo-Devo, CTRNN brains, chemical plumes, predation, and conservation
 - [Deployment](docs/DEPLOYMENT.md) — Cloudflare Pages and Cross-Origin Isolation headers
 - [Backlog](BACKLOG.md) — ordered next work and known constraints
 - [Agent Notes](AGENTS.md) — workflow, verification, and architecture rules

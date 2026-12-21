@@ -1,0 +1,353 @@
+//! Organism state, GPU render payloads, transient effects, and specimen inspection types.
+
+use crate::brain::{BrainSnapshot, BrainState};
+use crate::genes::{ExpressedBody, Genome};
+use crate::simulation::clades::FossilCell;
+use serde::Serialize;
+use std::f32::consts::TAU;
+
+pub(crate) const BIRTH_ANIM_TICKS: f32 = 26.0;
+
+/// Packed per-cell GPU render payload (20 floats = 80 bytes).
+/// RGB channels are linear-light (converted from sRGB via exact EOTF).
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct RenderCell {
+    pub prev_x: f32,
+    pub prev_y: f32,
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub cell_type: f32,
+    pub world_angle: f32,
+    pub health: f32,
+    pub neural_activity: f32,
+    pub phase_drive: f32,
+    pub birth_progress: f32,
+    pub highlight: f32,
+    pub ancestor_flag: f32,
+    pub age_frac: f32,
+    pub org_seed: f32,
+    pub squash: f32,
+    pub _pad: f32,
+}
+
+/// Packed inter-cellular cytoplasmic bridge (12 floats = 48 bytes).
+/// RGB channels are linear-light.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct RenderBond {
+    pub prev_x0: f32,
+    pub prev_y0: f32,
+    pub prev_x1: f32,
+    pub prev_y1: f32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub width_highlight: f32,
+}
+
+/// Packed basalt reef rock outcrop (4 floats = 16 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct RenderRock {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub seed: f32,
+}
+
+/// Packed drifting organic nutrient droplet (4 floats = 16 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct RenderNutrient {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    /// `floor(kind_energy) = kind (0=plankton, 1=mineral, 2=carrion)`, `fract = intensity (0.15..0.96)`.
+    pub kind_energy: f32,
+}
+
+/// Packed transient effect tuple:
+/// `(x, y, aux_x, aux_y, life, life_step, kind, hue)`.
+/// - `kind = 0.0`: cytoplasmic puncture micro-spray (`aux_x` = radius, `aux_y` = varied impact angle)
+/// - `kind = 1.0`: organic nutrient dispersal plume
+/// - `kind = 2.0`: ecological selection wave
+/// - `kind = 3.0`: speciation / structural breakthrough radiance
+/// - `kind = 4.0`: mitotic division tether from `(x, y)` to `(aux_x, aux_y)` (live-tracked)
+/// - `kind = 5.0`: chitin armor crystalline deflection crescent (`aux_x` = radius, `aux_y` = contact angle)
+/// - `kind = 6.0`: cytoplasmic feeding siphon strand prey → predator jaw (live-tracked)
+/// - `kind = 7.0`: full cellular lysis & membrane rupture burst on kill (`aux_x` = radius, `aux_y` = seed angle)
+pub type EffectRenderTuple = (f32, f32, f32, f32, f32, f32, f32, f32);
+
+#[derive(Clone)]
+pub(crate) struct Effect {
+    pub x: f32,
+    pub y: f32,
+    pub aux_x: f32,
+    pub aux_y: f32,
+    pub age: u32,
+    pub max_age: u32,
+    pub kind: f32,
+    pub hue: f32,
+    /// Optional live organism/cell tracking endpoints (`0` = untracked).
+    pub src_org_id: u32,
+    pub src_cell: u8,
+    pub dst_org_id: u32,
+    pub dst_cell: u8,
+}
+
+/// Detailed snapshot of the currently selected organism for the Microscope
+/// Specimen Inspector (magnified multi-cell anatomy + live firing brain).
+#[derive(Debug, Clone, Serialize)]
+pub struct InspectedSpecimen {
+    pub alive: bool,
+    pub id: u32,
+    pub clade_id: u32,
+    pub parent_clade: u32,
+    pub generation: u32,
+    pub role: String,
+    pub age: u32,
+    pub max_age: u32,
+    pub x: f32,
+    pub y: f32,
+    pub heading: f32,
+    pub energy: f32,
+    pub max_energy: f32,
+    pub hue: f32,
+    pub cell_count: u8,
+    pub photo_count: u8,
+    pub flagellum_count: u8,
+    pub eye_count: u8,
+    pub jaw_count: u8,
+    pub armor_count: u8,
+    pub sense_range: f32,
+    pub offspring_count: u16,
+    pub kills: u16,
+    pub clade_pop: u32,
+    pub clade_share: f32,
+    pub is_ancestor: bool,
+    pub bounding_radius: f32,
+    pub cells: Vec<FossilCell>,
+    pub bonds: Vec<(u8, u8)>,
+    pub brain: BrainSnapshot,
+}
+
+/// Deterministic `0.0..1.0` visual variation hash derived from an organism ID.
+#[inline]
+pub fn org_seed(id: u32) -> f32 {
+    let mut h = id.wrapping_mul(0x9E37_79B9);
+    h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
+    h = (h ^ (h >> 13)).wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// Deterministic unit vector `(ux, uy)` used to break coincident overlap deadlocks.
+#[inline]
+pub(crate) fn deterministic_unit_vec(a: u32, b: u32, c: u32, d: u32) -> (f32, f32) {
+    let mut h = a.wrapping_mul(0x9E37_79B9)
+        ^ b.wrapping_mul(0x85EB_CA6B)
+        ^ c.wrapping_mul(0xC2B2_AE35)
+        ^ d.wrapping_mul(0x27D4_EB2D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 16;
+    let ang = ((h >> 8) as f32 / (1u32 << 24) as f32) * TAU;
+    (ang.cos(), ang.sin())
+}
+
+/// One live, physically simulated multi-cell organism.
+#[derive(Clone)]
+pub struct Organism {
+    pub id: u32,
+    pub clade_id: u32,
+    pub parent_clade: u32,
+    pub generation: u32,
+    pub x: f32,
+    pub y: f32,
+    pub prev_x: f32,
+    pub prev_y: f32,
+    pub heading: f32,
+    pub prev_heading: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub omega: f32,
+    pub energy: f32,
+    pub age: u32,
+    pub max_age: u32,
+    pub birth_age: u32,
+    pub repro_cooldown: u32,
+    pub offspring_count: u16,
+    pub kills: u16,
+    /// Decaying mandible-snap & digestion glow timer (`0..1`) triggered on jaw strike.
+    pub bite_flash: f32,
+    /// Decaying cellular trauma shudder (`0..1`) triggered when bitten.
+    pub hurt_flash: f32,
+    /// Decaying soft-body squash/stretch impulse (`-1.0..1.0`) from turn torque, bite lunge, and recoil.
+    pub squash: f32,
+    /// Cumulative energy acquired by source (powers trophic hunting score).
+    pub bite_energy_gained: f32,
+    pub photo_energy_gained: f32,
+    pub forage_energy_gained: f32,
+    pub genome: Genome,
+    pub body: ExpressedBody,
+    pub brain: BrainState,
+    /// Per-cell bite cooldown ticks (prevents continuous zero-cooldown jaw spam).
+    pub jaw_cooldowns: Vec<u8>,
+    /// Cached world-space cell positions `(cx, cy, radius, world_angle)` for collisions & render.
+    pub world_cells: Vec<(f32, f32, f32, f32)>,
+    /// Previous tick world-space cell positions `(px, py)` for GPU motion interpolation & wakes.
+    pub prev_world_cells: Vec<(f32, f32)>,
+}
+
+impl Organism {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn(
+        id: u32,
+        clade_id: u32,
+        parent_clade: u32,
+        generation: u32,
+        x: f32,
+        y: f32,
+        heading: f32,
+        energy_frac: f32,
+        genome: Genome,
+        phase: f32,
+        initial_birth_age: u32,
+    ) -> Self {
+        let body = genome.body.express();
+        let energy = (body.max_energy * energy_frac.clamp(0.0, 1.0)).clamp(0.0, body.max_energy);
+        Self::spawn_with_body(
+            id,
+            clade_id,
+            parent_clade,
+            generation,
+            x,
+            y,
+            heading,
+            energy,
+            genome,
+            body,
+            phase,
+            initial_birth_age,
+        )
+    }
+
+    /// Construct an organism from an already-expressed [`ExpressedBody`] and exact
+    /// conserved energy (avoids redundant `BodyPlan::express()` calls and enforces no free-energy floor).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_with_body(
+        id: u32,
+        clade_id: u32,
+        parent_clade: u32,
+        generation: u32,
+        x: f32,
+        y: f32,
+        heading: f32,
+        exact_energy: f32,
+        genome: Genome,
+        body: ExpressedBody,
+        phase: f32,
+        initial_birth_age: u32,
+    ) -> Self {
+        let energy = exact_energy.clamp(0.0, body.max_energy);
+        let max_age = (580.0 + body.cells.len() as f32 * 65.0 + body.armor_count as f32 * 95.0)
+            .clamp(540.0, 1750.0) as u32;
+        let cell_count = body.cells.len();
+        let mut org = Self {
+            id,
+            clade_id,
+            parent_clade,
+            generation,
+            x,
+            y,
+            prev_x: x,
+            prev_y: y,
+            heading,
+            prev_heading: heading,
+            vx: 0.0,
+            vy: 0.0,
+            omega: 0.0,
+            energy,
+            age: 0,
+            max_age,
+            birth_age: initial_birth_age,
+            repro_cooldown: 36,
+            offspring_count: 0,
+            kills: 0,
+            bite_flash: 0.0,
+            hurt_flash: 0.0,
+            squash: 0.0,
+            bite_energy_gained: 0.0,
+            photo_energy_gained: 0.0,
+            forage_energy_gained: 0.0,
+            genome,
+            body,
+            brain: BrainState::new_with_phase(phase),
+            jaw_cooldowns: vec![0; cell_count],
+            world_cells: Vec::with_capacity(cell_count),
+            prev_world_cells: Vec::with_capacity(cell_count),
+        };
+        org.sync_world_cells_reset();
+        org
+    }
+
+    /// Initialize both `world_cells` and `prev_world_cells` to the current pose.
+    pub(crate) fn sync_world_cells_reset(&mut self) {
+        let ch = self.heading.cos();
+        let sh = self.heading.sin();
+        self.prev_world_cells.clear();
+        self.world_cells.clear();
+        for c in &self.body.cells {
+            let wx = self.x + c.lx * ch - c.ly * sh;
+            let wy = self.y + c.lx * sh + c.ly * ch;
+            let wa = self.heading + c.local_angle;
+            self.world_cells.push((wx, wy, c.radius, wa));
+            self.prev_world_cells.push((wx, wy));
+        }
+    }
+
+    /// Snapshot current cell coordinates into `prev_world_cells` once per tick before physics.
+    pub(crate) fn snapshot_prev_world_cells(&mut self) {
+        if self.prev_world_cells.len() != self.world_cells.len() {
+            self.sync_world_cells_reset();
+            return;
+        }
+        for (i, &(wx, wy, _, _)) in self.world_cells.iter().enumerate() {
+            self.prev_world_cells[i] = (wx, wy);
+        }
+    }
+
+    /// Recompute `world_cells` from `(x, y, heading)` without overwriting `prev_world_cells`.
+    pub(crate) fn update_world_cells(&mut self) {
+        if self.world_cells.len() != self.body.cells.len() {
+            self.sync_world_cells_reset();
+            return;
+        }
+        let ch = self.heading.cos();
+        let sh = self.heading.sin();
+        for (idx, c) in self.body.cells.iter().enumerate() {
+            let wx = self.x + c.lx * ch - c.ly * sh;
+            let wy = self.y + c.lx * sh + c.ly * ch;
+            let wa = self.heading + c.local_angle;
+            self.world_cells[idx] = (wx, wy, c.radius, wa);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn hunting_score(&self) -> f32 {
+        let total = self.bite_energy_gained + self.photo_energy_gained + self.forage_energy_gained;
+        if total <= 1e-4 {
+            0.0
+        } else {
+            (self.bite_energy_gained / total).clamp(0.0, 1.0)
+        }
+    }
+}

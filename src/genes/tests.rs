@@ -111,9 +111,11 @@ fn test_brain_step_is_deterministic_and_bounded() {
             0.5,
             -0.3,
             0.2,
+            0.1,
             0.0,
             0.8,
             0.1,
+            -0.15,
             0.0,
         ];
         let o1 = s1.step(&g, senses);
@@ -126,7 +128,112 @@ fn test_brain_step_is_deterministic_and_bounded() {
 }
 
 #[test]
+fn test_brain_snapshot_emits_recurrent_edges() {
+    let mut rng = FastRng::seed_from_u64(77);
+    let mut g = BrainGenome::primitive_random(&mut rng);
+    g.w_hh[2][1] = 1.15;
+    let s = BrainState::default();
+    let snap = s.snapshot(&g);
+    assert!(
+        snap.synapses.iter().any(|&(fl, fi, tl, ti, w)| fl == 1
+            && fi == 1
+            && tl == 1
+            && ti == 2
+            && w > 1.0),
+        "BrainState::snapshot must emit strong w_hh recurrent edges"
+    );
+}
+
+#[test]
+fn test_posterior_chain_angle_wraps_without_flipping() {
+    let plan = BodyPlan {
+        core_radius: 6.0,
+        modules: vec![
+            CellModule {
+                parent: 0,
+                angle: PI - 0.05,
+                radius: 4.0,
+                cell_type: CellType::Flagellum,
+                mirror: false,
+                phase: 0.0,
+            },
+            CellModule {
+                parent: 1,
+                angle: PI - 0.05,
+                radius: 3.5,
+                cell_type: CellType::Flagellum,
+                mirror: false,
+                phase: 0.0,
+            },
+        ],
+    };
+    let body = plan.express();
+    assert_eq!(body.cells.len(), 3);
+    assert!(
+        body.cells[2].lx < body.cells[1].lx,
+        "posterior chain must extend backward rather than flipping forward through ±PI"
+    );
+}
+
+#[test]
+fn test_lineage_rgb_converts_srgb_to_linear() {
+    let mut rng = FastRng::seed_from_u64(11);
+    let g = Genome::primitive_founder(0.5, false, &mut rng);
+    let srgb = g.lineage_srgb();
+    let lin = g.lineage_linear_rgb();
+    assert_eq!(lin, g.lineage_rgb());
+    for i in 0..3 {
+        assert!(lin[i].is_finite() && (0.0..=1.0).contains(&lin[i]));
+        assert!(lin[i] <= srgb[i] + 1e-6);
+    }
+    assert!((srgb_to_linear(0.5) - 0.214_041_14).abs() < 1e-4);
+}
+
+#[test]
 fn test_circular_hue_distance_wraps_cleanly() {
     assert!(Genome::circular_hue_distance(0.01, 0.99) < 0.05);
     assert!(Genome::circular_hue_distance(0.0, 0.5) > 0.95);
+}
+
+mod prop_invariants {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn repeated_mutations_preserve_structural_invariants(
+            seed in any::<u64>(),
+            steps in 1usize..40,
+            scale in 0.25f32..3.5,
+            pure_soup in any::<bool>(),
+        ) {
+            let mut rng = FastRng::seed_from_u64(seed);
+            let mut g = Genome::primitive_founder(0.42, pure_soup, &mut rng);
+            for _ in 0..steps {
+                let (next, _) = g.mutate(&mut rng, scale);
+                for (idx, m) in next.body.modules.iter().enumerate() {
+                    prop_assert!((m.parent as usize) <= idx, "invalid parent slot {} at module {}", m.parent, idx);
+                    prop_assert!(m.radius.is_finite() && m.radius > 0.0);
+                    prop_assert!(m.angle.is_finite() && m.angle >= 0.0 && m.angle <= PI);
+                }
+                let body = next.body.express();
+                prop_assert!(!body.cells.is_empty());
+                prop_assert!(body.cells.len() <= MAX_EXPRESSED_CELLS);
+                prop_assert!(body.total_mass.is_finite() && body.total_mass > 0.0);
+                prop_assert!(body.inertia.is_finite() && body.inertia > 0.0);
+                prop_assert!(body.repro_cost.is_finite() && body.repro_cost > 0.0);
+                prop_assert!(body.max_energy.is_finite() && body.max_energy > 0.0);
+                for &(p, c) in &body.bonds {
+                    prop_assert!((p as usize) < body.cells.len());
+                    prop_assert!((c as usize) < body.cells.len());
+                }
+                for cell in &body.cells {
+                    prop_assert!(cell.lx.is_finite() && cell.ly.is_finite());
+                    prop_assert!(cell.local_angle.is_finite());
+                    prop_assert!(cell.exposure.is_finite() && cell.exposure > 0.0 && cell.exposure <= 1.0);
+                }
+                g = next;
+            }
+        }
+    }
 }

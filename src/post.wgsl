@@ -7,7 +7,8 @@
 //   3. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2)
 //   4. 9-tap Jimenez radial tent downsample (1/2 → 1/4) + 5-tap Gaussian H/V
 //   5. 9-tap radial tent downsample (1/4 → 1/8) for airy wide atmosphere
-//   6. Multi-scale bloom combine + AgX Punchy filmic tonemap + IGN dithering.
+//   6. Multi-scale bloom combine + AgX Punchy filmic tonemap (linear saturation)
+//      + luminance-exact triangular dither for 8-bit sRGB swapchains.
 
 struct PostParams {
     // a = (bloom_strength, trail_persistence, exposure, time)
@@ -15,20 +16,22 @@ struct PostParams {
     // b = (encode_srgb, zoom_ratio, shift_ndc_x, shift_ndc_y)
     b: vec4<f32>,
 };
-@group(3) @binding(0) var<uniform> post: PostParams;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 
-// group 0: primary input texture + linear sampler.
+// Contiguous bind groups (zero gaps across all pipeline layouts):
+//   group 0: primary input texture + linear sampler (all passes)
+//   group 1: post params uniform (`fade_trails`, `composite`)
+//   group 2: 3-tier bloom pyramid textures (`composite` only)
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
-// group 1: 3-tier bloom pyramid textures (composite pass only).
-@group(1) @binding(0) var bloom_half: texture_2d<f32>;
-@group(1) @binding(1) var bloom_quarter: texture_2d<f32>;
-@group(1) @binding(2) var bloom_eighth: texture_2d<f32>;
+@group(1) @binding(0) var<uniform> post: PostParams;
+@group(2) @binding(0) var bloom_half: texture_2d<f32>;
+@group(2) @binding(1) var bloom_quarter: texture_2d<f32>;
+@group(2) @binding(2) var bloom_eighth: texture_2d<f32>;
 
 @vertex
 fn fs_vert(@builtin(vertex_index) vi: u32) -> VsOut {
@@ -91,7 +94,7 @@ fn composite_trails(in: VsOut) -> @location(0) vec4<f32> {
     let w = textureSample(src, samp, in.uv).rgb;
     let peak = max(w.r, max(w.g, w.b));
     let compressed = select(w, w * (1.0 / (1.0 + peak * 0.75)), peak > 1e-4);
-    return vec4<f32>(compressed * 0.70, 1.0);
+    return vec4<f32>(compressed * 0.65, 1.0);
 }
 
 // 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2).
@@ -113,8 +116,8 @@ fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
         / max(wc + w0 + w1 + w2 + w3, 1e-4);
 
     let y = luma(c);
-    let threshold = 0.52;
-    let knee = 0.28;
+    let threshold = 1.10;
+    let knee = 0.45;
     let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
     return vec4<f32>(c * clamp(contrib, 0.0, 1.85), 1.0);
@@ -162,7 +165,7 @@ fn blur_v(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(gaussian(in.uv, vec2<f32>(0.0, 1.0)), 1.0);
 }
 
-// Troy Sobotka AgX Punchy filmic tonemap.
+// Troy Sobotka AgX Punchy filmic tonemap with saturation applied in linear space.
 fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
     let x2 = x * x;
     let x4 = x2 * x2;
@@ -193,16 +196,25 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     v = (v - min_ev) / (max_ev - min_ev);
     v = agx_default_contrast(v);
     v = agx_mat_inv * v;
-    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.10));
-    let lum = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
+    // Decode from AgX display gamma 2.2 (with 1.10 punch -> 2.42) to linear before saturation.
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.42));
+    let lum = luma(v);
     v = max(vec3<f32>(lum) + (v - vec3<f32>(lum)) * 1.24, vec3<f32>(0.0));
-    return clamp(pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(hi, lo, c <= vec3<f32>(0.0031308));
+    let clamped = max(c, vec3<f32>(0.0));
+    let lo = clamped * 12.92;
+    let hi = 1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, clamped <= vec3<f32>(0.0031308));
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let clamped = max(c, vec3<f32>(0.0));
+    let lo = clamped / 12.92;
+    let hi = pow((clamped + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, clamped <= vec3<f32>(0.04045));
 }
 
 fn ign(pixel: vec2<f32>) -> f32 {
@@ -218,7 +230,7 @@ fn composite(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3-tier multi-scale bloom: crisp inner glow + velvety mid-halo + wide airy atmosphere.
     let bloom = b_half * 0.36 + b_quarter * 0.42 + b_eighth * 0.22;
-    var hdr = scene + bloom * (post.a.x * 1.35);
+    var hdr = scene + bloom * (post.a.x * 0.70);
 
     // Gentle deep-water vignette.
     let centered = in.uv * 2.0 - 1.0;
@@ -227,15 +239,20 @@ fn composite(in: VsOut) -> @location(0) vec4<f32> {
 
     // Subtle local light metering so rich blooms stay jewel-like without clipping.
     let surrounds = luma(b_eighth);
-    let exposure = post.a.z * mix(1.36, 1.04, smoothstep(0.12, 2.2, surrounds));
+    let exposure = post.a.z * mix(1.08, 0.90, smoothstep(0.12, 2.2, surrounds));
     var col = agx_tonemap(hdr * exposure);
 
+    // Luminance-exact triangular dither (~0.75 LSB in 8-bit sRGB space) applied
+    // across both software-encoded UNORM and hardware-encoded sRGB swapchains
+    // to eliminate ocean-gradient banding without adding bias.
+    let tri = ign(in.pos.xy) + ign(in.pos.xy + vec2<f32>(17.3, 41.7)) - 1.0;
+    let srgb_dithered = clamp(
+        linear_to_srgb(col) + tri * (0.75 / 255.0),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
     let encode_srgb = post.b.x > 0.5;
-    if (encode_srgb) {
-        col = linear_to_srgb(col);
-    }
-    let dither_amp = select(1.0 / 3000.0, 1.0 / 255.0, encode_srgb);
-    col = clamp(col + (ign(in.pos.xy) - 0.5) * dither_amp, vec3<f32>(0.0), vec3<f32>(1.0));
+    col = select(srgb_to_linear(srgb_dithered), srgb_dithered, encode_srgb);
 
     return vec4<f32>(col, 1.0);
 }

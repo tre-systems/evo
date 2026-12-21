@@ -4,6 +4,7 @@
 //! strictly by evolvable continuous-time recurrent neural networks (CTRNNs)
 //! with zero hardcoded steering, hunting, or evasion AI.
 
+use config::{sanitize_f32, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
 use wasm_bindgen::prelude::*;
 
 pub mod brain;
@@ -17,11 +18,27 @@ mod web;
 
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-const FLOATS_PER_CELL: usize = 16;
-const FLOATS_PER_BOND: usize = 8;
+const FLOATS_PER_CELL: usize = 20;
+const FLOATS_PER_BOND: usize = 12;
 const FLOATS_PER_ROCK: usize = 4;
 const FLOATS_PER_NUTRIENT: usize = 4;
 const FLOATS_PER_EFFECT: usize = 8;
+
+/// Convert a JS `f64` seed cleanly into a `u64` (note: JS `Number` retains 53 bits of precision).
+fn sanitize_seed(seed: f64) -> u64 {
+    if !seed.is_finite() || seed < 0.0 {
+        simulation::rng::DEFAULT_SEED
+    } else {
+        seed.min(u64::MAX as f64) as u64
+    }
+}
+
+fn log_serialize_error(context: &str, err: &serde_json::Error) {
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::error_1(&JsValue::from_str(&format!("{context}: {err}")));
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{context}: {err}");
+}
 
 #[wasm_bindgen]
 pub struct WebSimulation {
@@ -47,7 +64,7 @@ impl WebSimulation {
         config_json: &str,
         seed: f64,
     ) -> Result<WebSimulation, JsValue> {
-        Self::build(world_size, config_json, seed as u64, None)
+        Self::build(world_size, config_json, sanitize_seed(seed), None)
     }
 
     /// Construct with explicit `seed` and `habitat_mode`
@@ -61,7 +78,7 @@ impl WebSimulation {
         Self::build(
             world_size,
             config_json,
-            seed as u64,
+            sanitize_seed(seed),
             Some(config::HabitatMode::from_u32(habitat_mode)),
         )
     }
@@ -102,79 +119,14 @@ impl WebSimulation {
         }
     }
 
-    /// Rebuild both the per-cell and cytoplasmic-bond GPU buffers in one pass.
+    /// Rebuild all GPU render buffers directly in place with zero intermediate allocations.
     pub fn sync_render_buffers(&mut self) {
-        let (cells, bonds) = self.simulation.build_render_geometry();
-
-        self.cell_buffer.clear();
-        self.cell_buffer.reserve(cells.len() * FLOATS_PER_CELL);
-        for c in cells {
-            self.cell_buffer.push(c.prev_x);
-            self.cell_buffer.push(c.prev_y);
-            self.cell_buffer.push(c.x);
-            self.cell_buffer.push(c.y);
-            self.cell_buffer.push(c.radius);
-            self.cell_buffer.push(c.r);
-            self.cell_buffer.push(c.g);
-            self.cell_buffer.push(c.b);
-            self.cell_buffer.push(c.cell_type);
-            self.cell_buffer.push(c.world_angle);
-            self.cell_buffer.push(c.health);
-            self.cell_buffer.push(c.neural_activity);
-            self.cell_buffer.push(c.phase_drive);
-            self.cell_buffer.push(c.birth_progress);
-            self.cell_buffer.push(c.highlight);
-            self.cell_buffer.push(c.ancestor_flag);
-        }
-
-        self.bond_buffer.clear();
-        self.bond_buffer.reserve(bonds.len() * FLOATS_PER_BOND);
-        for b in bonds {
-            self.bond_buffer.push(b.x0);
-            self.bond_buffer.push(b.y0);
-            self.bond_buffer.push(b.x1);
-            self.bond_buffer.push(b.y1);
-            self.bond_buffer.push(b.r);
-            self.bond_buffer.push(b.g);
-            self.bond_buffer.push(b.b);
-            self.bond_buffer.push(b.width_highlight);
-        }
-
-        let rocks = self.simulation.get_rocks();
-        self.rock_buffer.clear();
-        self.rock_buffer.reserve(rocks.len() * FLOATS_PER_ROCK);
-        for r in rocks {
-            self.rock_buffer.push(r.x);
-            self.rock_buffer.push(r.y);
-            self.rock_buffer.push(r.radius);
-            self.rock_buffer.push(r.seed);
-        }
-
-        let nutrients = self.simulation.get_nutrients();
-        self.nutrient_buffer.clear();
-        self.nutrient_buffer
-            .reserve(nutrients.len() * FLOATS_PER_NUTRIENT);
-        for n in nutrients {
-            self.nutrient_buffer.push(n.x);
-            self.nutrient_buffer.push(n.y);
-            self.nutrient_buffer.push(n.radius);
-            self.nutrient_buffer.push(n.kind_energy);
-        }
-
-        let effects = self.simulation.get_effects();
-        self.effect_buffer.clear();
-        self.effect_buffer
-            .reserve(effects.len() * FLOATS_PER_EFFECT);
-        for (x, y, ax, ay, life, step, kind, hue) in effects {
-            self.effect_buffer.push(x);
-            self.effect_buffer.push(y);
-            self.effect_buffer.push(ax);
-            self.effect_buffer.push(ay);
-            self.effect_buffer.push(life);
-            self.effect_buffer.push(step);
-            self.effect_buffer.push(kind);
-            self.effect_buffer.push(hue);
-        }
+        self.simulation
+            .write_render_geometry_into(&mut self.cell_buffer, &mut self.bond_buffer);
+        self.simulation.write_rocks_into(&mut self.rock_buffer);
+        self.simulation
+            .write_nutrients_into(&mut self.nutrient_buffer);
+        self.simulation.write_effects_into(&mut self.effect_buffer);
     }
 
     pub fn cell_buffer_ptr(&self) -> *const f32 {
@@ -225,25 +177,38 @@ impl WebSimulation {
     pub fn update_param(&mut self, param: SimParam, value: f32) {
         let cfg = self.simulation.config_mut();
         match param {
-            SimParam::Sunlight => cfg.sunlight = value.clamp(0.0, 2.5),
-            SimParam::Nutrients => cfg.nutrients = value.clamp(0.1, 2.5),
-            SimParam::MutationScale => cfg.mutation_scale = value.clamp(0.2, 3.0),
-            SimParam::Metabolism => cfg.metabolism = value.clamp(0.4, 2.0),
-            SimParam::Predation => cfg.predation = value.clamp(0.2, 2.5),
-            SimParam::CurrentStrength => cfg.current_strength = value.clamp(0.0, 2.0),
+            SimParam::Sunlight => cfg.sunlight = sanitize_f32(value, 0.0, 2.5, cfg.sunlight),
+            SimParam::Nutrients => cfg.nutrients = sanitize_f32(value, 0.1, 2.5, cfg.nutrients),
+            SimParam::MutationScale => {
+                cfg.mutation_scale = sanitize_f32(value, 0.2, 3.0, cfg.mutation_scale)
+            }
+            SimParam::Metabolism => cfg.metabolism = sanitize_f32(value, 0.4, 2.0, cfg.metabolism),
+            SimParam::Predation => cfg.predation = sanitize_f32(value, 0.2, 2.5, cfg.predation),
+            SimParam::CurrentStrength => {
+                cfg.current_strength = sanitize_f32(value, 0.0, 2.0, cfg.current_strength)
+            }
         }
     }
 
     pub fn drop_food(&mut self, x: f32, y: f32) {
-        self.simulation.drop_food(x, y);
+        let half = self.simulation.world_size() * 0.5;
+        self.simulation.drop_food(
+            sanitize_f32(x, -half, half, 0.0),
+            sanitize_f32(y, -half, half, 0.0),
+        );
     }
 
     pub fn bloom_at(&mut self, x: f32, y: f32, count: u32) {
-        self.simulation.bloom_at(x, y, count);
+        let half = self.simulation.world_size() * 0.5;
+        self.simulation.bloom_at(
+            sanitize_f32(x, -half, half, 0.0),
+            sanitize_f32(y, -half, half, 0.0),
+            count,
+        );
     }
 
     pub fn cull(&mut self, fraction: f32) {
-        self.simulation.cull(fraction);
+        self.simulation.cull(sanitize_f32(fraction, 0.0, 0.85, 0.0));
     }
 
     pub fn reintroduce_ancestors(&mut self, count: u32) -> u32 {
@@ -260,7 +225,15 @@ impl WebSimulation {
     }
 
     pub fn inspect_at(&mut self, x: f32, y: f32, max_radius: f32) -> bool {
-        self.simulation.inspect_at(x, y, max_radius)
+        if !x.is_finite() || !y.is_finite() || !max_radius.is_finite() {
+            return false;
+        }
+        let half = self.simulation.world_size() * 0.5;
+        self.simulation.inspect_at(
+            x.clamp(-half, half),
+            y.clamp(-half, half),
+            max_radius.clamp(0.0, self.simulation.world_size()),
+        )
     }
 
     pub fn clear_inspection(&mut self) {
@@ -284,14 +257,26 @@ impl WebSimulation {
 
     pub fn get_inspected_json(&self) -> String {
         match self.simulation.inspected_specimen() {
-            Some(spec) => serde_json::to_string(&spec).unwrap_or_default(),
+            Some(spec) => match serde_json::to_string(&spec) {
+                Ok(json) => json,
+                Err(e) => {
+                    log_serialize_error("Specimen serialize error", &e);
+                    "{\"error\":\"serialize_failed\"}".to_string()
+                }
+            },
             None => String::new(),
         }
     }
 
     pub fn get_evolution_json(&self) -> String {
         let payload = self.simulation.evolution_payload();
-        serde_json::to_string(&payload).unwrap_or_default()
+        match serde_json::to_string(&payload) {
+            Ok(json) => json,
+            Err(e) => {
+                log_serialize_error("Evolution serialize error", &e);
+                "{\"error\":\"serialize_failed\"}".to_string()
+            }
+        }
     }
 
     pub fn audio_features(&mut self) -> Vec<f32> {
@@ -306,6 +291,11 @@ impl WebSimulation {
         seed: u64,
         habitat_override: Option<config::HabitatMode>,
     ) -> Result<WebSimulation, JsValue> {
+        if !world_size.is_finite() || !(MIN_WORLD_SIZE..=MAX_WORLD_SIZE).contains(&world_size) {
+            return Err(JsValue::from_str(&format!(
+                "Invalid world_size {world_size}: expected finite value in [{MIN_WORLD_SIZE}, {MAX_WORLD_SIZE}]"
+            )));
+        }
         let mut config: config::SimulationConfig = if config_json.trim().is_empty() {
             config::SimulationConfig::browser_default()
         } else {
@@ -315,6 +305,7 @@ impl WebSimulation {
         if let Some(h) = habitat_override {
             config.habitat = h;
         }
+        config.sanitize();
         let simulation = simulation::Simulation::new_with_config_seeded(world_size, config, seed);
         Ok(WebSimulation {
             simulation,

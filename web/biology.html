@@ -6,7 +6,7 @@
     <title>Biology &amp; Evo-Devo - Evo</title>
     <meta
       name="description"
-      content="How Evo evolves multicellular marine organisms from primitive protocells: bilateral developmental body plans, unscripted CTRNN neural brains, anisotropic fluid physics, and energy conservation in Rust, WASM, and WebGPU."
+      content="How Evo evolves multicellular organisms from 2- to 3-cell protocells: bilateral developmental body plans, 10-6-3 CTRNN brains with Braitenberg skip links, Eulerian chemical plumes, strict mitosis energy conservation, and rock-occluded vision."
     />
     <link rel="canonical" href="https://evo.tre.systems/biology" />
     <meta property="og:type" content="article" />
@@ -14,11 +14,19 @@
     <meta property="og:title" content="From Protocell to Reef: How Evo Evolves Bodies and Brains" />
     <meta
       property="og:description"
-      content="Bilateral developmental genomes, zero hardcoded steering AI, real rigid-body flagellar thrust, and verifiable natural selection in the browser."
+      content="Bilateral developmental genomes, 10-6-3 CTRNN controllers, strict mitosis energy conservation, and rock-occluded vision running in Rust, WASM, and WebGPU."
     />
     <meta property="og:url" content="https://evo.tre.systems/biology" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="From Protocell to Reef: How Evo Evolves Bodies and Brains" />
+    <meta
+      name="twitter:description"
+      content="Bilateral developmental genomes, 10-6-3 CTRNN controllers, strict mitosis energy conservation, and rock-occluded vision in the browser."
+    />
+    <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
     <meta name="theme-color" content="#030711" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -29,6 +37,80 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/css/article.css?v=dev" />
+    <style>
+      .diagram {
+        margin: 26px 0;
+        padding: 16px;
+        border-radius: 12px;
+        background: #070b16;
+        border: 1px solid rgba(141, 162, 255, 0.18);
+      }
+      .diagram svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .diagram figcaption {
+        margin-top: 10px;
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--ink-dim);
+      }
+      .seed-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 18px 0 8px;
+      }
+      .seed-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid rgba(77, 227, 167, 0.28);
+        background: rgba(77, 227, 167, 0.06);
+        color: var(--head);
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .seed-link:hover {
+        border-color: rgba(77, 227, 167, 0.65);
+        background: rgba(77, 227, 167, 0.12);
+        text-decoration: none;
+      }
+      .seed-link code {
+        padding: 1px 5px;
+        font-size: 12.5px;
+      }
+      table.spec {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 18px 0;
+        font-size: 14.5px;
+      }
+      table.spec th,
+      table.spec td {
+        padding: 8px 10px;
+        text-align: left;
+        border-bottom: 1px solid rgba(141, 162, 255, 0.12);
+      }
+      table.spec th {
+        color: var(--ink-dim);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 600;
+      }
+      table.spec td.num {
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 13.5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+    </style>
   </head>
   <body>
     <nav class="top">
@@ -46,111 +128,528 @@
       <p class="eyebrow">Evo-Devo &amp; Neuroevolution</p>
       <h1>From Protocell to Reef</h1>
       <p class="lede">
-        Most artificial-life demos cheat in two ways: they give Generation 0 hand-coded steering, and they only mutate
-        a few scalar sliders on a fixed sprite. Evo strips both out. Organisms start as clumsy 2- to 3-cell protocells
-        with random synaptic wiring and must invent both their bodies and their brains from scratch.
+        Every organism in Evo starts with a 2- or 3-cell body and small random synaptic weights. Bodies unfold from a
+        heritable developmental tree; motion, foraging, and evasion run through a 10-6-3 recurrent neural network with
+        zero scripted steering rules.
       </p>
     </header>
 
     <main class="content">
       <section>
-        <h2>1. Bilateral developmental genomes (Evo-Devo)</h2>
+        <h2><span class="num">01</span>Bilateral developmental genomes (Evo-Devo)</h2>
         <p>
-          An organism's body is not a sprite parameter list. Its genome stores a small rooted developmental tree of up
-          to 10 cell modules attached to a central soma (<code>Core</code>). Each module carries a parent index, an
-          attachment angle, a physical radius, a phase offset, a functional cell type, and a single boolean flag:
-          <code>mirror</code>.
+          An organism's morphology is encoded as a rooted <code>BodyPlan</code> tree of up to <code>10</code> child
+          <code>CellModule</code> entries attached to a central <code>Core</code> soma (module <code>0</code>). Each
+          module stores a <code>parent</code> slot, attachment <code>angle</code> in <code>[0, &pi;]</code>,
+          <code>radius</code>, oscillation <code>phase</code>, functional <code>cell_type</code>, and a boolean
+          <code>mirror</code> flag.
         </p>
         <p>
-          When <code>mirror</code> is active off the midline, embryogenesis expresses both left and right cells
-          symmetrically across the anterior-posterior axis, up to 16 expressed cells per organism. Just as in the
-          evolution of Earth's Bilateria, symmetry is not merely decorative. A single off-axis flagellum generates net
-          rotational torque and causes an organism to spin in circles; a bilaterally mirrored pair pushes straight
-          ahead and enables differential steering.
+          During embryogenesis (<code>BodyPlan::express</code>), a mirrored module placed outside the midline deadzone
+          (<code>MIRROR_DEADZONE = 0.22</code> rad, roughly 12.6&deg; from dead ahead or dead astern) expresses as both
+          a starboard (<code>+angle</code>) and port (<code>-angle</code>) cell. Total expressed anatomy is capped at
+          <code>16</code> physical cells. Once cells are placed, the body re-centers around its true center of mass
+          (CG) and computes total mass, moment of inertia, streamlining aspect ratio (<code>elongation</code>), and
+          sibling-occlusion exposure.
+        </p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 290" role="img" aria-labelledby="bodyplan-title bodyplan-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="bodyplan-title">Bilateral BodyPlan tree expressed into a physical organism</title>
+            <desc id="bodyplan-desc">Left panel shows a heritable BodyPlan module tree with Core, mirrored Eye and Flagellum modules, and a midline Jaw. Right panel shows the expressed multi-cell body centered on its center of mass, flagellar r cross F torque vectors, and a 104-degree Eye sightline cone occluded by a basalt rock.</desc>
+            <defs>
+              <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#79d6ff" />
+              </marker>
+              <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffc97a" />
+              </marker>
+              <linearGradient id="eye-cone" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#ffd248" stop-opacity="0.34" />
+                <stop offset="100%" stop-color="#ffd248" stop-opacity="0.03" />
+              </linearGradient>
+            </defs>
+
+            <!-- Panel backgrounds -->
+            <rect x="10" y="12" width="260" height="266" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
+            <rect x="292" y="12" width="458" height="266" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
+
+            <!-- Panel titles -->
+            <text x="26" y="36" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">GENOME: BodyPlan TREE</text>
+            <text x="308" y="36" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">EXPRESSED BODY: CG, r &#215; F, VISION</text>
+
+            <!-- Left panel: tree edges -->
+            <line x1="140" y1="78" x2="72" y2="144" stroke="#8da2ff" stroke-opacity="0.45" stroke-width="1.5" />
+            <line x1="140" y1="78" x2="140" y2="144" stroke="#8da2ff" stroke-opacity="0.45" stroke-width="1.5" />
+            <line x1="140" y1="78" x2="208" y2="144" stroke="#8da2ff" stroke-opacity="0.45" stroke-width="1.5" />
+            <line x1="140" y1="144" x2="140" y2="218" stroke="#8da2ff" stroke-opacity="0.45" stroke-width="1.5" />
+            <line x1="72" y1="144" x2="72" y2="218" stroke="#8da2ff" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 3" />
+
+            <!-- Left panel: tree nodes -->
+            <rect x="92" y="56" width="96" height="32" rx="6" fill="#132240" stroke="#67d2eb" stroke-width="1.5" />
+            <text x="140" y="76" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="11">0: Core</text>
+
+            <rect x="26" y="130" width="92" height="38" rx="6" fill="#17243d" stroke="#ffd248" stroke-width="1.4" />
+            <text x="72" y="147" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="10.5">1: Eye</text>
+            <text x="72" y="161" text-anchor="middle" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="9">mirror=true</text>
+
+            <rect x="122" y="130" width="56" height="38" rx="6" fill="#1c1828" stroke="#ff6870" stroke-width="1.4" />
+            <text x="150" y="147" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="10.5">2: Jaw</text>
+            <text x="150" y="161" text-anchor="middle" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="8.5">&#952; &lt; 0.22</text>
+
+            <rect x="184" y="130" width="76" height="38" rx="6" fill="#102935" stroke="#4de3a7" stroke-width="1.4" />
+            <text x="222" y="147" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="10">3: Photo</text>
+            <text x="222" y="161" text-anchor="middle" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="8.5">midline</text>
+
+            <rect x="24" y="204" width="96" height="38" rx="6" fill="#112838" stroke="#79d6ff" stroke-width="1.4" />
+            <text x="72" y="221" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="10">4: Flagellum</text>
+            <text x="72" y="235" text-anchor="middle" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="9">mirror=true</text>
+
+            <rect x="130" y="204" width="114" height="38" rx="6" fill="#172032" stroke="#8ec6cf" stroke-width="1.2" />
+            <text x="187" y="221" text-anchor="middle" fill="#f3f6ff" font-family="JetBrains Mono, monospace" font-size="10">deadzone = 0.22</text>
+            <text x="187" y="235" text-anchor="middle" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="8.5">single cell near 0, &#960;</text>
+
+            <!-- Express arrow -->
+            <line x1="270" y1="145" x2="292" y2="145" stroke="#79d6ff" stroke-width="2" marker-end="url(#arr-cyan)" />
+
+            <!-- Right panel: midline axis -->
+            <line x1="312" y1="150" x2="545" y2="150" stroke="#8da2ff" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="5 4" />
+            <text x="316" y="143" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9">posterior (-x)</text>
+            <text x="498" y="143" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9">anterior (+x)</text>
+
+            <!-- Directional Eye sightline cone (~104 deg) from right Eye -->
+            <path d="M 465 117 L 708 32 L 708 186 Z" fill="url(#eye-cone)" stroke="#ffd248" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="4 3" />
+            <!-- Occluded shadow wedge behind basalt rock -->
+            <path d="M 622 92 L 716 68 L 716 146 L 622 126 Z" fill="#050812" fill-opacity="0.88" />
+            <text x="646" y="114" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9">occluded</text>
+            <text x="530" y="64" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="10">~104&#176; cone</text>
+            <text x="524" y="77" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9">(cos &#8805; 0.62)</text>
+
+            <!-- Sighted nutrient inside unoccluded cone -->
+            <circle cx="576" cy="118" r="5" fill="#4de3a7" />
+            <circle cx="576" cy="118" r="9" fill="#4de3a7" fill-opacity="0.2" />
+            <line x1="468" y1="117" x2="568" y2="118" stroke="#4de3a7" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="3 3" />
+            <text x="560" y="102" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="9">visible</text>
+
+            <!-- Hidden prey behind rock -->
+            <circle cx="672" cy="108" r="6" fill="none" stroke="#ff6870" stroke-width="1.3" stroke-dasharray="2 2" />
+
+            <!-- Basalt rock obstacle -->
+            <path d="M 594 106 L 605 87 L 629 84 L 642 103 L 635 129 L 609 135 L 593 121 Z" fill="#242e44" stroke="#627396" stroke-width="1.8" />
+            <text x="617" y="150" text-anchor="middle" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9">basalt rock</text>
+
+            <!-- Cytoplasmic bonds -->
+            <line x1="436" y1="150" x2="465" y2="117" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+            <line x1="436" y1="150" x2="465" y2="183" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+            <line x1="436" y1="150" x2="480" y2="150" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+            <line x1="436" y1="150" x2="395" y2="150" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+            <line x1="436" y1="150" x2="386" y2="112" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+            <line x1="436" y1="150" x2="386" y2="188" stroke="#67d2eb" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" />
+
+            <!-- Flagellar whip tails -->
+            <path d="M 378 108 Q 350 92 325 104" fill="none" stroke="#79d6ff" stroke-width="2.4" stroke-linecap="round" />
+            <path d="M 378 192 Q 350 208 325 196" fill="none" stroke="#79d6ff" stroke-width="2.4" stroke-linecap="round" />
+
+            <!-- Thrust vectors F and lever arms r -->
+            <line x1="386" y1="188" x2="442" y2="196" stroke="#79d6ff" stroke-width="2.2" marker-end="url(#arr-cyan)" />
+            <text x="415" y="218" text-anchor="middle" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="10">F (port)</text>
+            <line x1="428" y1="150" x2="386" y2="188" stroke="#ffc97a" stroke-width="1.4" stroke-dasharray="3 2" />
+            <text x="394" y="168" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="9.5">r</text>
+
+            <!-- Torque arc around CG -->
+            <path d="M 412 126 A 30 30 0 0 1 452 122" fill="none" stroke="#ffc97a" stroke-width="1.8" marker-end="url(#arr-gold)" />
+            <text x="424" y="101" text-anchor="middle" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="10">&#964; = 0.56 (r &#215; F)</text>
+
+            <!-- Organism cells -->
+            <!-- Photo (posterior midline) -->
+            <circle cx="395" cy="150" r="14" fill="#175240" stroke="#4de3a7" stroke-width="1.8" />
+            <!-- Flagella -->
+            <circle cx="386" cy="112" r="12" fill="#16415c" stroke="#79d6ff" stroke-width="1.8" />
+            <circle cx="386" cy="188" r="12" fill="#16415c" stroke="#79d6ff" stroke-width="1.8" />
+            <!-- Eyes -->
+            <circle cx="465" cy="117" r="11" fill="#5e4b16" stroke="#ffd248" stroke-width="1.8" />
+            <circle cx="470" cy="117" r="4" fill="#070b16" />
+            <circle cx="465" cy="183" r="11" fill="#5e4b16" stroke="#ffd248" stroke-width="1.8" />
+            <circle cx="470" cy="183" r="4" fill="#070b16" />
+            <!-- Jaw -->
+            <circle cx="480" cy="150" r="11" fill="#581d25" stroke="#ff6870" stroke-width="1.8" />
+            <path d="M 489 144 Q 505 138 509 147" fill="none" stroke="#ff8d93" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M 489 156 Q 505 162 509 153" fill="none" stroke="#ff8d93" stroke-width="2.2" stroke-linecap="round" />
+            <!-- Core -->
+            <circle cx="436" cy="150" r="19" fill="#18495c" stroke="#67d2eb" stroke-width="2" />
+            <circle cx="436" cy="150" r="6" fill="#e9f8ff" fill-opacity="0.7" />
+            <!-- CG crosshair -->
+            <circle cx="428" cy="150" r="3" fill="#ffc97a" />
+            <line x1="428" y1="142" x2="428" y2="158" stroke="#ffc97a" stroke-width="1" />
+            <text x="424" y="254" text-anchor="middle" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="10">CG (re-centered at birth)</text>
+          </svg>
+          <figcaption>
+            Left: A heritable <code>BodyPlan</code> tree. Modules outside <code>MIRROR_DEADZONE</code> (<code>0.22</code> rad)
+            with <code>mirror = true</code> duplicate across the anterior-posterior midline. Right: Expressed rigid body
+            re-centered on its physical center of mass (CG). Each flagellum pushes along its negative attachment angle,
+            creating real torque <code>0.56 &middot; (r &times; F)</code>; each <code>Eye</code> opens a ~104&deg; sightline
+            cone occluded by basalt rocks via <code>line_occluded_by_rock</code>.
+          </figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="spec">
+            <thead>
+              <tr>
+                <th>Cell Type</th>
+                <th>Density</th>
+                <th>Upkeep / tick</th>
+                <th>Energy cap</th>
+                <th>Build cost</th>
+                <th>Primary physical role</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Core</strong></td>
+                <td class="num">1.00</td>
+                <td class="num">0.068</td>
+                <td class="num">62.0</td>
+                <td class="num">24.0</td>
+                <td>Metabolic soma, mitosis origin, 0.90&times; plankton &amp; 1.0&times; mineral uptake</td>
+              </tr>
+              <tr>
+                <td><strong>Photo</strong></td>
+                <td class="num">0.95</td>
+                <td class="num">0.044</td>
+                <td class="num">24.0</td>
+                <td class="num">9.5</td>
+                <td>Chloroplast harvesting sunlight; self-shaded when stacked (<code>exp 1.30</code> upkeep)</td>
+              </tr>
+              <tr>
+                <td><strong>Flagellum</strong></td>
+                <td class="num">0.72</td>
+                <td class="num">0.036</td>
+                <td class="num">18.0</td>
+                <td class="num">8.5</td>
+                <td>Applies thrust &amp; torque; burns linear + quadratic energy on drive</td>
+              </tr>
+              <tr>
+                <td><strong>Eye</strong></td>
+                <td class="num">0.85</td>
+                <td class="num">0.030</td>
+                <td class="num">16.0</td>
+                <td class="num">9.0</td>
+                <td>Extends sensing from <code>48</code> u (blind) up to <code>235</code> u in ~104&deg; rock-occluded cones</td>
+              </tr>
+              <tr>
+                <td><strong>Jaw</strong></td>
+                <td class="num">1.15</td>
+                <td class="num">0.064</td>
+                <td class="num">20.0</td>
+                <td class="num">10.5</td>
+                <td>Contact predation &amp; 1.0&times; carrion scavenging (8-tick cooldown per cell)</td>
+              </tr>
+              <tr>
+                <td><strong>Armor</strong></td>
+                <td class="num">1.95</td>
+                <td class="num">0.046</td>
+                <td class="num">24.0</td>
+                <td class="num">11.0</td>
+                <td>Chitin plate cutting incoming jaw bite damage by 82%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          In <code>TidalPool</code>, <code>AbyssalGradient</code>, and <code>OpenPelagic</code>, Gen-0 founders have 3
+          cells (<code>Core</code>, one posterior <code>Flagellum</code>, one <code>Photo</code>). In
+          <code>PrimordialSoup</code>, founders start with just 2 cells (<code>Core</code> and <code>Flagellum</code>).
+          On mutation (scaled by <code>mutation_scale</code>), modules morph in radius/angle/phase (0.24&times;/0.24&times;/0.16&times;),
+          differentiate into another organ type (0.11&times;), toggle <code>mirror</code> (0.10&times;), bud new modules
+          (0.10&times;), or prune entire leaf subtrees (0.10&times;).
+        </p>
+      </section>
+
+      <section>
+        <h2><span class="num">02</span>Neuroevolution: 10-6-3 CTRNN + Braitenberg skip links</h2>
+        <p>
+          There is no <code>seek_food()</code>, <code>chase_prey()</code>, or <code>flee_predator()</code> function in
+          <code>src/</code>. Each organism runs a continuous-time recurrent neural network (CTRNN) in
+          <code>src/brain.rs</code>: <strong>10 inputs</strong>, <strong>6 leaky recurrent interneurons</strong>, and
+          <strong>3 motor outputs</strong> (<code>144</code> synaptic weights total: <code>60</code> in
+          <code>w_ih</code>, <code>36</code> in <code>w_hh</code>, <code>18</code> in <code>w_ho</code>, and
+          <code>30</code> direct Braitenberg skip weights in <code>w_io</code>).
+        </p>
+        <p>
+          Direct <code>w_io</code> skip synapses let single mutations wire left-right food, rock, or threat contrast
+          straight to turning torque in a few generations. Meanwhile, the 6 hidden neurons carry leaky membrane state
+          (<code>leak &isin; [0.15, 0.94]</code>) and <code>w_hh</code> recurrence (mutated at <code>0.65&times;</code>
+          the feedforward rate so temporal motifs stay intact), letting lineages layer memory, obstacle clearing, and
+          rhythmic gait timing synced to the internal central-pattern-generator (CPG) oscillator.
+        </p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 360" role="img" aria-labelledby="brain-title brain-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="brain-title">10-6-3 CTRNN with direct Braitenberg skip links and hidden recurrence</title>
+            <desc id="brain-desc">Wiring diagram of Evo's neural controller showing 10 sensory inputs on the left (Food L-R, Ahead, Prey L-R, Threat L-R, Kin, Rock L-R, Light, Energy, Plume L-R, CPG), 6 leaky recurrent hidden interneurons with w_hh recurrent arcs and self-loops in the center, 3 motor outputs (Drive, Turn, Burst) on the right, and curved direct w_io Braitenberg skip links.</desc>
+            <defs>
+              <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#4de3a7" />
+              </marker>
+            </defs>
+
+            <rect x="8" y="8" width="744" height="344" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
+
+            <!-- Column headers -->
+            <text x="160" y="34" text-anchor="middle" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">10 INPUTS (S0..S9)</text>
+            <text x="415" y="34" text-anchor="middle" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">6 LEAKY HIDDEN (h0..h5)</text>
+            <text x="645" y="34" text-anchor="middle" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">3 OUTPUTS (M0..M2)</text>
+
+            <!-- Direct Braitenberg skip arcs (w_io) -->
+            <path d="M 168 62 Q 415 18 635 190" fill="none" stroke="#ffc97a" stroke-opacity="0.45" stroke-width="1.6" stroke-dasharray="5 4" />
+            <path d="M 168 152 Q 415 26 635 190" fill="none" stroke="#ff6870" stroke-opacity="0.42" stroke-width="1.4" stroke-dasharray="5 4" />
+            <path d="M 168 212 Q 420 332 635 190" fill="none" stroke="#ffc97a" stroke-opacity="0.40" stroke-width="1.4" stroke-dasharray="5 4" />
+            <text x="415" y="54" text-anchor="middle" fill="#ffc97a" font-family="JetBrains Mono, monospace" font-size="9.5">w_io direct Braitenberg skip links (3 &#215; 10)</text>
+
+            <!-- Sample feedforward links w_ih -->
+            <g stroke="#79d6ff" stroke-opacity="0.22" stroke-width="1.1">
+              <line x1="168" y1="62" x2="405" y2="90" />
+              <line x1="168" y1="62" x2="405" y2="132" />
+              <line x1="168" y1="92" x2="405" y2="90" />
+              <line x1="168" y1="122" x2="405" y2="174" />
+              <line x1="168" y1="152" x2="405" y2="132" />
+              <line x1="168" y1="152" x2="405" y2="216" />
+              <line x1="168" y1="182" x2="405" y2="216" />
+              <line x1="168" y1="212" x2="405" y2="174" />
+              <line x1="168" y1="242" x2="405" y2="258" />
+              <line x1="168" y1="272" x2="405" y2="258" />
+              <line x1="168" y1="302" x2="405" y2="300" />
+              <line x1="168" y1="332" x2="405" y2="300" />
+            </g>
+
+            <!-- Sample w_ho links -->
+            <g stroke="#4de3a7" stroke-opacity="0.28" stroke-width="1.2">
+              <line x1="425" y1="90" x2="635" y2="112" />
+              <line x1="425" y1="132" x2="635" y2="112" />
+              <line x1="425" y1="132" x2="635" y2="190" />
+              <line x1="425" y1="174" x2="635" y2="190" />
+              <line x1="425" y1="216" x2="635" y2="190" />
+              <line x1="425" y1="216" x2="635" y2="268" />
+              <line x1="425" y1="258" x2="635" y2="112" />
+              <line x1="425" y1="300" x2="635" y2="268" />
+            </g>
+
+            <!-- Hidden-to-hidden recurrent w_hh arcs & self-loops -->
+            <path d="M 415 90 Q 372 111 415 132" fill="none" stroke="#4de3a7" stroke-opacity="0.72" stroke-width="1.5" marker-end="url(#arr-em)" />
+            <path d="M 415 174 Q 460 153 415 132" fill="none" stroke="#ff6870" stroke-opacity="0.65" stroke-width="1.4" />
+            <path d="M 415 216 Q 368 237 415 258" fill="none" stroke="#4de3a7" stroke-opacity="0.65" stroke-width="1.4" marker-end="url(#arr-em)" />
+            <path d="M 415 258 Q 466 216 415 174" fill="none" stroke="#4de3a7" stroke-opacity="0.5" stroke-width="1.3" />
+            <circle cx="436" cy="90" r="10" fill="none" stroke="#4de3a7" stroke-opacity="0.62" stroke-width="1.4" />
+            <circle cx="394" cy="216" r="10" fill="none" stroke="#ff6870" stroke-opacity="0.62" stroke-width="1.4" />
+            <text x="415" y="343" text-anchor="middle" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="9.5">w_hh recurrent &amp; self-loops (6 &#215; 6)</text>
+            <text x="280" y="328" text-anchor="middle" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="9.5">w_ih (6 &#215; 10)</text>
+            <text x="546" y="328" text-anchor="middle" fill="#4de3a7" font-family="JetBrains Mono, monospace" font-size="9.5">w_ho (3 &#215; 6)</text>
+
+            <!-- 10 Input nodes -->
+            <g font-family="JetBrains Mono, monospace" font-size="10.5">
+              <circle cx="160" cy="62" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="66" text-anchor="end" fill="#d7def5">S0 Food L-R [-1,1]</text>
+
+              <circle cx="160" cy="92" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="96" text-anchor="end" fill="#d7def5">S1 Ahead [0,1]</text>
+
+              <circle cx="160" cy="122" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="126" text-anchor="end" fill="#d7def5">S2 Prey L-R [-1,1]</text>
+
+              <circle cx="160" cy="152" r="6" fill="#3b1b26" stroke="#ff6870" stroke-width="1.5" />
+              <text x="148" y="156" text-anchor="end" fill="#d7def5">S3 Threat L-R (Eye)</text>
+
+              <circle cx="160" cy="182" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="186" text-anchor="end" fill="#d7def5">S4 Kin density [0,1]</text>
+
+              <circle cx="160" cy="212" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="216" text-anchor="end" fill="#d7def5">S5 Rock / wall L-R</text>
+
+              <circle cx="160" cy="242" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="246" text-anchor="end" fill="#d7def5">S6 Sunlight [0,1]</text>
+
+              <circle cx="160" cy="272" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="276" text-anchor="end" fill="#d7def5">S7 Energy [-1,1]</text>
+
+              <circle cx="160" cy="302" r="6" fill="#16344a" stroke="#79d6ff" stroke-width="1.5" />
+              <text x="148" y="306" text-anchor="end" fill="#d7def5">S8 Alarm plume L-R</text>
+
+              <circle cx="160" cy="332" r="6" fill="#2d2642" stroke="#b794ff" stroke-width="1.5" />
+              <text x="148" y="336" text-anchor="end" fill="#d7def5">S9 CPG sin(&#966;)</text>
+            </g>
+
+            <!-- 6 Hidden nodes -->
+            <g font-family="JetBrains Mono, monospace" font-size="9.5" fill="#d7def5">
+              <circle cx="415" cy="90" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="93" text-anchor="middle">h0</text>
+              <circle cx="415" cy="132" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="135" text-anchor="middle">h1</text>
+              <circle cx="415" cy="174" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="177" text-anchor="middle">h2</text>
+              <circle cx="415" cy="216" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="219" text-anchor="middle">h3</text>
+              <circle cx="415" cy="258" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="261" text-anchor="middle">h4</text>
+              <circle cx="415" cy="300" r="10" fill="#11312c" stroke="#4de3a7" stroke-width="1.6" />
+              <text x="415" y="303" text-anchor="middle">h5</text>
+            </g>
+
+            <!-- 3 Output nodes -->
+            <g font-family="JetBrains Mono, monospace" font-size="10.5">
+              <circle cx="645" cy="112" r="11" fill="#352a14" stroke="#ffc97a" stroke-width="1.7" />
+              <text x="664" y="109" fill="#f3f6ff">M0 Drive</text>
+              <text x="664" y="123" fill="#9aa6c8" font-size="9">sigmoid [0,1]</text>
+
+              <circle cx="645" cy="190" r="11" fill="#352a14" stroke="#ffc97a" stroke-width="1.7" />
+              <text x="664" y="187" fill="#f3f6ff">M1 Turn</text>
+              <text x="664" y="201" fill="#9aa6c8" font-size="9">tanh [-1,1]</text>
+
+              <circle cx="645" cy="268" r="11" fill="#352a14" stroke="#ffc97a" stroke-width="1.7" />
+              <text x="664" y="265" fill="#f3f6ff">M2 Burst</text>
+              <text x="664" y="279" fill="#9aa6c8" font-size="9">sigmoid &le;1.8&#215;</text>
+            </g>
+          </svg>
+          <figcaption>
+            Live topology exported by <code>BrainState::snapshot</code> (synapses with <code>|w| &gt; 0.22</code>),
+            including recurrent <code>w_hh</code> arcs and self-loops. Click any swimming organism in the dish to
+            inspect its real-time activations and active synapse count (<code>|w| &gt; 0.08</code>).
+          </figcaption>
+        </figure>
+
+        <p>
+          Note one strict sensory constraint: predator threat classification (<code>S3</code>) requires visual
+          sighting inside an expressed <code>Eye</code> cone, unoccluded by basalt rocks, with the target carrying a
+          <code>Jaw</code> and at least <code>85%</code> of the viewer's mass. Blind organisms feel only short-range
+          contact within <code>48</code> world units and diffuse chemical plumes.
+        </p>
+      </section>
+
+      <section>
+        <h2><span class="num">03</span>Habitats, chemical plumes, predation, and energy conservation</h2>
+        <p>
+          Each habitat runs a <strong>32&times;20 Eulerian diffusion grid</strong> for two chemical fields:
+          <code>food_plume</code> (decay factor <code>0.965</code> per tick, fed by plankton, minerals, and carrion) and
+          <code>alarm_plume</code> (decay factor <code>0.94</code>, spiked on wounds, lysis, and carrion). Organisms
+          can therefore follow chemical gradients around rock outcrops toward distant blooms and vents even when line of
+          sight is blocked.
+        </p>
+        <p>
+          Sunlight oscillates on a gentle diurnal sine cycle (<code>DIURNAL_PERIOD_TICKS = 1800</code>, multiplying
+          irradiance between <code>0.56</code> and <code>1.0</code>). As sunlight dips, hydrothermal vent upwelling
+          boosts inversely up to <code>1.25&times;</code> so photosynthetic and chemosynthetic niches stay alive together.
         </p>
         <ul>
-          <li><strong>Core:</strong> Metabolic center, energy reserve, passive nutrient uptake, and mitosis site.</li>
-          <li><strong>Chloroplast (Photo):</strong> Harvests energy proportional to local sunlight irradiance and exposed surface area. Occluded cells buried inside a dense cluster harvest less light.</li>
-          <li><strong>Flagellum:</strong> Applies physical thrust opposite its attachment angle plus turning torque, burning energy quadratically with motor output.</li>
-          <li><strong>Photoreceptor (Eye):</strong> Expands directional sensing range from 48 world units (blind diffusion) up to 235 units for nutrients, organisms, threats, and basalt rock clearance.</li>
-          <li><strong>Mandible (Jaw):</strong> On physical cell-to-cell contact with a non-kin organism, transfers energy directly from the struck cell into the attacker.</li>
-          <li><strong>Chitin Armor:</strong> Heavy (1.95x density), increasing mass and inertia, while absorbing 82% of incoming jaw bite damage on contact.</li>
+          <li>
+            <strong>Nutrient specialization:</strong> Plankton droplets (emerald-cyan, base energy <code>24</code>
+            scaled by sun) feed <code>Photo</code> (<code>1.0&times;</code>) and <code>Core</code> (<code>0.90&times;</code>).
+            Hydrothermal mineral droplets (amber-gold, base energy <code>28</code> scaled by vent strength and upwelling)
+            feed <code>Core</code> (<code>1.0&times;</code>) and <code>Flagellum</code> (<code>0.55&times;</code>).
+            Carrion detritus (lavender-pearl) feeds <code>Jaw</code> (<code>1.0&times;</code>) and <code>Core</code>
+            (<code>0.65&times;</code>).
+          </li>
+          <li>
+            <strong>Predation mechanics:</strong> A <code>Jaw</code> hitting a non-kin cell deals
+            <code>(9.5 + r &middot; 1.45 + rel_speed &middot; 2.6) &middot; predation</code> damage, costs
+            <code>1.2</code> energy to bite, and enters an <strong>8-tick per-cell cooldown</strong>. Continuous
+            genetic distance (<code>BITE_MIN_GENETIC_DIST = 0.14</code>) stops immediate mother-daughter matricide,
+            relaxing to <code>0.04</code> when an attacker drops below 25% energy. Incoming hits on <code>Armor</code>
+            are cut by <strong>82%</strong> and emit a crystalline deflection crescent.
+          </li>
+          <li>
+            <strong>Trophic transfer &amp; lysis:</strong> Successful bites transfer <strong>52%</strong>
+            (<code>TROPHIC_TRANSFER = 0.52</code>) of stolen energy to the attacker, spill 40% into carrion if the
+            droplet exceeds <code>5.5</code> energy, and spawn a live-tracked cytoplasmic feeding siphon plus puncture
+            micro-spray. Fatal strikes trigger cellular lysis (expanding torn membrane wisps and organelle scatter).
+          </li>
+          <li>
+            <strong>Strict mitosis energy conservation:</strong> A parent may divide only when off cooldown with at
+            least <code>repro_cost + 24.0</code> energy (and &ge;56% capacity). It pays the mutated daughter's exact
+            structural <code>build_cost</code> before splitting the surplus; if a growth mutation is too expensive, the
+            morphology mutation aborts and the parent divides as a faithful body-plan copy.
+          </li>
         </ul>
+        <div class="eq">
+          parent<sub>after</sub> + child<sub>energy</sub> + child<sub>build_cost</sub> = parent<sub>before</sub>
+          <span class="where">Exact conservation enforced inside <code>run_reproduction</code>; Kleiber-like scaling (<code>(n/3)<sup>&minus;0.18</sup></code>) discounts resting upkeep only, never structural build cost.</span>
+        </div>
       </section>
 
       <section>
-        <h2>2. Zero hand-coded AI: Braitenberg skips + CTRNN</h2>
-        <p>
-          There is no <code>seek_food()</code>, <code>chase_prey()</code>, or <code>flee_predator()</code> anywhere in
-          the Rust source. Every organism carries a compact continuous-time recurrent neural network (CTRNN) with 8
-          physical sensory inputs, 6 leaky recurrent interneurons, and 3 motor outputs (forward drive, steering torque,
-          and burst effort).
-        </p>
-        <p>
-          Crucially, the network also includes direct sensor-to-motor skip synapses alongside the hidden layer, inspired
-          by Valentino Braitenberg's vehicles. A single fortuitous mutation on a direct synapse (such as nutrient
-          left-right contrast wired to steering torque) produces working chemotaxis within a handful of generations.
-          Over subsequent generations, the 6 recurrent interneurons layer on non-linear behavior: stalking moving
-          targets, avoiding basalt outcrops, climbing toward sunlit shafts when hungry, and oscillating with the
-          internal central pattern generator (CPG).
-        </p>
-        <p>
-          Click any living organism in the tank to open the Microscope Specimen Inspector and watch its actual 8-6-3
-          neural graph firing in real time, with emerald excitatory and coral inhibitory synapses lighting up as
-          sensors trigger.
-        </p>
+        <h2><span class="num">04</span>What's emergent vs. scaffolded</h2>
+        <div class="note info">
+          <span class="tag">Honesty box · Implementation disclosures</span>
+          <p>
+            Evo avoids hardcoded AI behaviors, but an interactive browser ecosystem still relies on deliberate
+            engineering priors to stay legible and keep lineages from collapsing silently:
+          </p>
+          <ul>
+            <li><strong>Emergent:</strong> Bilateral symmetry adoption (via selection on torque stability), eye/jaw/armor trade-offs, grazing vs. hunting diets, niche separation across sunlit/abyssal habitats, predator-prey waves, CTRNN steering/avoidance weights, and clade divergence.</li>
+            <li><strong>Scaffolded priors:</strong> Newly budded organs have soft initial attachment-angle ranges (Eyes forward <code>0.12..1.30</code> rad, Jaws <code>0..1.05</code> rad, Flagella rear <code>1.65..&pi;</code> rad) before mutating freely across <code>[0, &pi;]</code>; <code>MIRROR_DEADZONE = 0.22</code> rad keeps near-midline organs single.</li>
+            <li><strong>Single-tail turning assist:</strong> Midline-only flagella (<code>side == 0</code>) get a steering torque term proportional to <code>turn_cmd</code> so Gen-0 protocells can steer before evolving paired fins.</li>
+            <li><strong>Baseline energy &amp; rescue inflow:</strong> Every cell receives tiny dissolved osmosis (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code> in reef/pelagic, capped to <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
+            <li><strong>Non-conserved losses:</strong> Metabolic upkeep, swim drag, bite costs (<code>1.2</code>), senescence drain, and the 48% unrecovered fraction of trophic transfer leave the system as waste heat. Only 52% of biomass returns as carrion on death.</li>
+          </ul>
+        </div>
       </section>
 
       <section>
-        <h2>3. Real 2D hydrodynamics and energy conservation</h2>
+        <h2><span class="num">05</span>Tracking change: medoid fossils, +25 Gen, and 14 Gen-0 ancestors</h2>
         <p>
-          At birth, every organism's center of mass, total mass, moment of inertia, and streamlining ratio are computed
-          directly from its expressed cells. Fluid drag is anisotropic: forward glide along the body axis is preserved
-          while sideways slip is heavily damped, so organisms carve realistic aquatic arcs rather than sliding like
-          ice pucks.
-        </p>
-        <p>
-          Energy enters the dish strictly from two physical sources: sunlit euphotic shafts (strongest in the upper
-          water or sunlit left shallows) and benthic hydrothermal vents releasing mineral droplets. Every organ pays
-          continuous metabolic upkeep, moderated by a Kleiber-style sub-linear allometric scaling factor so coordinated
-          multicellular bodies can compete with fast-breeding tiny cells without permitting unbounded bloat. When any
-          organism dies, its remaining biomass returns to the water as glowing carrion droplets that feed scavengers.
-        </p>
-      </section>
-
-      <section>
-        <h2>4. Breaking change blindness: Fossils, +25 Gen, and Gen-0 Ancestors</h2>
-        <p>
-          Gradual evolution is notoriously hard for human eyes to track in real time because we forget what Generation
-          0 looked like. Evo builds three experimental tools directly into the microscope dock (move the mouse to
-          reveal it):
+          Watching gradual adaptation in real time invites change blindness. The command dock includes three inspection
+          tools built directly on the clade registry (<code>src/simulation/clades.rs</code>):
         </p>
         <ul>
-          <li><strong>+25 Gen:</strong> Runs high-speed chunked Rust + Rayon steps in ~0.5 seconds of hyper-lapse so you can watch body plans transform across dozens of generations without leaving the live view.</li>
-          <li><strong>Fossil Record (E):</strong> Preserves miniature vector renderings of dominant body plans from Gen 0 onward alongside an interactive Muller lineage plot.</li>
-          <li><strong>Ancestors (B):</strong> Reintroduces 14 clones of the original Gen-0 founding protocell (marked with a dashed pale-gold ring) back into your evolved dish so you can watch natural selection prove itself head-to-head.</li>
+          <li><strong>+25 Gen (G):</strong> Runs chunked Rust + Rayon ticks (90 ticks per frame) to jump forward ~25 generations in under a second while keeping the viewport live.</li>
+          <li><strong>Fossil Record (E):</strong> Stores up to 6 snapshots starting from the pinned Gen-0 ancestor, plus an interactive Muller lineage ribbon. Each fossil selects the dominant clade's <strong>medoid</strong> (the organism closest to the clade's mean 6D organ/cell vector), avoiding unrepresentative outliers. Telemetry reports <strong>Shannon diversity</strong> (<code>H&prime;</code> in nats), cumulative established clade <strong>extinctions</strong>, and <strong>mean hunting score</strong> (share of energy gained from bites).</li>
+          <li><strong>Ancestors (B):</strong> Reintroduces <strong>14</strong> clones of the preserved Gen-0 founder (marked with a dashed pale-gold ring) back into the evolved tank so you can compare baseline and evolved morphologies side by side.</li>
         </ul>
+
+        <p>Try jumping straight into reproducible seeds using URL parameters:</p>
+        <div class="seed-links">
+          <a class="seed-link" href="/?habitat=abyss&amp;seed=202607">Abyssal Gradient <code>?habitat=abyss&amp;seed=202607</code></a>
+          <a class="seed-link" href="/?habitat=soup&amp;seed=202607">Primordial Soup <code>?habitat=soup&amp;seed=202607</code></a>
+          <a class="seed-link" href="/?habitat=tidal&amp;seed=12345">Tidal Pool <code>?habitat=tidal&amp;seed=12345</code></a>
+          <a class="seed-link" href="/?habitat=pelagic&amp;seed=7331">Open Pelagic <code>?habitat=pelagic&amp;seed=7331</code></a>
+        </div>
       </section>
 
       <section>
-        <h2>5. Deterministic Rust, WebAssembly, and WebGPU microscopy</h2>
+        <h2><span class="num">06</span>Deterministic compute and WebGPU microscopy</h2>
         <p>
-          Sensory evaluation and neural stepping run in parallel across Web Workers via <code>wasm-bindgen-rayon</code>,
-          while physics integration, cell collisions, mitosis, and speciation commit in deterministic order so any
-          shared seed URL reproduces the exact same evolutionary history. WebGPU renders eight dedicated HDR passes
-          (habitat light shafts, sculpted basalt rocks, marine snow, nutrient droplets, camera-reprojected fluid wakes,
-          cytoplasmic cell bridges, organ-specific micro-anatomy, and mitotic/bite events) finished with three-tier
-          multi-scale bloom and AgX Punchy filmic tone mapping.
+          Sensory evaluation and CTRNN stepping execute in parallel across Web Workers via
+          <code>wasm-bindgen-rayon</code> and <code>SharedArrayBuffer</code>, while integration, ingestion, predation,
+          deterministically shuffled mitosis, and speciation commit serially. All RNG streams derive from a single
+          <code>u64</code> seed via SplitMix64 (<code>mix_seed</code>), so a shared URL replays bit-for-bit on any run.
+        </p>
+        <p>
+          On the GPU, WebGPU renders <strong>8 scene draw pipelines</strong> into an <code>Rgba16Float</code> HDR target
+          using premultiplied alpha for opaque/translucent bodies and additive blending for glows and wakes: habitat
+          backdrop (volumetric light shafts, dual-layer Voronoi caustics, vent plumes), 240 parallax marine-snow motes,
+          sculpted basalt rocks with finite-difference columnar normals, nutrient droplets, half-res world-reprojected
+          fluid wakes, flared cytoplasmic membrane bridges, organ-specific cells with oblique DIC phase-contrast relief
+          (<code>20</code> floats / 80 bytes per cell, <code>12</code> floats / 48 bytes per bond, linear RGB via exact
+          sRGB EOTF), and 8 transient biological effect types. Three-tier multi-scale bloom (Karis soft-knee threshold
+          <code>1.10</code>, Jimenez tent downsamples, separable Gaussian blur) feeds AgX Punchy filmic tone mapping
+          and triangular IGN dithering.
         </p>
       </section>
     </main>
 
-    <footer class="foot">
-      <a href="/">Return to Evo</a>
-      <span aria-hidden="true">·</span>
-      <a href="/sound">Read how the soundscape works</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">Total Reality Engineering</a>
+    <footer>
+      <div class="footer-actions">
+        <a class="crosslink" href="/">Return to Evo</a>
+        <a class="crosslink" href="/sound">How the soundscape works &rarr;</a>
+      </div>
+      <div class="collection">
+        <p class="collection-label">Total Reality Engineering</p>
+        <div class="collection-links">
+          <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">tre.systems</a>
+          <a href="https://geno2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a>
+          <a href="https://cymion.tre.systems/" target="_blank" rel="noopener noreferrer">Cymion</a>
+        </div>
+      </div>
     </footer>
   </body>
 </html>

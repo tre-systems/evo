@@ -6,7 +6,7 @@
     <title>Generative Soundscape - Evo</title>
     <meta
       name="description"
-      content="How Evo's Web Audio engine evolves alongside its organisms: geno-2 and cymion synthesis craft, parallel tape saturation, pre-delayed darkening hall reverb, asymmetric ping-pong dub delay, and organ-driven orchestration."
+      content="How Evo synthesizes a real-time Web Audio score from 26 live evolutionary telemetry floats: dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s hall IR, ping-pong dub delay, and a post-limiter volume stage."
     />
     <link rel="canonical" href="https://evo.tre.systems/sound" />
     <meta property="og:type" content="article" />
@@ -14,11 +14,19 @@
     <meta property="og:title" content="How Evo's Evolutionary Soundscape Works" />
     <meta
       property="og:description"
-      content="Zero audio samples: a 20-float evolutionary telemetry stream orchestrates pads, Chebyshev octave shimmer, Cymion bell voices, and dub delay in real time."
+      content="Zero audio samples: 26 evolutionary telemetry floats drive dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s procedural hall reverb, and dub delay."
     />
     <meta property="og:url" content="https://evo.tre.systems/sound" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="How Evo's Evolutionary Soundscape Works" />
+    <meta
+      name="twitter:description"
+      content="Zero audio samples: 26 evolutionary telemetry floats drive a live Web Audio synthesis engine with Lydian/Dorian harmony and procedural reverb."
+    />
+    <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
     <meta name="theme-color" content="#030711" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -29,6 +37,54 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/css/article.css?v=dev" />
+    <style>
+      .diagram {
+        margin: 26px 0;
+        padding: 16px;
+        border-radius: 12px;
+        background: #070b16;
+        border: 1px solid rgba(141, 162, 255, 0.18);
+      }
+      .diagram svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .diagram figcaption {
+        margin-top: 10px;
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--ink-dim);
+      }
+      table.spec {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 18px 0;
+        font-size: 14.5px;
+      }
+      table.spec th,
+      table.spec td {
+        padding: 8px 10px;
+        text-align: left;
+        border-bottom: 1px solid rgba(141, 162, 255, 0.12);
+      }
+      table.spec th {
+        color: var(--ink-dim);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 600;
+      }
+      table.spec td.idx {
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 13px;
+        color: var(--cyan);
+        white-space: nowrap;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+    </style>
   </head>
   <body>
     <nav class="top">
@@ -46,67 +102,303 @@
       <p class="eyebrow">Generative Web Audio</p>
       <h1>A Score That Evolves With Life</h1>
       <p class="lede">
-        Evo ships zero audio sample files. Every sound is synthesized in real time by a Web Audio graph drawing
-        directly on the acoustic craft of <a href="https://geno2.tre.systems" target="_blank" rel="noopener noreferrer">Geno-2</a>
-        and Cymion, orchestrated continuously by what the organisms actually evolve.
+        Evo ships zero audio samples and boots muted so the 6-second impulse response is only allocated once you turn
+        sound on. Every sound is synthesized in Web Audio using patterns shared with
+        <a href="https://geno2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a> and
+        <a href="https://cymion.tre.systems/" target="_blank" rel="noopener noreferrer">Cymion</a>, driven continuously
+        by 26 live telemetry floats from Rust.
       </p>
     </header>
 
     <main class="content">
       <section>
-        <h2>1. The music grows from primordial minimalism to a reef ensemble</h2>
+        <h2><span class="num">01</span>26-float telemetry polled every 160 ms</h2>
         <p>
-          Six times per second, Rust computes a 20-float acoustic telemetry vector from the live dish: population,
-          average energy, six lineage hue shares, swimming velocity, jaw bite intensity, Shannon diversity, average
-          cellular complexity, organ composition (chloroplasts, flagella, eyes, jaws, armor), mean neural firing
-          activity, stereo pan of recent biological events, and any newly established clade hue.
+          Every <code>160 ms</code> (~6.25 times per second), <code>app.js</code> calls
+          <code>WebSimulation::audio_features()</code> and passes the 26-float vector (backward-compatible with legacy
+          20-float callers) into <code>web/js/audio.js</code>. Event intensities and stereo pan reset to zero on each
+          poll so idle pauses never re-trigger cues.
+        </p>
+
+        <div class="table-wrap">
+          <table class="spec">
+            <thead>
+              <tr>
+                <th>Indices</th>
+                <th>Signal</th>
+                <th>Musical role</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="idx">[0..1]</td>
+                <td>Population, mean health</td>
+                <td>Scales overall layer presence (ramps to full by 35 living organisms)</td>
+              </tr>
+              <tr>
+                <td class="idx">[2..7]</td>
+                <td>6 lineage hue-sector shares</td>
+                <td>Sets individual gain levels for the 6 stereo-panned pad voices</td>
+              </tr>
+              <tr>
+                <td class="idx">[8..11]</td>
+                <td>Swim speed, bites, Shannon hue entropy, avg cells</td>
+                <td>Controls air noise, note density (<code>~2.0 s</code> down to <code>0.40 s</code> floor), bite cues, and filter cutoffs</td>
+              </tr>
+              <tr>
+                <td class="idx">[12..16]</td>
+                <td>Organ shares (Photo, Flagella, Eyes, Jaws, Armor)</td>
+                <td>Crossfades Lydian vs. Dorian harmony and weights <code>bell</code> / <code>tri</code> / <code>saw</code> voice selection</td>
+              </tr>
+              <tr>
+                <td class="idx">[17..19]</td>
+                <td>Neural activity, event pan, speciation hue</td>
+                <td>Tightens phrasing cadence, pans micro-cues relative to the camera, triggers diatonic speciation triads</td>
+              </tr>
+              <tr>
+                <td class="idx">[20..22]</td>
+                <td>Division, lysis, armor deflection intensities</td>
+                <td>Rate-throttled micro-cues: bubble pluck, low triangle swell, high bandpass crystalline tick</td>
+              </tr>
+              <tr>
+                <td class="idx">[23..25]</td>
+                <td>Mean depth, solar level, mutagen level</td>
+                <td>Drives benthic rumble, darkens filters with depth, dims shimmer at night, widens drift and delay during mutagen pulses</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="num">02</span>Harmony, voicing, and phrase breathing</h2>
+        <p>
+          The harmonic bed sits on <code>D2</code> (MIDI <code>38</code>) with a mono sub-bass an octave down
+          (<code>D1</code>, <code>36.7 Hz</code>). Over minutes, at natural phrase rests (every <code>95–140 s</code>),
+          the root center drifts slowly through <code>D &rarr; G &rarr; D &rarr; A</code> (offsets <code>0, 5, 0, 7</code>)
+          so long listening sessions avoid tonal fatigue while keeping the pedal grounded.
         </p>
         <ul>
-          <li><strong>Gen 0 (primitive protocells):</strong> Sparse, cavernous sub-bass (D1) and slow, spacious pulses with long silence between notes.</li>
-          <li><strong>Chloroplasts &amp; sunlight:</strong> Open luminous D Lydian pad voicings and bring up wet-only Chebyshev octave shimmer (<code>2x^2 - 1</code>) through the hall reverb.</li>
-          <li><strong>Flagella &amp; locomotion:</strong> Introduce warm detuned triangle glides echoing across the asymmetric stereo ping-pong dub delay.</li>
-          <li><strong>Eyes &amp; neural complexity:</strong> Unlock upper-register Cymion bell voices (pure sine with a fast-decaying 2x harmonic bloom) and increase melodic interplay as active synapses multiply.</li>
-          <li><strong>Jaws &amp; predation:</strong> Shift harmonic gravity smoothly from D Lydian into darker D Dorian, adding resonant low-passed sawtooth voices with sub-octave reinforcement and stereo-panned swells on active bites.</li>
-          <li><strong>Speciation &amp; ancestors:</strong> Newly established clades trigger a subtle rising bell triad panned to where the lineage emerged; dropping Gen-0 ancestors plays a deep warm octave chord.</li>
+          <li>
+            <strong>Equal-power dual-voicing (no quarter-tone detuning):</strong> Pad voices <code>3</code> (third:
+            <code>F#/F</code>) and <code>5</code> (seventh: <code>C#/C</code>) run paired oscillator sets that crossfade
+            via cosine/sine equal-power gains between <strong>Lydian</strong> (photosynthetic, sunlit) and
+            <strong>Dorian</strong> (jaw-heavy, active bites).
+          </li>
+          <li>
+            <strong>Sunlit Lydian #4 whisper:</strong> A separate quiet sine oscillator sits two octaves plus a tritone
+            above the root (<code>G#4</code> over <code>D2</code>), rising strictly when Lydian mix, photosynthesis,
+            solar level, and diversity are high.
+          </li>
+          <li>
+            <strong>Organ-weighted voices (<code>MAX_POLYPHONY = 14</code>):</strong> Up to 14 simultaneous synth
+            voices play with <code>3</code> slots reserved for interactive and speciation cues (oldest non-cue stolen
+            first with a <code>22 ms</code> fade). <code>Eyes</code>/<code>Photo</code>/<code>Armor</code> favor
+            Cymion-style <code>bell</code> voices (sine + fast-decaying 2&times; harmonic), <code>Flagella</code>
+            favor detuned <code>tri</code> glides, and <code>Jaws</code> shift into low <code>saw</code> voices with a
+            0.5&times; sub-octave overtone.
+          </li>
+          <li>
+            <strong>Diatonic speciation &amp; phrase rests:</strong> Newly established clades trigger a strictly
+            diatonic 3-note bell triad (<code>degree, +4, +7</code>, <code>3.2 s &middot; &radic;rateScale</code>
+            cooldown). The look-ahead scheduler (<code>0.25 s</code> horizon) groups notes into 4–7 note phrases
+            separated by <code>1.15–2.30 s</code> rests (longer when activity is low) plus a 12% per-step rest chance.
+          </li>
+          <li>
+            <strong>Inspected-organism pulse:</strong> Selecting any organism adds a quiet stereo-panned breath (sine +
+            2&times; triangle harmonic) whose vibrato rate (<code>0.65–4.25 Hz</code>), filter cutoff
+            (<code>620–1770 Hz</code>), and gain follow that specimen's live CTRNN motor activity.
+          </li>
         </ul>
       </section>
 
       <section>
-        <h2>2. Mastering chain and acoustic restraint</h2>
+        <h2><span class="num">03</span>DSP signal flow and mastering chain</h2>
         <p>
-          Raw browser oscillators fatigue the ear quickly if left unprocessed. Evo routes all layers through the same
-          warm mastering discipline developed for Geno-2:
+          Every voice and bed runs through fixed-drive nonlinear processing before the user volume control so turning
+          down the slider never alters tape saturation or compressor response.
         </p>
-        <ul>
-          <li><strong>34 Hz high-pass</strong> to keep sub-bass focused without rumble.</li>
-          <li><strong>Parallel tanh(2.1x) tape saturation</strong> (4x oversampled, blended at 16% wet / 84% dry) for soft harmonic glue without smearing transients.</li>
-          <li><strong>680 Hz warmth mid-carve (-3.2 dB)</strong> on the master bus and a <strong>760 Hz (-5.5 dB) pocket</strong> on the pad bus so melodic notes sit effortlessly inside the harmonic bed without mud.</li>
-          <li><strong>0.10 Hz organic breath LFO</strong> gently sweeping the pad and master low-pass filters, followed by a gentle glue compressor (-18 dB, 2.8:1) and a -2 dB safety limiter.</li>
-        </ul>
-      </section>
 
-      <section>
-        <h2>3. Procedural space: pre-delayed hall and ping-pong dub delay</h2>
-        <p>
-          Depth comes from two complementary sends built purely in code at startup. The stereo hall convolver renders a
-          6-second deterministic impulse response with 24 ms pre-delay, 12 prime-spaced early reflections (7 to 165 ms,
-          decorrelated per channel), and a diffuse noise tail whose one-pole low-pass cutoff darkens exponentially over
-          time, mimicking absorption in water and stone.
-        </p>
-        <p>
-          Alongside the hall sits an asymmetric stereo ping-pong delay (535 ms left dotted eighth against 357 ms right
-          eighth at 84 BPM), high-passed at 160 Hz and filtered asymmetrically (1950 Hz left, 1650 Hz right) so repeats
-          drift across the stereo field and melt softly into the reverb tail.
-        </p>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 326" role="img" aria-labelledby="dsp-title dsp-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="dsp-title">Evo Web Audio DSP signal-flow diagram</title>
+            <desc id="dsp-desc">Signal flow from synth voices, 6-voice dual-modal pad, Lydian sharp-4, sub-bass, brown air bed, benthic rumble, and inspected pulse through pad mid-dip, wet-only Chebyshev T2 shimmer, 6.0 s hall reverb with 3400 Hz post-LP, asymmetric 535/357 ms ping-pong delay, and fixed-drive mastering chain ending in post-limiter user outputGain.</desc>
+            <defs>
+              <marker id="arr-dsp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#79d6ff" />
+              </marker>
+            </defs>
+
+            <rect x="8" y="8" width="744" height="310" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
+
+            <!-- Sources (left column) -->
+            <g font-family="JetBrains Mono, monospace" font-size="10">
+              <rect x="22" y="28" width="154" height="44" rx="6" fill="#132240" stroke="#4de3a7" stroke-width="1.3" />
+              <text x="99" y="46" text-anchor="middle" fill="#f3f6ff" font-weight="700">6-Voice Dual Pad</text>
+              <text x="99" y="61" text-anchor="middle" fill="#9aa6c8" font-size="9">Lydian &#8596; Dorian + #4</text>
+
+              <rect x="22" y="84" width="154" height="44" rx="6" fill="#132240" stroke="#79d6ff" stroke-width="1.3" />
+              <text x="99" y="102" text-anchor="middle" fill="#f3f6ff" font-weight="700">Voices &amp; Cues (&#8804;14)</text>
+              <text x="99" y="117" text-anchor="middle" fill="#9aa6c8" font-size="9">bell / tri / saw / div / lysis</text>
+
+              <rect x="22" y="140" width="154" height="38" rx="6" fill="#132240" stroke="#b794ff" stroke-width="1.3" />
+              <text x="99" y="157" text-anchor="middle" fill="#f3f6ff" font-weight="700">Inspected Pulse</text>
+              <text x="99" y="170" text-anchor="middle" fill="#9aa6c8" font-size="9">CTRNN vib + pan</text>
+
+              <rect x="22" y="190" width="154" height="38" rx="6" fill="#132240" stroke="#ffc97a" stroke-width="1.2" />
+              <text x="99" y="207" text-anchor="middle" fill="#f3f6ff" font-weight="700">Sub-Bass (mono)</text>
+              <text x="99" y="220" text-anchor="middle" fill="#9aa6c8" font-size="9">D1 / G1 / A1 &#183; 110 Hz LP</text>
+
+              <rect x="22" y="240" width="154" height="54" rx="6" fill="#132240" stroke="#8ec6cf" stroke-width="1.2" />
+              <text x="99" y="259" text-anchor="middle" fill="#f3f6ff" font-weight="700">Brown Air + Rumble</text>
+              <text x="99" y="273" text-anchor="middle" fill="#9aa6c8" font-size="8.8">4 s DC-zero, 40 ms fade</text>
+              <text x="99" y="286" text-anchor="middle" fill="#9aa6c8" font-size="8.8">300 Hz air / 86-134 Hz bed</text>
+            </g>
+
+            <!-- Buses & Space (middle columns) -->
+            <g font-family="JetBrains Mono, monospace" font-size="9.5">
+              <!-- Pad EQ -->
+              <rect x="208" y="28" width="128" height="44" rx="6" fill="#102935" stroke="#4de3a7" stroke-width="1.2" />
+              <text x="272" y="46" text-anchor="middle" fill="#f3f6ff">padLp + midDip</text>
+              <text x="272" y="61" text-anchor="middle" fill="#9aa6c8" font-size="8.8">760 Hz (-5.5 dB)</text>
+
+              <!-- T2 Shimmer (post-dip) -->
+              <rect x="208" y="84" width="146" height="46" rx="6" fill="#1a1f3a" stroke="#b794ff" stroke-width="1.2" />
+              <text x="281" y="102" text-anchor="middle" fill="#f3f6ff">Chebyshev T2 (4&#215;)</text>
+              <text x="281" y="117" text-anchor="middle" fill="#9aa6c8" font-size="8.6">280 HP &#8594; 520 HP &#8594; BP</text>
+
+              <!-- Delay bus -->
+              <rect x="380" y="96" width="152" height="52" rx="6" fill="#17243d" stroke="#79d6ff" stroke-width="1.3" />
+              <text x="456" y="114" text-anchor="middle" fill="#f3f6ff" font-weight="700">Ping-Pong Delay</text>
+              <text x="456" y="128" text-anchor="middle" fill="#9aa6c8" font-size="8.6">160 HP &#183; 535/357 ms</text>
+              <text x="456" y="140" text-anchor="middle" fill="#9aa6c8" font-size="8.6">1950/1650 LP &#183; fb 0.38</text>
+
+              <!-- Hall Reverb bus -->
+              <rect x="380" y="28" width="152" height="56" rx="6" fill="#17243d" stroke="#4de3a7" stroke-width="1.3" />
+              <text x="456" y="45" text-anchor="middle" fill="#f3f6ff" font-weight="700">Hall Reverb (6.0 s)</text>
+              <text x="456" y="59" text-anchor="middle" fill="#9aa6c8" font-size="8.6">24 ms pre &#183; 12 taps (0.34)</text>
+              <text x="456" y="72" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-60 dB IR &#183; 3400 Hz LP</text>
+
+              <!-- Master summing bus -->
+              <rect x="380" y="176" width="152" height="44" rx="6" fill="#23283d" stroke="#ffc97a" stroke-width="1.4" />
+              <text x="456" y="195" text-anchor="middle" fill="#f3f6ff" font-weight="700">master &#8594; preFx</text>
+              <text x="456" y="209" text-anchor="middle" fill="#ffc97a" font-size="8.8">fixed gain 0.85</text>
+            </g>
+
+            <!-- Mastering chain (right column) -->
+            <g font-family="JetBrains Mono, monospace" font-size="9.5">
+              <rect x="564" y="28" width="170" height="52" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+              <text x="649" y="45" text-anchor="middle" fill="#f3f6ff" font-weight="700">HP + Carve + Breath</text>
+              <text x="649" y="59" text-anchor="middle" fill="#9aa6c8" font-size="8.6">34 HP &#183; 680 Hz (-3.2 dB)</text>
+              <text x="649" y="72" text-anchor="middle" fill="#9aa6c8" font-size="8.6">LP 1.2-4 kHz (0.10 Hz LFO)</text>
+
+              <rect x="564" y="92" width="170" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+              <text x="649" y="110" text-anchor="middle" fill="#f3f6ff" font-weight="700">tanh(2.1x) Tape Sat</text>
+              <text x="649" y="124" text-anchor="middle" fill="#9aa6c8" font-size="8.6">4&#215; OS &#183; 16% wet / 84% dry</text>
+
+              <rect x="564" y="146" width="170" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+              <text x="649" y="164" text-anchor="middle" fill="#f3f6ff" font-weight="700">Glue Compressor</text>
+              <text x="649" y="178" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-18 dB &#183; 2.8:1 &#183; +1.22&#215;</text>
+
+              <rect x="564" y="200" width="170" height="44" rx="6" fill="#261f33" stroke="#ff6870" stroke-width="1.3" />
+              <text x="649" y="218" text-anchor="middle" fill="#f3f6ff" font-weight="700">Limiter + Ceiling</text>
+              <text x="649" y="232" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-2.5 dB (20:1) &#183; 0.985 cap</text>
+
+              <rect x="564" y="256" width="170" height="42" rx="6" fill="#102e28" stroke="#4de3a7" stroke-width="1.8" />
+              <text x="649" y="274" text-anchor="middle" fill="#f3f6ff" font-weight="700">outputGain (Volume)</text>
+              <text x="649" y="288" text-anchor="middle" fill="#4de3a7" font-size="8.6">post-limiter &#8594; speakers</text>
+            </g>
+
+            <!-- Routing arrows -->
+            <g fill="none" stroke="#79d6ff" stroke-opacity="0.72" stroke-width="1.4" marker-end="url(#arr-dsp)">
+              <!-- Pad -> padLp -> master & reverb & shimmer -->
+              <path d="M 176 50 L 208 50" />
+              <path d="M 336 50 L 380 50" />
+              <path d="M 272 72 L 272 84" />
+              <path d="M 354 107 L 368 107 L 368 62 L 380 62" />
+              <path d="M 336 62 L 358 62 L 358 188 L 380 188" />
+
+              <!-- Voices & pulse -> delay, reverb, master -->
+              <path d="M 176 106 L 196 106 L 196 142 L 380 142" />
+              <path d="M 176 159 L 366 159 L 366 196 L 380 196" />
+              <path d="M 176 209 L 380 209" />
+              <path d="M 176 266 L 372 266 L 372 214 L 380 214" />
+
+              <!-- Delay -> Reverb & Master -->
+              <path d="M 456 96 L 456 84" />
+              <path d="M 456 148 L 456 176" />
+
+              <!-- Reverb -> Master -->
+              <path d="M 532 56 L 544 56 L 544 190 L 532 190" />
+
+              <!-- Master -> Mastering stack -->
+              <path d="M 532 204 L 552 204 L 552 54 L 564 54" />
+              <path d="M 649 80 L 649 92" />
+              <path d="M 649 134 L 649 146" />
+              <path d="M 649 188 L 649 200" />
+              <path d="M 649 244 L 649 256" />
+            </g>
+
+            <!-- Small legend -->
+            <text x="24" y="308" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="8.8">Note: voices &amp; inspected pulse also feed reverbIn directly alongside delayIn.</text>
+          </svg>
+          <figcaption>
+            End-to-end Web Audio graph in <code>web/js/audio.js</code>. Placing the user volume slider after the
+            limiter and 0.985 ceiling shaper keeps drive, tone, and dynamics consistent across listening levels.
+          </figcaption>
+        </figure>
+
+        <ul>
+          <li>
+            <strong>Layer 2 — Post-dip Chebyshev T2 shimmer:</strong> Tapped after the pad's <code>760 Hz</code>
+            (<code>-5.5 dB</code>) mid-dip, high-passed at <code>280 Hz</code>, shaped by 4&times;-oversampled
+            <code>2x&sup2;</code> (shifted up by 1 from <code>2x&sup2; &minus; 1</code> so zero input outputs zero),
+            then cleared by a <strong>520 Hz high-pass</strong> and bandpass (<code>1680–2320 Hz</code>) before feeding
+            the reverb.
+          </li>
+          <li>
+            <strong>Layer 4 — Brown aquatic air &amp; benthic rumble:</strong> Synthesized into a <code>4.0 s</code>
+            stereo buffer with a <code>40 ms</code> equal-power loop crossfade, DC-offset removal, and peak
+            normalization to <code>0.55</code>. One loop feeds a <code>300 Hz</code> air LP; a second plays at
+            <code>0.58&times;</code> speed into an <code>86–134 Hz</code> benthic LP scaled by mean population depth.
+          </li>
+          <li>
+            <strong>Hall reverb &amp; dub delay:</strong> The <code>6.0 s</code> stereo hall impulse response uses a
+            <code>24 ms</code> pre-delay, <strong>12 prime-spaced early reflections</strong> (<code>7–165 ms</code>,
+            <code>0.34</code> amplitude, balanced <strong>2.7–4.7 ms</strong> L/R jitter), a time-darkening one-pole
+            low-pass noise tail decaying to <strong>&minus;60 dB</strong> (RT60) with a <code>0.6 s</code> raised-cosine
+            fade, and a <strong>3400 Hz post-LP</strong>. The asymmetric stereo ping-pong delay runs
+            <code>535 ms</code> left (dotted eighth at 84 BPM) against <code>357 ms</code> right (eighth), high-passed
+            at <code>160 Hz</code>, filtered at <code>1950 Hz</code> L / <code>1650 Hz</code> R, with cross-coupled
+            <code>0.38</code> feedback panned <code>&plusmn;0.70</code>.
+          </li>
+          <li>
+            <strong>Mastering:</strong> Fixed <code>preFxGain = 0.85</code> &rarr; <code>34 Hz</code> HPF &rarr;
+            <code>680 Hz</code> (<code>&minus;3.2 dB</code>) warmth dip &rarr; breathing dynamic LP
+            (<code>1200–4000 Hz</code>, <code>0.10 Hz</code> LFO) &rarr; parallel 4&times;-oversampled
+            <code>tanh(2.1x)</code> tape saturator (16% wet / 84% dry) &rarr; glue compressor (<code>&minus;18 dB</code>,
+            <code>2.8:1</code>, knee <code>18</code>, <code>1.22&times;</code> makeup) &rarr; soft-knee limiter
+            (<code>&minus;2.5 dB</code>, knee <code>6 dB</code>, <code>20:1</code>) &rarr; 2&times;-oversampled ceiling
+            shaper (unity to <code>0.85</code>, asymptotic cap <code>0.985</code>) &rarr; post-limiter
+            <code>outputGain</code>.
+          </li>
+        </ul>
       </section>
     </main>
 
-    <footer class="foot">
-      <a href="/">Return to Evo</a>
-      <span aria-hidden="true">·</span>
-      <a href="/biology">Read the Evo-Devo biology notes</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">Total Reality Engineering</a>
+    <footer>
+      <div class="footer-actions">
+        <a class="crosslink" href="/">Return to Evo</a>
+        <a class="crosslink" href="/biology">Read the Evo-Devo biology notes &rarr;</a>
+      </div>
+      <div class="collection">
+        <p class="collection-label">Total Reality Engineering</p>
+        <div class="collection-links">
+          <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">tre.systems</a>
+          <a href="https://geno2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a>
+          <a href="https://cymion.tre.systems/" target="_blank" rel="noopener noreferrer">Cymion</a>
+        </div>
+      </div>
     </footer>
   </body>
 </html>

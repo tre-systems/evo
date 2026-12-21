@@ -5,11 +5,34 @@
   --border: rgba(154, 212, 240, 0.14);
   --border-hi: rgba(154, 212, 240, 0.30);
   --text: #eef6fc;
-  --muted: rgba(206, 226, 244, 0.66);
+  --muted: rgba(218, 234, 248, 0.78);
   --accent: #56e0c8;
   --accent-blue: #67c8ff;
+  --scrollbar-thumb: rgba(154, 212, 240, 0.42);
+  --scrollbar-track: rgba(255, 255, 255, 0.05);
   --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+:is(button, a, select, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:is(.dock, .fossil-strip) :is(button, a, [tabindex]):focus-visible {
+  outline-offset: -2px;
 }
 
 * {
@@ -96,7 +119,12 @@ body.ui-idle .ui-chrome:focus-within {
   border-radius: 50%;
   border: 2px solid rgba(86, 224, 200, 0.16);
   border-top-color: var(--accent);
-  animation: spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loader-ring {
+    animation: spin 0.9s linear infinite;
+  }
 }
 
 .loader-label {
@@ -151,7 +179,9 @@ body.ui-idle .dock:focus-within {
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.18s ease;
 }
@@ -166,7 +196,7 @@ body.ui-idle .dock:focus-within {
 }
 
 .dock-sep {
-  color: rgba(206, 226, 244, 0.34);
+  color: rgba(218, 234, 248, 0.46);
 }
 
 .dock-divider {
@@ -193,6 +223,7 @@ body.ui-idle .dock:focus-within {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
 }
@@ -202,7 +233,8 @@ body.ui-idle .dock:focus-within {
   color: var(--text);
 }
 
-.dock-pill[aria-pressed="true"] {
+.dock-pill[aria-pressed="true"],
+.dock-pill[aria-expanded="true"] {
   background: rgba(86, 224, 200, 0.16);
   border-color: rgba(86, 224, 200, 0.42);
   color: #bdfdf0;
@@ -276,6 +308,12 @@ body.ui-idle .dock:focus-within {
   transform: translateX(-50%);
   z-index: 18;
   width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - max(18px, env(safe-area-inset-bottom)) - 72px);
+  max-height: calc(100dvh - max(18px, env(safe-area-inset-bottom)) - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   padding: 11px 13px 10px;
   border-radius: 16px;
   background: var(--glass-strong);
@@ -318,7 +356,20 @@ body.ui-idle .fossil-drawer {
 .fossil-summary {
   font-family: var(--font-mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+.fossil-metrics {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  margin: -3px 0 7px;
+}
+
+.fossil-metrics[hidden] {
+  display: none;
 }
 
 .fossil-organ-pills {
@@ -348,9 +399,11 @@ body.ui-idle .fossil-drawer {
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   padding-bottom: 4px;
   margin-bottom: 8px;
   scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 .fossil-card {
@@ -375,6 +428,12 @@ body.ui-idle .fossil-drawer {
 .fossil-card.is-live {
   border-color: rgba(86, 224, 200, 0.38);
   background: rgba(86, 224, 200, 0.08);
+}
+
+.fossil-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(86, 224, 200, 0.18);
+  box-shadow: 0 0 0 1px rgba(86, 224, 200, 0.35);
 }
 
 .fossil-card canvas {
@@ -428,6 +487,12 @@ body.ui-idle .fossil-drawer {
   bottom: calc(max(18px, env(safe-area-inset-bottom)) + 58px);
   z-index: 22;
   width: min(358px, calc(100vw - 24px));
+  max-height: calc(100vh - max(18px, env(safe-area-inset-bottom)) - 78px);
+  max-height: calc(100dvh - max(18px, env(safe-area-inset-bottom)) - 78px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   padding: 13px 14px 12px;
   border-radius: 16px;
   background: var(--glass-strong);
@@ -475,6 +540,9 @@ body.ui-idle .fossil-drawer {
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .inspect-actions {
@@ -560,7 +628,7 @@ body.ui-idle .fossil-drawer {
 
 .inspect-pane canvas {
   width: 100%;
-  height: 110px;
+  height: 130px;
   display: block;
 }
 
@@ -575,7 +643,7 @@ body.ui-idle .fossil-drawer {
 
 .pane-sub {
   font-family: var(--font-mono);
-  color: rgba(206, 226, 244, 0.48);
+  color: rgba(218, 234, 248, 0.74);
   text-transform: none;
 }
 
@@ -625,6 +693,7 @@ body.ui-idle .fossil-drawer {
 .inspect-stats dd {
   font-family: var(--font-mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
@@ -639,7 +708,11 @@ body.ui-idle .fossil-drawer {
   z-index: 25;
   width: min(318px, calc(100vw - 24px));
   max-height: min(72vh, 620px);
+  max-height: min(72dvh, 620px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   border-radius: 16px;
   background: var(--glass-strong);
   border: 1px solid var(--border);
@@ -716,8 +789,13 @@ body.ui-idle .fossil-drawer {
 
 .actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
+}
+
+#color-mode {
+  grid-column: 1 / -1;
+  white-space: nowrap;
 }
 
 .btn {
@@ -839,6 +917,7 @@ details.group summary {
 .val {
   font-family: var(--font-mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
@@ -900,9 +979,11 @@ input[type="range"] {
 .status-toast {
   position: fixed;
   left: 50%;
-  top: 20px;
+  top: max(20px, env(safe-area-inset-top));
   transform: translateX(-50%);
   z-index: 30;
+  max-width: calc(100vw - 24px);
+  text-align: center;
   padding: 6px 14px;
   border-radius: 999px;
   background: var(--glass-strong);
@@ -912,6 +993,12 @@ input[type="range"] {
   font-size: 11.5px;
   color: var(--text);
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.status-toast.is-visible {
+  opacity: 1;
 }
 
 .status-toast[hidden] {
@@ -922,6 +1009,12 @@ input[type="range"] {
   margin: auto;
   padding: 16px 18px;
   width: min(380px, calc(100vw - 28px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   border-radius: 16px;
   background: var(--glass-strong);
   border: 1px solid var(--border-hi);
@@ -985,6 +1078,12 @@ input[type="range"] {
 
 .notice-card {
   max-width: 440px;
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   padding: 24px;
   border-radius: 16px;
   background: var(--glass-strong);
@@ -1022,13 +1121,55 @@ input[type="range"] {
   margin-top: 4px;
 }
 
+/* Legacy WebKit/Blink scrollbar fallback when scrollbar-color is unsupported */
+@supports not (scrollbar-color: auto) {
+  #controls,
+  .fossil-drawer,
+  .fossil-strip,
+  .inspector-card,
+  .shortcuts-popover,
+  .notice-card {
+    scrollbar-width: auto;
+  }
+
+  #controls::-webkit-scrollbar,
+  .fossil-drawer::-webkit-scrollbar,
+  .fossil-strip::-webkit-scrollbar,
+  .inspector-card::-webkit-scrollbar,
+  .shortcuts-popover::-webkit-scrollbar,
+  .notice-card::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  #controls::-webkit-scrollbar-thumb,
+  .fossil-drawer::-webkit-scrollbar-thumb,
+  .fossil-strip::-webkit-scrollbar-thumb,
+  .inspector-card::-webkit-scrollbar-thumb,
+  .shortcuts-popover::-webkit-scrollbar-thumb,
+  .notice-card::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  #controls::-webkit-scrollbar-track,
+  .fossil-drawer::-webkit-scrollbar-track,
+  .fossil-strip::-webkit-scrollbar-track,
+  .inspector-card::-webkit-scrollbar-track,
+  .shortcuts-popover::-webkit-scrollbar-track,
+  .notice-card::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
 @media (max-width: 680px) {
   .dock {
     padding: 5px 7px;
     gap: 4px;
   }
   #ancestors-btn,
-  #hud-cells {
+  #hud-cells,
+  .dock-sep-cells {
     display: none;
   }
   .inspector-card {
@@ -1036,16 +1177,108 @@ input[type="range"] {
     left: 12px;
     width: auto;
     bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px);
+    max-height: calc(100vh - max(14px, env(safe-area-inset-bottom)) - 76px);
+    max-height: calc(100dvh - max(14px, env(safe-area-inset-bottom)) - 76px);
   }
   .fossil-organ-pills {
     display: none;
   }
 }
 
+@media (max-width: 520px) {
+  .dock {
+    max-width: calc(100vw - 12px);
+    padding: 4px 5px;
+    gap: 2px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .dock::-webkit-scrollbar {
+    display: none;
+  }
+  .dock-divider {
+    display: none;
+  }
+  .dock-status {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+  .warp-bar {
+    gap: 2px;
+  }
+  .dock-pill {
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+  .fossil-drawer,
+  #controls {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px);
+    max-height: calc(100vh - max(12px, env(safe-area-inset-bottom)) - 74px);
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 74px);
+  }
+  .inspector-card {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px);
+    max-height: calc(100vh - max(12px, env(safe-area-inset-bottom)) - 74px);
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 74px);
+  }
+}
+
+@media (pointer: coarse) {
+  .dock-status,
+  .dock-pill {
+    min-height: 38px;
+  }
+  #warp-toolbar button[data-warp] {
+    min-width: 34px;
+  }
+  .dock-icon-btn {
+    width: 38px;
+    height: 38px;
+  }
+  .btn,
+  .pill-btn,
+  .doclink,
+  #scenario-select {
+    min-height: 38px;
+  }
+  .icon-mini {
+    width: 38px;
+    height: 38px;
+  }
+  .switch {
+    width: 42px;
+    height: 24px;
+  }
+  .switch::after {
+    width: 20px;
+    height: 20px;
+  }
+  .switch:checked::after {
+    transform: translateX(18px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-chrome,
-  .loader-ring {
+  #loading,
+  .dock-status,
+  .dock-pill,
+  .dock-icon-btn,
+  .fossil-card,
+  .btn,
+  .switch,
+  .switch::after,
+  .status-toast {
     transition: none;
-    animation: none;
+  }
+  body.ui-idle .ui-chrome {
+    transform: none;
+  }
+  body.ui-idle .dock,
+  body.ui-idle .fossil-drawer {
+    transform: translateX(-50%);
   }
 }

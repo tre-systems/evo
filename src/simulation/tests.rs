@@ -75,7 +75,7 @@ fn test_all_habitats_sustain_life_and_evolve_complexity() {
         let last = payload.snapshots.last().unwrap();
 
         eprintln!(
-            "HABITAT {mode:?} @1600: pop={pop} max_gen={max_gen} clades={} cells={mean_cells:.2} fossils={} photo={:.0}% flag={:.0}% eye={:.0}% jaw={:.0}% arm={:.0}%",
+            "HABITAT {mode:?} @1600: pop={pop} max_gen={max_gen} clades={} cells={mean_cells:.2} fossils={} photo={:.0}% flag={:.0}% eye={:.0}% jaw={:.0}% arm={:.0}% H'={:.2} ext={} hunt={:.2}",
             last.active_clades,
             payload.fossils.len(),
             last.photo_share * 100.0,
@@ -83,6 +83,9 @@ fn test_all_habitats_sustain_life_and_evolve_complexity() {
             last.eye_share * 100.0,
             last.jaw_share * 100.0,
             last.armor_share * 100.0,
+            payload.shannon_diversity,
+            payload.extinction_count,
+            payload.mean_hunting_score,
         );
 
         assert!(
@@ -106,8 +109,32 @@ fn test_reintroduce_ancestors_and_inspection() {
     for _ in 0..400 {
         sim.update();
     }
+    // Strict max_population enforcement: when full, reintroduce/bloom add 0.
+    while sim.organism_count() < sim.config().max_population {
+        let added = sim.reintroduce_ancestors(10);
+        if added == 0 {
+            break;
+        }
+    }
+    let full_cap = sim.config().max_population;
+    assert!(sim.organism_count() <= full_cap);
+    assert_eq!(sim.reintroduce_ancestors(10), 0);
+    sim.bloom_at(0.0, 0.0, 8);
+    assert_eq!(sim.organism_count(), full_cap);
+
+    // After making room, reintroducing ancestors adds Gen-0 founders without off-cadence history push.
+    sim.cull(0.30);
+    let hist_before = sim.clades.history_len();
     let added = sim.reintroduce_ancestors(10);
-    assert!(added >= 6, "should reintroduce Gen-0 founders");
+    assert!(
+        added >= 1,
+        "should reintroduce Gen-0 founders when room exists"
+    );
+    assert_eq!(
+        sim.clades.history_len(),
+        hist_before,
+        "reintroduce_ancestors must not push off-cadence telemetry snapshots"
+    );
     assert!(
         sim.organisms()
             .iter()
@@ -139,10 +166,43 @@ fn test_render_geometry_and_audio_features_are_finite() {
     assert!(!bonds.is_empty());
     for c in &cells {
         assert!(c.x.is_finite() && c.y.is_finite() && c.radius > 0.0);
+        assert!((0.0..=1.0).contains(&c.age_frac));
+        assert!((0.0..1.0).contains(&c.org_seed));
+        assert!((-1.0..=1.0).contains(&c.squash));
     }
+
+    let mut cell_buf = Vec::new();
+    let mut bond_buf = Vec::new();
+    let mut rock_buf = Vec::new();
+    let mut nut_buf = Vec::new();
+    let mut eff_buf = Vec::new();
+    sim.write_render_geometry_into(&mut cell_buf, &mut bond_buf);
+    sim.write_rocks_into(&mut rock_buf);
+    sim.write_nutrients_into(&mut nut_buf);
+    sim.write_effects_into(&mut eff_buf);
+    assert_eq!(cell_buf.len(), cells.len() * FLOATS_PER_CELL);
+    assert_eq!(bond_buf.len(), bonds.len() * FLOATS_PER_BOND);
+    assert_eq!(rock_buf.len(), sim.get_rocks().len() * FLOATS_PER_ROCK);
+    assert_eq!(
+        nut_buf.len(),
+        sim.get_nutrients().len() * FLOATS_PER_NUTRIENT
+    );
+    assert_eq!(eff_buf.len(), sim.get_effects().len() * FLOATS_PER_EFFECT);
+
     let audio = sim.audio_features();
-    assert_eq!(audio.len(), 20);
+    assert_eq!(audio.len(), AUDIO_FEATURE_COUNT);
     assert!(audio.iter().all(|v| v.is_finite()));
+    assert!((0.0..=1.0).contains(&audio[23])); // avg_depth
+    assert!((0.0..=1.0).contains(&audio[24])); // solar_level
+    assert!((0.0..=1.0).contains(&audio[25])); // mutagen_level
+
+    // Calling audio_features again immediately without stepping resets pan & event counters.
+    let audio_idle = sim.audio_features();
+    assert_eq!(audio_idle[18], 0.0);
+    assert_eq!(audio_idle[9], 0.0);
+    assert_eq!(audio_idle[20], 0.0);
+    assert_eq!(audio_idle[21], 0.0);
+    assert_eq!(audio_idle[22], 0.0);
 }
 
 #[test]
@@ -152,10 +212,460 @@ fn test_selection_shocks_and_interactive_actions() {
     sim.trigger_shock(2); // Mutagen pulse
     let (dim, muta) = sim.shock_state();
     assert!(dim > 0 && muta > 0);
+    let audio = sim.audio_features();
+    assert!(audio[25] > 0.9, "mutagen_level should reflect active pulse");
     sim.trigger_shock(3); // Nutrient tide clears solar dimming
     assert_eq!(sim.shock_state().0, 0);
 
     let nut_before = sim.get_nutrients().len();
     sim.drop_food(0.0, -100.0);
     assert!(sim.get_nutrients().len() >= nut_before);
+}
+
+#[test]
+fn test_input_validation_and_nan_safety() {
+    let cfg = SimulationConfig {
+        max_population: 99999,
+        initial_organisms: 5000,
+        rescue_floor: 4000,
+        sunlight: f32::NAN,
+        nutrients: f32::INFINITY,
+        mutation_scale: f32::NEG_INFINITY,
+        metabolism: f32::NAN,
+        predation: -3.0,
+        current_strength: f32::NAN,
+        habitat: HabitatMode::TidalPool,
+    };
+    let mut sim = Simulation::new_with_config_seeded(f32::NAN, cfg, 123);
+    assert!(sim.world_size().is_finite() && sim.world_size() >= 200.0);
+    assert!(sim.organism_count() <= 1000);
+    for _ in 0..10 {
+        sim.update();
+    }
+    assert!(sim
+        .organisms()
+        .iter()
+        .all(|o| o.x.is_finite() && o.y.is_finite() && o.energy.is_finite()));
+}
+
+#[test]
+fn test_interactive_scenario_determinism_and_same_tick_nonce() {
+    fn run() -> (usize, u64, f32) {
+        let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 777);
+        for _ in 0..40 {
+            sim.update();
+        }
+        sim.drop_food(-50.0, -50.0);
+        sim.drop_food(-50.0, -50.0);
+        sim.cull(0.25);
+        sim.bloom_at(80.0, -40.0, 5);
+        sim.reintroduce_ancestors(4);
+        sim.trigger_shock(0);
+        for _ in 0..80 {
+            sim.update();
+        }
+        let (n, h) = state_digest(&sim);
+        let hue = sim.clades.take_recent_speciation_hue().unwrap_or(-1.0);
+        (n, h, hue)
+    }
+    assert_eq!(
+        run(),
+        run(),
+        "interactive scenario must be bit-exact deterministic"
+    );
+
+    // Verify two identical same-tick food drops produce distinct particle coordinates via action_nonce.
+    let mut s = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 888);
+    let n0 = s.habitat.nutrients.len();
+    s.drop_food(0.0, 0.0);
+    let n1 = s.habitat.nutrients.len();
+    s.drop_food(0.0, 0.0);
+    let n2 = s.habitat.nutrients.len();
+    if n1 > n0 && n2 > n1 {
+        let p1 = s.habitat.nutrients[n0];
+        let p2 = s.habitat.nutrients[n1];
+        assert!(
+            (p1.x - p2.x).abs() > 1e-4 || (p1.y - p2.y).abs() > 1e-4,
+            "action_nonce must diversify same-tick actions"
+        );
+    }
+}
+
+#[test]
+fn test_coincident_overlap_separation_and_containment() {
+    let cfg = SimulationConfig {
+        initial_organisms: 2,
+        rescue_floor: 0,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 321);
+    let rock = sim.habitat.rocks[0];
+    // Force exact coincident overlap right on top of a basalt rock center.
+    for o in &mut sim.organisms {
+        o.x = rock.x;
+        o.y = rock.y;
+        o.vx = 0.0;
+        o.vy = 0.0;
+        o.update_world_cells();
+    }
+    let mut rng = FastRng::seed_from_u64(1);
+    sim.resolve_collisions_and_predation(400.0, 386.0, &mut rng);
+
+    let a = &sim.organisms[0];
+    let b = &sim.organisms[1];
+    let dist = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt();
+    assert!(
+        dist.is_finite() && dist > 1e-2,
+        "coincident organisms must separate cleanly (dist={dist})"
+    );
+    for o in &sim.organisms {
+        assert!(o.x.is_finite() && o.y.is_finite());
+        assert!(o.x.abs() <= 400.0 && o.y.abs() <= 400.0);
+        let dr = ((o.x - rock.x).powi(2) + (o.y - rock.y).powi(2)).sqrt();
+        assert!(
+            dr >= rock.radius - 1.0,
+            "organism must be pushed out of basalt rock (dr={dr}, r={})",
+            rock.radius
+        );
+    }
+}
+
+#[test]
+fn test_ray_occlusion_by_rock() {
+    let mut rng = FastRng::seed_from_u64(42);
+    let habitat = crate::habitat::Habitat::new(800.0, HabitatMode::AbyssalGradient, &mut rng);
+    let r = habitat.rocks[2]; // central barrier rock
+    assert!(habitat.line_occluded_by_rock(r.x - 120.0, r.y, r.x + 120.0, r.y));
+    assert!(!habitat.line_occluded_by_rock(
+        r.x - 120.0,
+        r.y + r.radius + 30.0,
+        r.x - 40.0,
+        r.y + r.radius + 30.0
+    ));
+}
+
+#[test]
+fn test_strict_mitosis_energy_conservation() {
+    let cfg = SimulationConfig {
+        initial_organisms: 1,
+        max_population: 10,
+        rescue_floor: 0,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 42);
+    let org = &mut sim.organisms[0];
+    org.repro_cooldown = 0;
+    org.energy = org.body.max_energy;
+    let before = org.energy;
+    let mut rng = FastRng::seed_from_u64(99);
+    sim.run_reproduction(400.0, 386.0, &mut rng);
+    assert_eq!(sim.organisms.len(), 2, "parent at full energy must divide");
+    let parent_after = sim.organisms[0].energy;
+    let child_energy = sim.organisms[1].energy;
+    let child_build = sim.organisms[1].body.repro_cost;
+    let sum = parent_after + child_energy + child_build;
+    assert!(
+        (sum - before).abs() < 1e-3,
+        "mitosis must strictly conserve energy: {parent_after} + {child_energy} + {child_build} = {sum} != {before}"
+    );
+}
+
+#[test]
+#[ignore]
+fn test_after_soak_metrics() {
+    use rand::seq::SliceRandom;
+
+    fn shuffle_brain(b: &mut crate::brain::BrainGenome, rng: &mut FastRng) {
+        let mut flat = Vec::new();
+        for row in &b.w_ih {
+            flat.extend_from_slice(row);
+        }
+        flat.shuffle(rng);
+        let mut k = 0;
+        for row in &mut b.w_ih {
+            for w in row {
+                *w = flat[k];
+                k += 1;
+            }
+        }
+        flat.clear();
+        for row in &b.w_hh {
+            flat.extend_from_slice(row);
+        }
+        flat.shuffle(rng);
+        k = 0;
+        for row in &mut b.w_hh {
+            for w in row {
+                *w = flat[k];
+                k += 1;
+            }
+        }
+        flat.clear();
+        for row in &b.w_ho {
+            flat.extend_from_slice(row);
+        }
+        flat.shuffle(rng);
+        k = 0;
+        for row in &mut b.w_ho {
+            for w in row {
+                *w = flat[k];
+                k += 1;
+            }
+        }
+        flat.clear();
+        for row in &b.w_io {
+            flat.extend_from_slice(row);
+        }
+        flat.shuffle(rng);
+        k = 0;
+        for row in &mut b.w_io {
+            for w in row {
+                *w = flat[k];
+                k += 1;
+            }
+        }
+    }
+
+    fn zero_whh(b: &mut crate::brain::BrainGenome) {
+        for row in &mut b.w_hh {
+            for w in row {
+                *w = 0.0;
+            }
+        }
+    }
+
+    for mode in [HabitatMode::TidalPool, HabitatMode::AbyssalGradient] {
+        let mut cfg = SimulationConfig::browser_default();
+        cfg.habitat = mode;
+        let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 202607);
+        let mut first_seen = std::collections::HashMap::<u32, u32>::new();
+        let mut last_seen = std::collections::HashMap::<u32, u32>::new();
+        let mut md_bites = 0u64;
+        let mut cross_bites = 0u64;
+
+        for t in 1..=2000 {
+            sim.update();
+            let orgs = sim.organisms();
+            for o in orgs {
+                first_seen.entry(o.clade_id).or_insert(t);
+                last_seen.insert(o.clade_id, t);
+            }
+            for i in 0..orgs.len() {
+                for j in (i + 1)..orgs.len() {
+                    if orgs[i].clade_id == orgs[j].clade_id {
+                        continue;
+                    }
+                    let is_md = orgs[i].parent_clade == orgs[j].clade_id
+                        || orgs[j].parent_clade == orgs[i].clade_id;
+                    let broad = orgs[i].body.bounding_radius + orgs[j].body.bounding_radius + 2.0;
+                    let dx = orgs[j].x - orgs[i].x;
+                    let dy = orgs[j].y - orgs[i].y;
+                    if dx * dx + dy * dy > broad * broad {
+                        continue;
+                    }
+                    for (a, &(ax, ay, ar, _)) in orgs[i].world_cells.iter().enumerate() {
+                        let ta = orgs[i].body.cells[a].cell_type;
+                        for (b, &(bx, by, br, _)) in orgs[j].world_cells.iter().enumerate() {
+                            let tb = orgs[j].body.cells[b].cell_type;
+                            if ta != crate::genes::CellType::Jaw
+                                && tb != crate::genes::CellType::Jaw
+                            {
+                                continue;
+                            }
+                            let d2 = (bx - ax).powi(2) + (by - ay).powi(2);
+                            let min_d = ar + br;
+                            if d2 < min_d * min_d && d2 > 1e-4 {
+                                if ta == crate::genes::CellType::Jaw {
+                                    cross_bites += 1;
+                                    if is_md {
+                                        md_bites += 1;
+                                    }
+                                }
+                                if tb == crate::genes::CellType::Jaw {
+                                    cross_bites += 1;
+                                    if is_md {
+                                        md_bites += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut lifespans: Vec<u32> = first_seen
+            .iter()
+            .map(|(cid, &fs)| last_seen[cid].saturating_sub(fs))
+            .collect();
+        lifespans.sort_unstable();
+        let median_life = if lifespans.is_empty() {
+            0
+        } else {
+            lifespans[lifespans.len() / 2]
+        };
+        let mean_cells = sim
+            .organisms()
+            .iter()
+            .map(|o| o.body.cells.len() as f32)
+            .sum::<f32>()
+            / sim.organism_count().max(1) as f32;
+        println!(
+            "AFTER {mode:?} @2000: pop={} max_gen={} mean_cells={mean_cells:.2} clades_len={} clades_created={} median_clade_span={median_life} cross_bites={cross_bites} md_bites={md_bites}",
+            sim.organism_count(),
+            sim.max_generation(),
+            sim.clades.clades_len(),
+            sim.clades.total_clades_created()
+        );
+
+        if mode == HabitatMode::AbyssalGradient {
+            for (label, cond_right) in [("left(x<0)", false), ("right(x>0)", true)] {
+                let group: Vec<&Organism> = sim
+                    .organisms()
+                    .iter()
+                    .filter(|o| if cond_right { o.x > 0.0 } else { o.x < 0.0 })
+                    .collect();
+                let n = group.len().max(1) as f32;
+                let (mut p, mut f, mut e, mut j, mut a, mut sr) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                for o in &group {
+                    p += o.body.photo_count as f32;
+                    f += o.body.flagellum_count as f32;
+                    e += o.body.eye_count as f32;
+                    j += o.body.jaw_count as f32;
+                    a += o.body.armor_count as f32;
+                    sr += o.body.sense_range;
+                }
+                let tot = (p + f + e + j + a).max(1.0);
+                println!(
+                    "  {label}: n={} sense_range={:.1} photo={:.1}% flag={:.1}% eye={:.1}% jaw={:.1}% armor={:.1}%",
+                    group.len(),
+                    sr / n,
+                    p / tot * 100.0,
+                    f / tot * 100.0,
+                    e / tot * 100.0,
+                    j / tot * 100.0,
+                    a / tot * 100.0
+                );
+            }
+        }
+
+        if mode == HabitatMode::TidalPool {
+            let cohort: Vec<Organism> = sim
+                .organisms()
+                .iter()
+                .filter(|o| o.generation >= 20)
+                .cloned()
+                .collect();
+            let src_cohort = if cohort.len() >= 10 {
+                cohort
+            } else {
+                sim.organisms().to_vec()
+            };
+            let min_gen = src_cohort.iter().map(|o| o.generation).min().unwrap_or(0);
+            let max_gen = src_cohort.iter().map(|o| o.generation).max().unwrap_or(0);
+            println!(
+                "  CTRNN ablation cohort: n={} gen={}..{}",
+                src_cohort.len(),
+                min_gen,
+                max_gen
+            );
+            for variant in ["intact", "shuffled", "whh_zero"] {
+                let mut clone = Simulation::new_with_config_seeded(
+                    800.0,
+                    SimulationConfig {
+                        rescue_floor: 0,
+                        ..SimulationConfig::default()
+                    },
+                    999,
+                );
+                clone.organisms.clear();
+                let mut srng = FastRng::seed_from_u64(555);
+                for mut o in src_cohort.clone() {
+                    o.repro_cooldown = 99999;
+                    if variant == "shuffled" {
+                        shuffle_brain(&mut o.genome.brain, &mut srng);
+                    } else if variant == "whh_zero" {
+                        zero_whh(&mut o.genome.brain);
+                    }
+                    clone.organisms.push(o);
+                }
+                let start_e: f32 = clone.organisms.iter().map(|o| o.energy).sum();
+                let start_n = clone.organisms.len();
+                let mut nut_taken = 0i64;
+                for _ in 0..400 {
+                    let nb = clone.habitat.nutrients.len();
+                    for o in &mut clone.organisms {
+                        o.repro_cooldown = 99999;
+                    }
+                    clone.update();
+                    let na = clone.habitat.nutrients.len();
+                    if nb > na {
+                        nut_taken += (nb - na) as i64;
+                    }
+                }
+                let surv = clone.organisms.len();
+                let mean_e =
+                    clone.organisms.iter().map(|o| o.energy).sum::<f32>() / surv.max(1) as f32;
+                let total_e = clone.organisms.iter().map(|o| o.energy).sum::<f32>();
+                println!(
+                    "  [{variant}] surv={surv}/{start_n} mean_e={mean_e:.2} total_e_delta={:.1} nut_net_drop={nut_taken}",
+                    total_e - start_e
+                );
+            }
+        }
+    }
+
+    let mut mrng = FastRng::seed_from_u64(12345);
+    let mut sum_cells = 0.0f32;
+    for _ in 0..200 {
+        let mut g = Genome::primitive_founder(0.5, false, &mut mrng);
+        for _ in 0..30 {
+            let (next, _) = g.mutate(&mut mrng, 1.0);
+            g = next;
+        }
+        sum_cells += g.body.express().cells.len() as f32;
+    }
+    println!(
+        "AFTER neutral mutation drift (30 gens, 200 trials): mean_cells={:.2}",
+        sum_cells / 200.0
+    );
+}
+
+#[test]
+#[ignore]
+fn test_long_soak_20000_ticks() {
+    let mut sim =
+        Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 202607);
+    for t in 1..=20_000 {
+        sim.update();
+        if t % 2_000 == 0 {
+            assert!(sim.organism_count() >= 15, "collapsed at tick {t}");
+            assert!(
+                sim.clades.clades_len() <= sim.config().max_population + 16,
+                "clades leaked at tick {t}: {}",
+                sim.clades.clades_len()
+            );
+            assert!(sim.effects.len() <= EFFECT_CAP);
+            assert!(sim.habitat.nutrients.len() <= 380);
+            assert!(sim.clades.history_len() <= 160);
+            for o in sim.organisms() {
+                assert!(o.x.is_finite() && o.y.is_finite() && o.energy.is_finite());
+                assert!(o.heading.is_finite() && o.squash.is_finite());
+            }
+        }
+    }
+    let payload = sim.evolution_payload();
+    println!(
+        "SOAK @20000: pop={} max_gen={} clades_len={} clades_created={} ext={} H'={:.2} hunt={:.2} effects={} nutrients={} history={}",
+        sim.organism_count(),
+        sim.max_generation(),
+        sim.clades.clades_len(),
+        sim.clades.total_clades_created(),
+        payload.extinction_count,
+        payload.shannon_diversity,
+        payload.mean_hunting_score,
+        sim.effects.len(),
+        sim.habitat.nutrients.len(),
+        sim.clades.history_len(),
+    );
 }

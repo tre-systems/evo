@@ -38,6 +38,7 @@ pub struct PostProcess {
     params: [f32; 8],
     targets: Targets,
     trail_flip: bool,
+    needs_clear: bool,
     prev_cam: Option<(f32, f32, f32)>, // (zoom, x, y)
 }
 
@@ -63,6 +64,7 @@ impl PostProcess {
             count: None,
         };
 
+        // group 0: primary texture + linear sampler
         let blur_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Post Blur Layout"),
             entries: &[
@@ -76,11 +78,7 @@ impl PostProcess {
             ],
         });
 
-        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Post Bloom Pyramid Layout"),
-            entries: &[tex_entry(0), tex_entry(1), tex_entry(2)],
-        });
-
+        // group 1: post params uniform
         let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Post Params Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -93,6 +91,12 @@ impl PostProcess {
                 },
                 count: None,
             }],
+        });
+
+        // group 2: 3-tier bloom pyramid textures (composite pass only)
+        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Post Bloom Pyramid Layout"),
+            entries: &[tex_entry(0), tex_entry(1), tex_entry(2)],
         });
 
         let encode_srgb = if surface_format.is_srgb() { 0.0 } else { 1.0 };
@@ -111,6 +115,7 @@ impl PostProcess {
             }],
         });
 
+        // Contiguous bind group layouts with zero `None` gaps.
         let blur_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Post Blur Pipeline Layout"),
             bind_group_layouts: &[Some(&blur_layout)],
@@ -118,17 +123,12 @@ impl PostProcess {
         });
         let fade_trails_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Post Fade Trails Pipeline Layout"),
-            bind_group_layouts: &[Some(&blur_layout), None, None, Some(&post_layout)],
+            bind_group_layouts: &[Some(&blur_layout), Some(&post_layout)],
             immediate_size: 0,
         });
         let composite_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Post Composite Pipeline Layout"),
-            bind_group_layouts: &[
-                Some(&blur_layout),
-                Some(&bloom_layout),
-                None,
-                Some(&post_layout),
-            ],
+            bind_group_layouts: &[Some(&blur_layout), Some(&post_layout), Some(&bloom_layout)],
             immediate_size: 0,
         });
 
@@ -214,6 +214,7 @@ impl PostProcess {
             params,
             targets,
             trail_flip: false,
+            needs_clear: true,
             prev_cam: None,
         }
     }
@@ -262,9 +263,11 @@ impl PostProcess {
         queue.write_buffer(&self.post_buffer, 0, bytemuck::cast_slice(&self.params));
     }
 
-    /// Clear camera memory (e.g. on reset/world switch) so old trails drop cleanly.
+    /// Clear camera memory and flag both ping-pong trail textures for GPU clear
+    /// on the next `advance_trails` pass (e.g. on reset/world switch).
     pub fn reset_trails(&mut self) {
         self.prev_cam = None;
+        self.needs_clear = true;
     }
 
     fn make_targets(
@@ -365,6 +368,7 @@ impl PostProcess {
             size,
         );
         self.prev_cam = None;
+        self.needs_clear = true;
     }
 
     pub fn scene_view(&self) -> &wgpu::TextureView {
@@ -380,9 +384,35 @@ impl PostProcess {
         }
     }
 
-    /// Reproject & decay the previous frame's wake buffer into the new target.
+    /// Clear both ping-pong trail targets when flagged, or reproject & decay
+    /// the previous frame's wake buffer into the new target.
     pub fn advance_trails(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.trail_flip = !self.trail_flip;
+        if self.needs_clear {
+            self.needs_clear = false;
+            for (view, label) in [
+                (&self.targets.trail_a_view, "Clear Trail A"),
+                (&self.targets.trail_b_view, "Clear Trail B"),
+            ] {
+                let _rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            return;
+        }
         let (src_bg, dst_view) = if self.trail_flip {
             (&self.targets.trail_a_bg, &self.targets.trail_b_view)
         } else {
@@ -393,8 +423,8 @@ impl PostProcess {
             dst_view,
             &self.fade_trails_pipeline,
             src_bg,
-            None,
             Some(&self.post_bg),
+            None,
             "Reproject Wake Trails",
         );
     }
@@ -463,8 +493,8 @@ impl PostProcess {
             output,
             &self.composite_pipeline,
             &self.targets.scene_bg,
-            Some(&self.targets.bloom_pyramid_bg),
             Some(&self.post_bg),
+            Some(&self.targets.bloom_pyramid_bg),
             "Composite",
         );
     }
@@ -476,8 +506,8 @@ impl PostProcess {
         target: &wgpu::TextureView,
         pipeline: &wgpu::RenderPipeline,
         bind0: &wgpu::BindGroup,
-        bind1: Option<&wgpu::BindGroup>,
         post: Option<&wgpu::BindGroup>,
+        bind2: Option<&wgpu::BindGroup>,
         label: &str,
     ) {
         let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -498,11 +528,11 @@ impl PostProcess {
         });
         rp.set_pipeline(pipeline);
         rp.set_bind_group(0, bind0, &[]);
-        if let Some(b1) = bind1 {
-            rp.set_bind_group(1, b1, &[]);
-        }
         if let Some(p) = post {
-            rp.set_bind_group(3, p, &[]);
+            rp.set_bind_group(1, p, &[]);
+        }
+        if let Some(b2) = bind2 {
+            rp.set_bind_group(2, b2, &[]);
         }
         rp.draw(0..3, 0..1);
     }

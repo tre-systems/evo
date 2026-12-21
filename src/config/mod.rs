@@ -84,11 +84,41 @@ impl Default for SimulationConfig {
     }
 }
 
+/// Minimum valid world width/height accepted by simulation constructors.
+pub const MIN_WORLD_SIZE: f32 = 200.0;
+/// Maximum valid world width/height accepted by simulation constructors.
+pub const MAX_WORLD_SIZE: f32 = 4000.0;
+/// Maximum allowed live population cap.
+pub const MAX_POPULATION_LIMIT: usize = 1000;
+
+/// Replace non-finite floats with `default`, otherwise clamp into `[min, max]`.
+#[inline]
+pub fn sanitize_f32(v: f32, min: f32, max: f32, default: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(min, max)
+    } else {
+        default.clamp(min, max)
+    }
+}
+
 impl SimulationConfig {
     /// Curated default shipped to the web frontend: microscope-scale tidal reef
     /// with 55–140 crisp multi-cell organisms evolving from primitive ancestors.
     pub fn browser_default() -> Self {
         Self::default()
+    }
+
+    /// Enforce valid population bounds and finite parameter ranges in place.
+    pub fn sanitize(&mut self) {
+        self.max_population = self.max_population.clamp(1, MAX_POPULATION_LIMIT);
+        self.initial_organisms = self.initial_organisms.min(self.max_population);
+        self.rescue_floor = self.rescue_floor.min(self.initial_organisms);
+        self.sunlight = sanitize_f32(self.sunlight, 0.0, 2.5, 1.0);
+        self.nutrients = sanitize_f32(self.nutrients, 0.1, 2.5, 1.0);
+        self.mutation_scale = sanitize_f32(self.mutation_scale, 0.2, 3.0, 1.0);
+        self.metabolism = sanitize_f32(self.metabolism, 0.4, 2.0, 1.0);
+        self.predation = sanitize_f32(self.predation, 0.2, 2.5, 1.0);
+        self.current_strength = sanitize_f32(self.current_strength, 0.0, 2.0, 0.75);
     }
 }
 

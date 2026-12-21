@@ -69,6 +69,23 @@ const VISUAL_SLIDERS = [
 
 const LENS_NAMES = ["Anatomy", "Lineage", "Neural", "Energy"];
 const SHOCK_LABELS = ["Solar dimming", "Dropped Gen-0 ancestors", "Mutagen pulse", "Nutrient tide"];
+const SIDE_BY_SIDE_MIN_WIDTH = 1360;
+const MOBILE_DRAWER_MAX_WIDTH = 740;
+const NON_UNLOCKING_KEYS = new Set([
+  "Escape",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "Tab",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+]);
 
 // Roving-tabindex keyboard fallback when native `focusgroup` is unavailable.
 function installToolbarKeyboardFallback(bar) {
@@ -131,21 +148,27 @@ class EvoApp {
     this.nextAutoCutTime = 0;
     this.followInspected = false;
 
-    this.visual = { glow: 0.42, trails: 0.84, brightness: 0.96, size: 1.05 };
+    this.visual = { glow: 0.42, trails: 0.84, brightness: 0.96, size: 1.15 };
     this.colorMode = 0;
     this.habitatKey = "tidal";
     this.habitatMode = 0;
     this.seed = DEFAULT_SEED;
 
     this.volume = DEFAULT_VOLUME;
-    this.soundOn = true;
+    this.soundOn = false;
     this.audioStarted = false;
+    this.audioUnlockCleanup = null;
     this.wakeLock = null;
     this.toastTimer = null;
+    this.pendingFeedTimer = null;
+    this.fatalError = false;
+    this.reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
 
     // Zero-chrome mouse-idle hide timer
     this.uiIdleTimer = null;
     this.pointerOverChrome = false;
+    this.touchWokeFromIdle = false;
+    this.lastFocusBeforeOverlay = null;
   }
 
   async init() {
@@ -154,6 +177,37 @@ class EvoApp {
       onSelectClade: (cid) => this.selectClade(cid),
       onClearInspection: () => this.clearInspection(),
       onToggleFollow: () => this.toggleFollowInspected(),
+      onFossilsOpened: () => {
+        if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH && this.hud?.isInspectorOpen()) {
+          this.clearInspection({ restoreFocus: false });
+        }
+        this.revealUi();
+      },
+      onFossilsClosed: () => {
+        this.pointerOverChrome = false;
+        this.restoreFocusIfInside(document.getElementById("fossil-drawer"));
+        this.scheduleUiHide();
+      },
+      onInspectorOpened: () => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && !document.getElementById("inspector-card")?.contains(active)) {
+          this.lastFocusBeforeOverlay = active;
+        }
+        if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) {
+          this.hud?.setFossilsOpen(false);
+        }
+        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) {
+          this.setPanelOpen?.(false);
+        }
+      },
+      onSpecimenDied: () => {
+        this.pointerOverChrome = false;
+        this.setFollowInspected(false);
+        this.audio?.setInspectedPulse?.(false);
+        this.restoreFocusIfInside(document.getElementById("inspector-card"));
+        this.showToast("Specimen died");
+        this.scheduleUiHide();
+      },
     });
 
     const initial = this.resolveInitialWorld();
@@ -170,11 +224,20 @@ class EvoApp {
       return;
     }
 
+    if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
+      this.showUnsupportedNotice({
+        title: "Cross-origin isolation required",
+        body: "Evo runs multi-threaded WebAssembly physics using SharedArrayBuffer, which requires cross-origin isolation headers.",
+        hint: "Open Evo directly from its main host (with COOP: same-origin and COEP: require-corp) rather than an unisolated embed or local file.",
+      });
+      return;
+    }
+
     try {
       const wasm = await init();
       this.wasmMemory = wasm.memory;
       init_panic_hook();
-      await initThreadPool(navigator.hardwareConcurrency);
+      await initThreadPool(Math.max(1, navigator.hardwareConcurrency || 4));
 
       this.canvas = document.getElementById("simulation-canvas");
       this.resizeCanvas();
@@ -247,14 +310,18 @@ class EvoApp {
       }, UI_IDLE_MS);
     };
 
-    this.revealUi = () => {
+    this.revealUi = (e) => {
+      if (e && e.type === "pointerdown") {
+        this.touchWokeFromIdle =
+          e.pointerType === "touch" && document.body.classList.contains("ui-idle");
+      }
       document.body.classList.remove("ui-idle");
       this.scheduleUiHide();
     };
 
     window.addEventListener("pointermove", this.revealUi, { capture: true, passive: true });
-    window.addEventListener("mousemove", this.revealUi, { capture: true, passive: true });
     window.addEventListener("pointerdown", this.revealUi, { capture: true, passive: true });
+    window.addEventListener("wheel", this.revealUi, { capture: true, passive: true });
     window.addEventListener("keydown", this.revealUi, { capture: true, passive: true });
 
     for (const sel of ["#dock", "#controls", "#fossil-drawer", "#inspector-card"]) {
@@ -333,7 +400,20 @@ class EvoApp {
   }
 
   setupEventListeners() {
-    window.addEventListener("resize", () => this.resizeCanvas());
+    window.addEventListener("resize", () => {
+      this.resizeCanvas();
+      if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH && this.hud?.isFossilsOpen() && this.hud?.isInspectorOpen()) {
+        this.hud.setFossilsOpen(false);
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      this.audio?.setSuspended?.(document.hidden);
+      if (!document.hidden) {
+        this.lastFrameTime = performance.now();
+        this.syncWakeLockOnVisible();
+      }
+    });
 
     const controls = document.getElementById("controls");
     const toggleBtn = document.getElementById("controls-toggle");
@@ -346,14 +426,26 @@ class EvoApp {
       toggleBtn.setAttribute("aria-expanded", String(open));
       if (open) {
         this.hud.setFossilsOpen(false);
+        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH && this.hud?.isInspectorOpen()) {
+          this.clearInspection({ restoreFocus: false });
+        }
         this.revealUi();
       } else {
+        this.pointerOverChrome = false;
         this.scheduleUiHide();
       }
     };
+    this.setPanelOpen = setPanelOpen;
 
     toggleBtn?.addEventListener("click", () => setPanelOpen(!isPanelOpen()));
     closeBtn?.addEventListener("click", () => setPanelOpen(false));
+
+    // Blur dock buttons after mouse clicks so focus doesn't permanently pin the dock open,
+    // while keeping keyboard focus (:focus-visible, e.detail === 0) intact.
+    document.getElementById("dock")?.addEventListener("click", (e) => {
+      const btn = e.target instanceof Element ? e.target.closest("button") : null;
+      if (btn && e.detail > 0) btn.blur();
+    });
 
     // Close Lab drawer when clicking outside it (except on the toggle button itself)
     document.addEventListener("pointerdown", (e) => {
@@ -517,6 +609,7 @@ class EvoApp {
       "wheel",
       (e) => {
         e.preventDefault();
+        this.revealUi();
         this.setAutoCamera(false, true);
         const factor = Math.exp(-e.deltaY * 0.0012);
         this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
@@ -531,9 +624,18 @@ class EvoApp {
     let moved = false;
     let multiTouch = false;
     let dismissedPanel = false;
+    let wokeFromIdle = false;
+    let suppressDblClickUntil = 0;
     let pinchDist = 0;
     let pinchMidX = 0;
     let pinchMidY = 0;
+
+    const cancelPendingFeed = () => {
+      if (this.pendingFeedTimer !== null) {
+        clearTimeout(this.pendingFeedTimer);
+        this.pendingFeedTimer = null;
+      }
+    };
 
     const getPinch = () => {
       const [a, b] = [...pointers.values()];
@@ -546,8 +648,8 @@ class EvoApp {
 
     const panByPixels = (dxPx, dyPx) => {
       const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
-      const ndcDx = dxPx / (rect.width * 0.5);
-      const ndcDy = dyPx / (rect.height * 0.5);
+      const ndcDx = dxPx / Math.max(rect.width * 0.5, 1);
+      const ndcDy = dyPx / Math.max(rect.height * 0.5, 1);
       this.camera.x += ndcDx / (this.camera.zoom * scaleX);
       this.camera.y -= ndcDy / (this.camera.zoom * scaleY);
       this.cameraTarget.x = this.camera.x;
@@ -555,6 +657,8 @@ class EvoApp {
     };
 
     this.canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      cancelPendingFeed();
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
@@ -563,7 +667,10 @@ class EvoApp {
         moved = false;
         multiTouch = false;
         dismissedPanel = isPanelOpen();
+        wokeFromIdle = e.pointerType === "touch" && this.touchWokeFromIdle;
+        this.touchWokeFromIdle = false;
         if (dismissedPanel) setPanelOpen(false);
+        if (dismissedPanel || wokeFromIdle) suppressDblClickUntil = Date.now() + 450;
       } else if (pointers.size === 2) {
         multiTouch = true;
         moved = true;
@@ -586,10 +693,22 @@ class EvoApp {
         const p = getPinch();
         this.setAutoCamera(false, true);
         this.setFollowInspected(false);
+        // Zoom anchored at the pinch midpoint so the world point stays under the fingers
+        const worldBefore = this.screenToWorld(pinchMidX, pinchMidY);
         const factor = p.dist / Math.max(pinchDist, 1);
-        this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
-        this.cameraTarget.zoom = this.camera.zoom;
-        panByPixels(p.midX - pinchMidX, p.midY - pinchMidY);
+        const newZoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
+        this.camera.zoom = newZoom;
+        this.cameraTarget.zoom = newZoom;
+        const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
+        const nx = (p.midX - rect.left) / Math.max(rect.width, 1);
+        const ny = (p.midY - rect.top) / Math.max(rect.height, 1);
+        const ndcX = nx * 2 - 1;
+        const ndcY = 1 - ny * 2;
+        const half = WORLD_SIZE * 0.5;
+        this.camera.x = ndcX / (newZoom * scaleX) - worldBefore.worldX / half;
+        this.camera.y = ndcY / (newZoom * scaleY) + worldBefore.worldY / half;
+        this.cameraTarget.x = this.camera.x;
+        this.cameraTarget.y = this.camera.y;
         pinchDist = Math.max(p.dist, 1);
         pinchMidX = p.midX;
         pinchMidY = p.midY;
@@ -598,6 +717,7 @@ class EvoApp {
 
       if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
         moved = true;
+        cancelPendingFeed();
         this.setAutoCamera(false, true);
         this.setFollowInspected(false);
       }
@@ -605,14 +725,18 @@ class EvoApp {
     });
 
     const endPointer = (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       const had = pointers.delete(e.pointerId);
       if (!had || pointers.size > 0) return;
-      if (moved || multiTouch || dismissedPanel || !this.simulation) return;
+      if (e.type === "pointercancel" || moved || multiTouch || dismissedPanel || wokeFromIdle || !this.simulation) {
+        return;
+      }
 
       const { worldX, worldY } = this.screenToWorld(e.clientX, e.clientY);
       const pan = Math.max(-1, Math.min(1, worldX / (WORLD_SIZE * 0.5)));
 
       if (e.shiftKey) {
+        cancelPendingFeed();
         this.simulation.bloom_at(worldX, worldY, 8);
         this.audio?.bloomChime(pan);
         this.showToast("Seeded protocell cluster");
@@ -623,25 +747,40 @@ class EvoApp {
       // Click directly on a live organism → open Microscope Specimen Inspector!
       const pickRadius = Math.max(18, 34 / Math.max(this.camera.zoom, 0.6));
       if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
+        cancelPendingFeed();
+        suppressDblClickUntil = Date.now() + 450;
+        if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
+        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false);
         this.refreshHud(true);
         this.revealUi();
         return;
       }
 
       // If an inspector was open and user clicks empty water, clear selection gently;
-      // otherwise drop organic nutrient droplets into the water!
+      // otherwise drop organic nutrient droplets into the water (deferred on mouse so
+      // a double-click bloom doesn't double-feed first).
       if (this.hud.isInspectorOpen()) {
-        this.clearInspection();
-      } else {
+        cancelPendingFeed();
+        this.clearInspection({ restoreFocus: false });
+      } else if (e.pointerType === "touch") {
         this.simulation.drop_food(worldX, worldY);
         this.audio?.feedChime(pan);
+      } else {
+        cancelPendingFeed();
+        this.pendingFeedTimer = setTimeout(() => {
+          this.pendingFeedTimer = null;
+          if (!this.simulation) return;
+          this.simulation.drop_food(worldX, worldY);
+          this.audio?.feedChime(pan);
+        }, 220);
       }
     };
 
     this.canvas.addEventListener("pointerup", endPointer);
     this.canvas.addEventListener("pointercancel", endPointer);
     this.canvas.addEventListener("dblclick", (e) => {
-      if (!this.simulation) return;
+      cancelPendingFeed();
+      if (e.button !== 0 || !this.simulation || Date.now() < suppressDblClickUntil) return;
       const { worldX, worldY } = this.screenToWorld(e.clientX, e.clientY);
       const pan = Math.max(-1, Math.min(1, worldX / (WORLD_SIZE * 0.5)));
       this.simulation.bloom_at(worldX, worldY, 8);
@@ -724,8 +863,19 @@ class EvoApp {
 
   resetWorld() {
     this.burstActive = false;
+    this.burstTicksLeft = 0;
+    this.burstTargetGen = 0;
+    const burstBtn = document.getElementById("burst-evolve-btn");
+    if (burstBtn) {
+      burstBtn.classList.remove("busy");
+      burstBtn.textContent = "+25 Gen";
+    }
     this.followInspected = false;
+    this.pointerOverChrome = false;
     this.hud.setFollowState(false);
+    this.hud.reset?.();
+    this.audio?.reset?.();
+    this.audio?.setInspectedPulse?.(false);
     this.createSimulation();
     this.applyHabitatSettings(this.habitatKey);
     this.renderer?.set_habitat_mode(this.habitatMode);
@@ -771,7 +921,7 @@ class EvoApp {
     this.paused = !this.paused;
     const btn = document.getElementById("pause");
     if (btn) {
-      btn.textContent = this.paused ? "Resume" : "Pause";
+      btn.setAttribute("aria-pressed", String(this.paused));
       btn.classList.toggle("active", this.paused);
     }
     this.showToast(this.paused ? "Paused" : "Resumed");
@@ -783,12 +933,31 @@ class EvoApp {
     this.refreshHud(true);
   }
 
-  clearInspection() {
+  clearInspection({ restoreFocus = true } = {}) {
     if (!this.simulation) return;
+    this.hud?.suppressNextDeathNotice?.();
     this.simulation.clear_inspection();
     this.setFollowInspected(false);
+    this.pointerOverChrome = false;
+    this.audio?.setInspectedPulse?.(false);
+    if (restoreFocus) {
+      this.restoreFocusIfInside(document.getElementById("inspector-card"));
+    }
     this.refreshHud(true);
     this.scheduleUiHide();
+  }
+
+  restoreFocusIfInside(container) {
+    if (!container || !container.contains(document.activeElement)) return;
+    const target = this.lastFocusBeforeOverlay;
+    if (target && target.isConnected && !target.closest("[hidden]")) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    const fallback = document.getElementById("dock-status-btn");
+    if (fallback && !fallback.closest("[hidden]")) {
+      fallback.focus({ preventScroll: true });
+    }
   }
 
   toggleFollowInspected() {
@@ -834,39 +1003,68 @@ class EvoApp {
   }
 
   // -------------------------------------------------------------------------
-  // Audio Autostart & Controls
+  // Audio Unlock & Controls (starts honestly muted; no 6s IR instantiated
+  // until the user explicitly enables sound)
   // -------------------------------------------------------------------------
   armAudioAutostart() {
-    const unlock = async () => {
-      if (this.audioStarted) return;
-      this.audioStarted = true;
-      if (!this.audio) {
-        try {
-          this.audio = new AudioEngine();
-          this.audio.setVolume(this.volume);
-        } catch {
-          return;
-        }
-      }
-      if (this.soundOn) {
+    if (this.audioUnlockCleanup) return;
+    const retryResume = async (e) => {
+      if (e.type === "keydown" && (e.repeat || NON_UNLOCKING_KEYS.has(e.key))) return;
+      if (!this.soundOn || !this.audio) return;
+      try {
         await this.audio.setEnabled(true);
-      }
+        if (this.audio.ctx?.state === "running") {
+          this.audioUnlockCleanup?.();
+        }
+      } catch {}
     };
-    for (const evt of ["pointerdown", "keydown"]) {
-      window.addEventListener(evt, unlock, { once: true, passive: true });
-    }
+    window.addEventListener("pointerdown", retryResume, { passive: true });
+    window.addEventListener("keydown", retryResume, { passive: true });
+    this.audioUnlockCleanup = () => {
+      window.removeEventListener("pointerdown", retryResume);
+      window.removeEventListener("keydown", retryResume);
+      this.audioUnlockCleanup = null;
+    };
   }
 
   async toggleSound() {
-    this.soundOn = !this.soundOn;
-    if (!this.audio) {
-      this.audio = new AudioEngine();
-      this.audio.setVolume(this.volume);
-      this.audioStarted = true;
+    const btn = document.getElementById("dock-sound-btn");
+    const wantOn = !this.soundOn;
+    if (!wantOn) {
+      this.soundOn = false;
+      this.audio?.setInspectedPulse?.(false);
+      if (this.audio) {
+        try {
+          await this.audio.setEnabled(false);
+        } catch {}
+      }
+      btn?.setAttribute("aria-pressed", "false");
+      this.showToast("Sound muted");
+      return;
     }
-    await this.audio.setEnabled(this.soundOn);
-    document.getElementById("dock-sound-btn")?.setAttribute("aria-pressed", String(this.soundOn));
-    this.showToast(this.soundOn ? "Sound on" : "Sound muted");
+
+    try {
+      if (!this.audio) {
+        this.audio = new AudioEngine();
+        this.audio.setVolume(this.volume);
+        this.audioStarted = true;
+      }
+      await this.audio.setEnabled(true);
+      if (this.audio.ctx && this.audio.ctx.state !== "running") {
+        this.soundOn = false;
+        btn?.setAttribute("aria-pressed", "false");
+        this.showToast("Sound blocked by browser — tap again");
+        return;
+      }
+      this.soundOn = true;
+      btn?.setAttribute("aria-pressed", "true");
+      this.audioUnlockCleanup?.();
+      this.showToast("Sound on");
+    } catch {
+      this.soundOn = false;
+      btn?.setAttribute("aria-pressed", "false");
+      this.showToast("Audio unavailable");
+    }
   }
 
   setVolume(level) {
@@ -881,82 +1079,109 @@ class EvoApp {
   // -------------------------------------------------------------------------
   // Main Render & Simulation Loop
   // -------------------------------------------------------------------------
+  renderCurrentFrame(now, interp = 1.0) {
+    if (!this.simulation || !this.renderer) return;
+    const shocks = this.simulation.get_shock_state();
+    this.renderer.set_shock_visuals(
+      shocks[0] > 0 ? Math.min(1, shocks[0] / 40) : 0,
+      shocks[1] > 0 ? Math.min(1, shocks[1] / 40) : 0
+    );
+    this.simulation.sync_render_buffers();
+    const elapsed = (now - this.startTime) / 1000;
+    this.renderer.render(
+      this.simulation.cell_buffer_ptr(),
+      this.simulation.cell_count(),
+      this.simulation.bond_buffer_ptr(),
+      this.simulation.bond_count(),
+      this.simulation.rock_buffer_ptr(),
+      this.simulation.rock_count(),
+      this.simulation.nutrient_buffer_ptr(),
+      this.simulation.nutrient_count(),
+      this.simulation.effect_buffer_ptr(),
+      this.simulation.effect_count(),
+      WORLD_SIZE,
+      interp,
+      this.camera.zoom,
+      this.camera.x,
+      this.camera.y,
+      elapsed
+    );
+  }
+
   startRenderLoop() {
     this.lastFrameTime = performance.now();
     const tick = (now) => {
+      if (this.fatalError) return;
       this.renderLoopId = requestAnimationFrame(tick);
       if (!this.simulation || !this.renderer) return;
 
-      const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
-      this.lastFrameTime = now;
+      try {
+        const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
+        this.lastFrameTime = now;
 
-      if (!this.paused) {
-        if (this.burstActive) {
-          // Hyper-lapse burst: 90 ticks per frame (~0.5 s for +25 generations!)
-          const chunk = Math.min(90, this.burstTicksLeft);
-          this.simulation.step_many(chunk);
-          this.burstTicksLeft -= chunk;
-          if (
-            this.simulation.get_max_generation() >= this.burstTargetGen ||
-            this.burstTicksLeft <= 0
-          ) {
-            this.finishBurstEvolve();
+        if (!this.paused) {
+          if (this.burstActive) {
+            // Hyper-lapse burst: 90 ticks per frame (~0.5 s for +25 generations!)
+            const chunk = Math.min(90, this.burstTicksLeft);
+            this.simulation.step_many(chunk);
+            this.burstTicksLeft -= chunk;
+            if (
+              this.simulation.get_max_generation() >= this.burstTargetGen ||
+              this.burstTicksLeft <= 0
+            ) {
+              this.finishBurstEvolve();
+            }
+          } else {
+            const stepDt = 1 / (this.baseTPS * this.warp);
+            this.simAccumulator = Math.min(this.simAccumulator + dt, stepDt * 8);
+            let steps = 0;
+            while (this.simAccumulator >= stepDt && steps < 8) {
+              this.simAccumulator -= stepDt;
+              steps++;
+            }
+            if (steps > 0) this.simulation.step_many(steps);
           }
-        } else {
-          const stepDt = 1 / (this.baseTPS * this.warp);
-          this.simAccumulator = Math.min(this.simAccumulator + dt, stepDt * 8);
-          let steps = 0;
-          while (this.simAccumulator >= stepDt && steps < 8) {
-            this.simAccumulator -= stepDt;
-            steps++;
-          }
-          if (steps > 0) this.simulation.step_many(steps);
         }
-      }
 
-      this.updateCamera(now);
+        this.updateCamera(now);
 
-      // Update shock visual tints
-      const shocks = this.simulation.get_shock_state();
-      this.renderer.set_shock_visuals(
-        shocks[0] > 0 ? Math.min(1, shocks[0] / 40) : 0,
-        shocks[1] > 0 ? Math.min(1, shocks[1] / 40) : 0
-      );
+        const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
+        this.renderCurrentFrame(now, interp);
 
-      // Sync render geometry from Rust & draw WebGPU dark-field microscopy frame
-      this.simulation.sync_render_buffers();
-      const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
-      const elapsed = (now - this.startTime) / 1000;
+        if (now - this.lastHudUpdate >= (this.hud.isInspectorOpen() || this.burstActive ? 90 : 280)) {
+          this.lastHudUpdate = now;
+          this.refreshHud(false);
+        }
 
-      this.renderer.render(
-        this.simulation.cell_buffer_ptr(),
-        this.simulation.cell_count(),
-        this.simulation.bond_buffer_ptr(),
-        this.simulation.bond_count(),
-        this.simulation.rock_buffer_ptr(),
-        this.simulation.rock_count(),
-        this.simulation.nutrient_buffer_ptr(),
-        this.simulation.nutrient_count(),
-        this.simulation.effect_buffer_ptr(),
-        this.simulation.effect_count(),
-        WORLD_SIZE,
-        interp,
-        this.camera.zoom,
-        this.camera.x,
-        this.camera.y,
-        elapsed
-      );
-
-      if (now - this.lastHudUpdate >= (this.hud.isInspectorOpen() || this.burstActive ? 90 : 280)) {
-        this.lastHudUpdate = now;
-        this.refreshHud(false);
-      }
-
-      if (this.audio && now - this.lastAudioUpdate >= 160) {
-        this.lastAudioUpdate = now;
-        this.audio.update(this.simulation.audio_features(), {
-          zoom: this.camera.zoom,
-          paused: this.paused,
+        if (this.audio && this.soundOn && now - this.lastAudioUpdate >= 160) {
+          this.lastAudioUpdate = now;
+          this.audio.update(this.simulation.audio_features(), {
+            zoom: this.camera.zoom,
+            paused: this.paused,
+            rateScale: this.burstActive ? 3.0 : this.warp,
+            cameraX: this.camera.x,
+            halfWorld: WORLD_SIZE * 0.5,
+          });
+        }
+      } catch (error) {
+        this.fatalError = true;
+        if (this.renderLoopId !== null) {
+          cancelAnimationFrame(this.renderLoopId);
+          this.renderLoopId = null;
+        }
+        this.audio?.setSuspended?.(true);
+        console.error("Fatal simulation error:", error);
+        const message =
+          error instanceof Error
+            ? error.message
+            : error instanceof Uint8Array
+              ? new TextDecoder().decode(error)
+              : String(error);
+        this.showUnsupportedNotice({
+          title: "Simulation halted",
+          body: "An unexpected runtime error stopped the simulation loop.",
+          hint: "Try reloading the page or restarting your browser graphics context.",
+          detail: message,
         });
       }
     };
@@ -983,6 +1208,27 @@ class EvoApp {
       highlightedClade: this.simulation.get_highlighted_clade(),
       inspected,
     });
+    if (this.audio) {
+      if (this.soundOn && inspected && inspected.alive) {
+        const outs = inspected.brain?.outputs || [];
+        const activity =
+          outs.length > 0
+            ? Math.min(1, outs.reduce((acc, v) => acc + Math.abs(v || 0), 0) / outs.length)
+            : 0.25;
+        const pos = this.simulation.get_selected_position();
+        const pan =
+          pos && pos.length === 2
+            ? Math.max(-1, Math.min(1, pos[0] / (WORLD_SIZE * 0.5)))
+            : 0;
+        this.audio.setInspectedPulse?.(true, {
+          activity,
+          pan,
+          hue: inspected.hue ?? 0.5,
+        });
+      } else {
+        this.audio.setInspectedPulse?.(false);
+      }
+    }
   }
 
   updateCamera(now) {
@@ -998,7 +1244,8 @@ class EvoApp {
     } else if (this.autoCamera && now >= this.nextAutoCutTime) {
       this.advanceAutoCamera(now);
     }
-    const k = this.followInspected ? 0.14 : this.autoCamera ? 0.025 : 0.12;
+    const reduced = Boolean(this.reducedMotionQuery?.matches);
+    const k = reduced ? 1 : this.followInspected ? 0.14 : this.autoCamera ? 0.025 : 0.12;
     this.camera.zoom += (this.cameraTarget.zoom - this.camera.zoom) * k;
     this.camera.x += (this.cameraTarget.x - this.camera.x) * k;
     this.camera.y += (this.cameraTarget.y - this.camera.y) * k;
@@ -1030,12 +1277,12 @@ class EvoApp {
 
   showToast(text) {
     const el = document.getElementById("status-toast");
-    if (!el) return;
+    if (!el || el.hidden) return;
     el.textContent = text;
-    el.hidden = false;
+    el.classList.add("is-visible");
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
-      el.hidden = true;
+      el.classList.remove("is-visible");
     }, 2200);
   }
 
@@ -1052,6 +1299,7 @@ class EvoApp {
   savePoster() {
     if (!this.canvas) return;
     try {
+      this.renderCurrentFrame(performance.now(), 1.0);
       const link = document.createElement("a");
       link.download = `evo-${this.habitatKey}-${this.seed}.png`;
       link.href = this.canvas.toDataURL("image/png");
@@ -1062,6 +1310,28 @@ class EvoApp {
     }
   }
 
+  async acquireWakeLock(toggle) {
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      this.wakeLock = lock;
+      lock.addEventListener("release", () => {
+        if (this.wakeLock === lock) this.wakeLock = null;
+        if (!document.hidden && toggle) toggle.checked = false;
+      });
+    } catch {
+      this.wakeLock = null;
+      if (toggle) toggle.checked = false;
+    }
+  }
+
+  syncWakeLockOnVisible() {
+    const toggle = document.getElementById("keep-awake");
+    if (!("wakeLock" in navigator) || !toggle || !toggle.checked) return;
+    if (!this.wakeLock) {
+      this.acquireWakeLock(toggle);
+    }
+  }
+
   setupWakeLock() {
     const row = document.getElementById("wake-row");
     const toggle = document.getElementById("keep-awake");
@@ -1069,11 +1339,7 @@ class EvoApp {
     row.hidden = false;
     toggle.addEventListener("change", async () => {
       if (toggle.checked) {
-        try {
-          this.wakeLock = await navigator.wakeLock.request("screen");
-        } catch {
-          toggle.checked = false;
-        }
+        await this.acquireWakeLock(toggle);
       } else {
         await this.wakeLock?.release().catch(() => {});
         this.wakeLock = null;
@@ -1082,19 +1348,30 @@ class EvoApp {
   }
 
   showUnsupportedNotice({ title, body, hint, detail }) {
+    if (this.renderLoopId !== null) {
+      cancelAnimationFrame(this.renderLoopId);
+      this.renderLoopId = null;
+    }
     const loading = document.getElementById("loading");
     if (loading) loading.hidden = true;
+    const popover = document.getElementById("shortcuts-popover");
+    if (popover) {
+      if (popover.matches?.(":popover-open")) {
+        try {
+          popover.hidePopover?.();
+        } catch {}
+      }
+      popover.hidden = true;
+      popover.inert = true;
+    }
+    for (const id of ["controls", "dock", "fossil-drawer", "inspector-card", "status-toast"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (id === "status-toast") el.classList.remove("is-visible");
+      el.hidden = true;
+      el.inert = true;
+    }
     const notice = document.getElementById("status-notice");
-    const controls = document.getElementById("controls");
-    const dock = document.getElementById("dock");
-    if (controls) {
-      controls.hidden = true;
-      controls.inert = true;
-    }
-    if (dock) {
-      dock.hidden = true;
-      dock.inert = true;
-    }
     if (!notice) return;
     document.getElementById("status-notice-title").textContent = title;
     document.getElementById("status-notice-body").textContent = body;

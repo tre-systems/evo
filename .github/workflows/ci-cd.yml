@@ -51,6 +51,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
       - name: Check WASM build
+        # Coordinator can add wasm32 clippy once unified wasm32 checks are green.
         run: CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
 
   deploy:

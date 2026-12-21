@@ -113,6 +113,53 @@ async function checkPrimaryBoot(browser) {
     await page.locator("#fossils-btn").click();
     const fossilsOpen = await page.locator("#fossil-drawer").evaluate((el) => !el.hidden);
     assert.equal(fossilsOpen, true, "clicking Fossils must open #fossil-drawer");
+    const fossilsExpanded = await page.locator("#fossils-btn").getAttribute("aria-expanded");
+    assert.equal(fossilsExpanded, "true", "Fossils button must expose aria-expanded=true");
+
+    // Verify Fossil drawer & close button stay unobstructed at 1280×800 and don't overlap Inspector
+    const overlapCheck = await page.evaluate(() => {
+      const fossil = document.getElementById("fossil-drawer");
+      const closeBtn = document.getElementById("fossil-close-btn");
+      const inspector = document.getElementById("inspector-card");
+      const fRect = fossil.getBoundingClientRect();
+      const cRect = closeBtn.getBoundingClientRect();
+      const topEl = document.elementFromPoint(cRect.left + cRect.width / 2, cRect.top + cRect.height / 2);
+      const bothVisible = inspector && !inspector.hidden;
+      let overlaps = false;
+      if (bothVisible) {
+        const iRect = inspector.getBoundingClientRect();
+        overlaps = !(
+          fRect.right <= iRect.left ||
+          iRect.right <= fRect.left ||
+          fRect.bottom <= iRect.top ||
+          iRect.bottom <= fRect.top
+        );
+      }
+      return {
+        closeUnobstructed: Boolean(topEl && closeBtn.contains(topEl)),
+        fossilInBounds: fRect.left >= 0 && fRect.right <= window.innerWidth && fRect.top >= 0 && fRect.bottom <= window.innerHeight,
+        overlaps,
+      };
+    });
+    assert.equal(overlapCheck.closeUnobstructed, true, "Fossil close button must be unobstructed at 1280x800");
+    assert.equal(overlapCheck.fossilInBounds, true, "Fossil drawer must stay within 1280x800 viewport");
+    assert.equal(overlapCheck.overlaps, false, "Fossil drawer and Inspector must not overlap at 1280x800");
+
+    // Verify wide desktop (>=1360px) allows both side-by-side without overlap
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const wideNonOverlap = await page.evaluate(() => {
+      const fossil = document.getElementById("fossil-drawer");
+      const inspector = document.getElementById("inspector-card");
+      const prevHidden = inspector.hidden;
+      inspector.hidden = false;
+      const fRect = fossil.getBoundingClientRect();
+      const iRect = inspector.getBoundingClientRect();
+      inspector.hidden = prevHidden;
+      return fRect.right <= iRect.left || iRect.right <= fRect.left;
+    });
+    assert.equal(wideNonOverlap, true, "Fossil drawer and Inspector must sit side-by-side without overlap at 1440px");
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     await page.locator("#fossil-close-btn").click();
 
     // Lab drawer starts collapsed and opens/closes cleanly.
@@ -196,6 +243,97 @@ async function checkNoWebGpuFallback(browser) {
   await context.close();
 }
 
+async function checkMobileDock(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  const { pageErrors, consoleLogs, failedRequests } = attachListeners(page, origin);
+
+  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 20_000 });
+  const settled = await page
+    .waitForFunction(
+      () => {
+        const notice = document.getElementById("status-notice");
+        return Boolean((notice && !notice.hidden) || document.body.dataset.evoReady === "1");
+      },
+      null,
+      { timeout: 15_000 },
+    )
+    .catch(() => null);
+  if (!settled) await page.waitForTimeout(1500);
+
+  const webgpuReady = consoleLogs.some((line) =>
+    line.includes("WebGPU renderer initialized successfully!"),
+  );
+  assert.deepEqual(pageErrors, [], `mobile page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(failedRequests, [], `mobile failed requests: ${failedRequests.join("; ")}`);
+
+  if (webgpuReady) {
+    // Wake UI via touch tap on canvas (must reveal dock without feeding)
+    await page.touchscreen.tap(195, 422);
+    await page.waitForFunction(() => !document.body.classList.contains("ui-idle"), null, { timeout: 3_000 });
+
+    const dockAudit = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dock = document.getElementById("dock");
+      const buttons = [...dock.querySelectorAll("button")].filter((b) => {
+        const style = getComputedStyle(b);
+        return style.display !== "none" && style.visibility !== "hidden";
+      });
+      const items = buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return {
+          id: b.id || b.dataset.warp || b.textContent.trim(),
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      });
+      const cellsHidden = getComputedStyle(document.getElementById("hud-cells")).display === "none";
+      const sepHidden = getComputedStyle(document.querySelector(".dock-sep-cells")).display === "none";
+      return { vw, vh, items, cellsHidden, sepHidden };
+    });
+
+    assert.equal(dockAudit.cellsHidden, true, "#hud-cells must be hidden at 390px");
+    assert.equal(dockAudit.sepHidden, true, "trailing separator before #hud-cells must be hidden at 390px");
+
+    const ids = dockAudit.items.map((x) => x.id);
+    assert.ok(ids.includes("dock-sound-btn"), "Toggle sound button must be visible at 390px");
+    assert.ok(ids.includes("controls-toggle"), "Open lab settings button must be visible at 390px");
+
+    for (const item of dockAudit.items) {
+      assert.ok(
+        item.width > 0 &&
+          item.height > 0 &&
+          item.left >= 0 &&
+          item.right <= dockAudit.vw &&
+          item.top >= 0 &&
+          item.bottom <= dockAudit.vh,
+        `mobile dock button "${item.id}" out of bounds at 390x844: ${JSON.stringify(item)}`,
+      );
+    }
+
+    await page.locator("#controls-toggle").click();
+    const controlsBox = await page.locator("#controls").boundingBox();
+    assert.ok(
+      controlsBox && controlsBox.x >= 0 && controlsBox.x + controlsBox.width <= 390,
+      "lab controls drawer must fit within 390px width",
+    );
+    console.log("Mobile 390x844 dock & drawer layout check passed.");
+  } else {
+    console.log("Mobile 390x844 check skipped dock assertions (WebGPU unavailable in headless context).");
+  }
+
+  await context.close();
+}
+
 async function checkCompanionPages(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -216,6 +354,7 @@ async function checkCompanionPages(browser) {
 const browser = await launchBrowser();
 try {
   await checkPrimaryBoot(browser);
+  await checkMobileDock(browser);
   await checkNoWebGpuFallback(browser);
   await checkCompanionPages(browser);
 } finally {

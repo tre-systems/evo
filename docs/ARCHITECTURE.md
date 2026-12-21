@@ -1,6 +1,6 @@
-# Evolution Simulation — Architecture
+# Evo v2 — Architecture
 
-> Scope: how the code is organized and how one rendered frame is produced. For the simulation *mechanics* — genes, movement styles, predation, statistics — see [SIMULATION_SYSTEM.md](SIMULATION_SYSTEM.md).
+> Scope: crate layout, tick execution, GPU ABI, rendering passes, audio pipeline, and deployment. For biological and physical rules — body plans, CTRNN inputs, plumes, predation, energy conservation — see [SIMULATION_SYSTEM.md](SIMULATION_SYSTEM.md).
 
 ![System overview](diagrams/system-overview.png)
 
@@ -8,128 +8,120 @@
 
 | Layer | Choice | Notes |
 |-------|--------|-------|
-| Language | Rust (edition 2021) | Archetypal-ECS core; a few thousand lines across `src/` |
-| ECS | `hecs` 0.11 | Lightweight archetypal ECS; systems are hand-orchestrated (no scheduler) |
-| Parallelism | `rayon` | Parallel per-entity processing over ECS queries |
-| Rendering | `wgpu` 29 (WebGPU) | Instanced quads → HDR scene + motion trails → bloom + ambient composite |
-| In-browser threads | `wasm-bindgen-rayon` + `SharedArrayBuffer` | Requires cross-origin-isolation headers |
-| Toolchain | nightly-2026-05-01 | Needed for `-Z build-std` (atomics-enabled `std` for WASM threads) |
+| Language | Rust (edition 2021) | Plain `Vec<Organism>` storage — no external ECS crate |
+| Parallelism | `rayon` 1.8 | Parallel read-only sensory & CTRNN evaluation per tick |
+| Rendering | `wgpu` 29 (`BROWSER_WEBGPU`) | 8 instanced HDR scene pipelines → trails → 3-tier bloom → AgX Punchy |
+| In-browser threads | `wasm-bindgen-rayon` 1.2 + `SharedArrayBuffer` | Requires COOP/COEP cross-origin isolation |
+| Toolchain | `nightly-2026-05-01` | Required for `-Z build-std=std,panic_abort` atomics |
 | Host | Cloudflare Pages | Static `web/` directory served with `_headers` |
-
-The toolchain is pinned because atomics + `build-std` are nightly-only. This pin is the project's main maintenance constraint — see [BACKLOG.md](../BACKLOG.md).
 
 ## Repo Layout
 
-```
+```text
 src/
-├── lib.rs              # WASM entry: WebSimulation (#[wasm_bindgen]) wraps the sim for JS
-├── config/             # SimulationConfig — all tunable parameters (serde, hot-swappable)
-├── components.rs       # ECS components: Position, Velocity, Energy, Size, Color, MovementStyle
-├── genes/              # Genetic model: generation, mutation, similarity, particle-life weights
-├── simulation/         # Per-tick orchestrator (the read → compute → apply loop) + the drifting food field (food.rs)
-├── spatial_grid.rs     # Dense counting-sort fixed grid for neighbour queries
-├── systems/            # movement/ (mod, neighbors, forces), interaction/ (predation), energy, reproduction
-├── stats/              # Population statistics for logging and headless metrics
-├── web/                # WebGPU renderer + bloom post-process (wasm32-only deps)
-├── shader.wgsl         # Particle shader: vertex (interpolation + camera) + fragment (additive glow)
-└── post.wgsl           # Bloom: bright-pass → Gaussian blur → tonemapped composite
-web/                    # Static frontend (index.html, biology.html, sound.html, css/, js/, manifest.json, sw.js, icons, og-card.png, _headers) — the deploy root
-scripts/                # build-web.sh, wasm-pack.mjs (pinned binary runner), check-routing.mjs, smoke-test.mjs, setup.sh
-examples/               # headless.rs — fixed-seed CLI timing and stats runner
-benches/                # simulation.rs — Criterion benchmarks over the per-tick hot loop
+├── lib.rs                 # #[wasm_bindgen] WebSimulation facade & zero-alloc buffer pointers
+├── brain.rs               # 10-6-3 CTRNN + Braitenberg skip links (BrainGenome, BrainState, BrainSnapshot)
+├── config/
+│   ├── mod.rs             # HabitatMode (0..3), SimulationConfig, bounds & sanitize_f32
+│   └── tests.rs           # 4 config unit tests
+├── genes/
+│   ├── mod.rs             # CellType, CellModule, BodyPlan, ExpressedBody, Genome, srgb_to_linear
+│   └── tests.rs           # 8 unit tests + 1 proptest invariant test
+├── habitat.rs             # Rocks, vents, 32×20 Eulerian plumes, diurnal cycle, rock ray-occlusion
+├── simulation/
+│   ├── mod.rs             # Simulation struct, constructor, update() orchestrator, inspection
+│   ├── organism.rs        # Organism state, RenderCell/Bond/Rock/Nutrient, Effect, InspectedSpecimen
+│   ├── sense_eval.rs      # Rayon-parallel directional Eye vision, plume chemotaxis, CTRNN, propulsion
+│   ├── physics.rs         # Anisotropic drag, walls/rocks, nutrient intake, collisions & jaw predation
+│   ├── reproduction.rs    # Strict energy-conserving mitosis, carrion reaping, rescue inflow, user actions
+│   ├── export.rs          # Zero-alloc GPU buffer writers, 26-float audio telemetry, specimen/evolution JSON
+│   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
+│   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
+│   └── tests.rs           # 10 active tests + 2 #[ignore] soak/ablation tests
+├── web/
+│   ├── mod.rs             # wasm32-only module exports
+│   ├── webgpu.rs          # WebGpuRenderer: 8 scene pipelines, static rock cache, growable buffers
+│   └── postprocess.rs     # Rgba16Float HDR targets, ping-pong wake trails, 3-tier bloom pyramid
+├── shader.wgsl            # Backdrop, rocks, motes, nutrients, wakes, bonds, DIC cells, 8 effect kinds
+└── post.wgsl              # Reprojected trails, Karis bright-pass, Jimenez tent, Gaussian blur, AgX, IGN dither
+web/                       # Cloudflare Pages deploy root (index.html, biology.html, sound.html, css/, js/, sw.js, _headers)
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, render/check-diagrams.mjs
+examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
+benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
 
-## Patterns
+## Core Patterns
 
-The simulation is built from a small set of recurring patterns. Naming them once is the fastest way to read any individual file — every system, component, and data path is an instance of one of these. The sections after this one show the load-bearing ones in detail.
-
-**Entity-Component-System (ECS).** State lives in a `hecs::World` as entities composed of plain-data components (`Position`, `Velocity`, `Energy`, `Size`, `Color`, `Genes`, `MovementStyle` — in `components.rs` and `genes/`). Components carry no behaviour; behaviour lives in systems. There is no scheduler — the orchestrator calls systems by hand.
-
-**Stateless system-as-unit-struct.** Each system is a zero-sized unit struct (`MovementSystem`, `InteractionSystem`, `EnergySystem`, `ReproductionSystem` in `systems/`), held as a field on `Simulation` and instantiated once. Systems hold no state; they are namespaces for behaviour that takes the world and components as arguments.
-
-**Read–Compute–Apply (deferred mutation).** The cardinal tick pattern. Each step: (1) **read** the world through immutable queries, (2) **compute** a `Vec<EntityUpdate>` in parallel under rayon — pure functions of the read state, no world mutation, and (3) **apply** the results serially in the orchestrator — writing each survivor's components in place, despawning the dead and any eaten prey, and spawning offspring. The invariant: *no system mutates `World` structure from inside a parallel query* — the parallel compute reads only immutable state (the world plus a per-tick neighbour cache), and every structural change happens in the serial apply.
-
-**Command object (`EntityUpdate`).** The carrier between compute and apply (`simulation/mod.rs`). Every per-entity result — new position/velocity/energy/size, whether it reproduced, and any prey it ate — is packaged into one `EntityUpdate`, and the apply phase is its sole interpreter. This is what lets the compute phase stay pure and parallel.
-
-**Dense spatial grid for neighbour queries.** `SpatialGrid` (`spatial_grid.rs`) buckets entities into a dense fixed-size 2D grid rebuilt serially each tick by a 3-pass counting sort (count → prefix sum → scatter) into contiguous per-cell slices (`offsets`, `slots`, `xs`, `ys`), with out-of-bounds positions clamped contractively to edge cells. A neighbour lookup scans contiguous row slices (`offsets[row_base + min_gx]..offsets[row_base + max_gx + 1]`) within the query radius with zero hashing — turning O(N²) all-pairs into near-O(N). The grid is queried once per entity per tick (reusing per-chunk scratch buffers) and the result is shared by movement, interaction, and reproduction. From the candidate cells each entity keeps its **nearest 20** neighbours (ranked by `(distance², entity_bits)` via partial selection + sort) — deterministic, free of directional bias, and capped for a bounded per-entity cost.
-
-**Per-tick SoA neighbour cache.** The grid stores dense `u32` slot indices (`NeighborId`) into `NeighborCache` (`systems/mod.rs`), a Structure-of-Arrays (SoA) snapshot of every entity's hot fields (`entities`, `entity_bits`, `pos_x`, `pos_y`, `vel_x`, `vel_y`, `energy_current`, `energy_max`, `size_radius`, `genes`) populated in the same serial pass that builds the grid. Neighbour reads in movement, interaction, and reproduction become direct contiguous array indexing with zero `HashMap` lookups or scattered `world.get` calls, and because the cache is an immutable snapshot of the start-of-tick world it is shared directly across the parallel compute. Determinism is unaffected — the cached values match what the world holds at rebuild.
-
-**System pipeline over a shared context.** All four systems implement one trait — `System::run(&self, ctx: &mut EntityContext)` (`systems/`) — and the orchestrator runs them in a fixed order (movement → interaction → energy → reproduction) over a single `EntityContext` carrying the read-only inputs and the mutable `new_*` working state. The per-system `*Params` structs (`MovementUpdateParams`, `InteractionParams`) and the orchestrator's `ProcessEntityParams` are the parameter-object form used to pass many borrows without long argument lists.
-
-**Centralized archetype.** The creature component bundle is built in one place, `systems::creature_bundle`, used by both the initial spawn and reproduction so the archetype cannot drift between the two.
-
-**Grouped configuration.** `SimulationConfig` is a struct of domain sub-structs (`population`, `physics`, `energy`, `reproduction` — `config/mod.rs`), serde-(de)serializable, with a `Default`. It is threaded read-only as `&config` to every system, and individual fields are tunable live through `WebSimulation::update_param` via a typed `SimParam` enum. `Genes` mirrors this shape with one sub-struct per trait domain.
-
-**Deterministic, seeded simulation.** All randomness derives from a single `u64` seed through a counter-based per-entity RNG (`mix_seed(seed, entity_id, tick)` → a fast SplitMix64 `FastRng`). Each entity's stream depends only on the seed, its id, and the tick — not on thread scheduling — and neighbour selection (nearest-N) and structural mutation (sorted by id) are order-independent, so the same seed reproduces a run bit-for-bit. The frontend defaults to a curated seed (`12345`), reads an optional `?seed=<n>` query parameter, and lets the user roll a fresh universe via the `N` hotkey (updating `?seed=` in place for bookmarking/sharing).
-
-**Phenotype from genotype (derived data).** Visible and effective traits are computed from genes, never stored independently: `Color` via `Genes::get_color()` (HSV→RGB), edibility via `can_eat()`, prey choice via `get_predation_preference()`, plus flat accessor shims (`speed()`, `sense_radius()`, …) over the nested gene structs. Genes are the single source of truth; phenotype is a pure function of them.
-
-**FFI boundary facade.** `WebSimulation` and `WebGpuRenderer` (`lib.rs`, `web/webgpu.rs`) are the only `#[wasm_bindgen]` types. They own all JS-facing marshalling and delegate to an FFI-free core (`Simulation` returns plain Rust tuples). The boundary is the one place `Result<_, JsValue>` and raw pointers appear.
-
-**Zero-copy render buffer.** Instead of per-creature draw calls, entities are packed into one flat `[f32]` (12 floats each) exposed to JS by raw pointer; the renderer reads it as instance data for a single instanced draw, and the shader does interpolation and the camera transform on the GPU (see Rendering Pipeline).
-
-**Snapshot for interpolation.** Each tick snapshots positions into a flat entity-id-indexed `previous_positions` vector (generation-checked against `Entity::to_bits()`) before moving entities, so the renderer can interpolate between the last two sim states with zero per-tick `HashMap` churn — decoupling visual smoothness from tick rate. Because entities are updated in place, their ids are stable across ticks, so the snapshot matches the live entities and the interpolation is active.
-
-**Graceful-skip error handling.** Component reads in the hot path use `if let Ok(...)` and silently skip entities that vanished mid-tick; despawns discard their `Result` (`let _ =`); the FFI boundary uses `Result`/`map_err`; other fallbacks use `unwrap_or(default)`. There are no `panic!`/`unwrap`/`expect` in non-test code.
-
-Known consistency gaps and patterns under consideration are tracked in [BACKLOG.md](../BACKLOG.md).
+- **Flat domain storage (no `hecs` / no spatial grid).** Live organisms sit in `Simulation::organisms: Vec<Organism>` with default population cap `120` (`MAX_POPULATION_LIMIT = 1000`). Broadphase checks test bounding radii directly against a contiguous read-only `Vec<OrgSenseProxy>` snapshot — fast, simple, cache-friendly, and free of grid rebuild overhead or hash-map ordering nondeterminism.
+- **Read–Evaluate–Commit tick.** Sensory evaluation, eye ray-occlusion against basalt rocks, plume sampling, CTRNN stepping, flagellar force/torque math, and photosynthesis run in parallel via `self.organisms.par_iter().map(evaluate_organism).collect_into_vec(&mut self.evals_buf)`. Integration, nutrient intake, collisions/predation, deterministically shuffled mitosis, carrion reaping, and rescue inflow commit serially in canonical order.
+- **Zero steady-state scratch allocations.** `Simulation` owns reusable buffers (`proxies_buf`, `evals_buf`, `consumed_buf`, `bite_events_buf`, `repro_order_buf`, `newborns_buf`, `new_effects_buf`). `WebSimulation` owns reusable GPU export vectors (`cell_buffer`, `bond_buffer`, `rock_buffer`, `nutrient_buffer`, `effect_buffer`) filled in place by `sync_render_buffers()`.
+- **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically.
+- **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
+- **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
 
-![Simulation tick: read, compute, apply](diagrams/simulation-tick.png)
+![Simulation tick pipeline](diagrams/simulation-tick.png)
 
-`Simulation::update()` ([src/simulation/mod.rs](../src/simulation/mod.rs)) runs each step in three phases:
+`Simulation::update()` (`src/simulation/mod.rs`) advances one deterministic tick:
 
-1. **Snapshot** — store previous positions (used for GPU-side interpolation between sim steps).
-2. **Advance the food field** — drift and regrow the deterministic [food patches](SIMULATION_SYSTEM.md#food-field) (`src/simulation/food.rs`) serially, so the field is fixed for the whole tick and the parallel reads see a stable snapshot.
-3. **Build spatial grid + neighbour cache** — one serial pass over the world populates the SoA `NeighborCache` and rebuilds the counting-sort `SpatialGrid`, so the compute phase reads contiguous flat arrays instead of scattered `world.get` or `HashMap` lookups.
-4. **Compute then apply** — process every living slot in parallel across `rayon` chunks (`par_chunks(64)`, with a serial fast path for ≤128 entities) into a list of `EntityUpdate`s, then apply that list *serially*: write each survivor's `Position`/`Velocity`/`Energy`/`Size` in place via O(1) `world.query_one_mut`, deplete the food patches each fed creature grazed, despawn the starved/dead and any eaten prey (sorted/deduped in canonical entity order with zero hash tables), and spawn offspring.
+1. Increment `step`, compute `flow_phase`, sinusoidal `diurnal_factor` (`1800`-tick period), `solar_scale`, inverse `upwelling_mul` (`1.0..1.25`), and decrement active shock timers (`solar_dim_ticks`, `mutagen_ticks`).
+2. `habitat.update(...)` — advect drifting nutrients along curl currents, emit scents into `32×20` `food_plume` and `alarm_plume` grids, run 4-neighbor isotropic diffusion + decay, and replenish plankton/mineral droplets.
+3. Build read-only `proxies_buf` (`OrgSenseProxy`) and run `evaluate_organism` in parallel via `rayon` into `evals_buf`.
+4. `integrate_physics(...)` — snapshot `prev_world_cells`, step brain/timers/flashes, apply thrust/torque and anisotropic drag, advect by ocean currents, clamp to rocks and walls, apply senescence & energy delta.
+5. `consume_nutrients()` — ingest plankton, mineral, and carrion droplets weighted by `(NutrientKind, CellType)`.
+6. `resolve_collisions_and_predation(...)` — pairwise cell-cell separation, post-separation rock/wall clamping (preserving `prev_world_cells` for GPU motion interpolation), genetic-distance-gated jaw attacks with 8-tick cooldowns, chitin deflection, `0.52` trophic transfer, carrion spill, and tracked siphon/lysis/spray effects.
+7. `run_reproduction(...)` — deterministic Fisher-Yates shuffle (`repro_order_buf`), strict energy-conserving mitosis (`parent_after + child_energy + build_cost == parent_before`), clade branching.
+8. `reap_dead(...)` & `maybe_rescue_inflow(...)` — recycle dead biomass (52% as carrion) and apply mode-respecting spore rescue when below `rescue_floor`.
+9. Age transient effects, refresh tracked endpoints (`src_org_id`/`dst_org_id`), and record `EvolutionSnapshot` + medoid fossils every `HISTORY_STRIDE = 24` ticks.
 
-This split exists because hecs mutation (in-place writes and spawn/despawn) is single-threaded. The compute phase is read-only against the world and fans out across cores under `rayon` (movement forces, predation targets, metabolism); each worker produces an `EntityUpdate` rather than touching shared state, and the serial apply step is the only writer. The cardinal rule: **never spawn/despawn or mutate the world from inside a parallel query.** (Neighbour queries and the spatial grid are covered under Patterns above.)
+## GPU ABI & Rendering Pipeline
 
-## Rendering Pipeline
+`WebSimulation::sync_render_buffers()` packs flat `f32` arrays in WASM linear memory, reinterpreted via `bytemuck::cast_slice` in `src/web/webgpu.rs` with compile-time layout assertions:
 
-The CPU never builds vertex geometry per entity. Instead:
+| Buffer | Stride | Layout |
+|--------|--------|--------|
+| `CellInstance` | `20` floats (`80 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)`, `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, 0`) |
+| `BondInstance` | `12` floats (`48 B`) | `prev_endpoints(4)`, `curr_endpoints(4)`, linear `rgb(3)`, `width_highlight(1)` (`±100` highlight tag) |
+| `RockInstance` | `4` floats (`16 B`) | `x, y, radius, seed` (cached in `rock_cache` to skip redundant uploads) |
+| `NutrientInstance` | `4` floats (`16 B`) | `x, y, radius, kind + intensity` (`0`=plankton, `1`=mineral, `2`=carrion) |
+| `EffectInstance` | `8` floats (`32 B`) | `x, y, aux_x, aux_y, life, life_step, kind, hue` (`kind 0..7`) |
 
-1. `WebSimulation::update_entity_buffer()` ([src/lib.rs](../src/lib.rs)) flattens every entity into a packed `f32` buffer — **12 floats each**: `prev_x, prev_y, x, y, radius, r, g, b, health, style_id, speed_norm, sense_norm` — and returns a raw pointer into WASM linear memory (zero-copy). `health` (energy fraction), `style_id` (movement type), and the normalised `speed`/`sense` genes let the shader make the look reflect the creature's state *and* genotype.
-2. `entity_count()` returns `buffer.len() / 12`.
-3. The renderer ([src/web/webgpu.rs](../src/web/webgpu.rs)) reinterprets that slice directly as `&[Instance]` (`bytemuck::cast_slice` — the layouts are identical, so there's no per-frame copy), uploads it to a growable instance buffer, and issues a single instanced draw of a unit quad into an **HDR (`rgba16float`) scene target**. Creatures use **alpha blending** so dense colonies keep their colour instead of blowing out to white; food and effects (below) draw **additively** so they bloom.
-4. Before the creatures, a zero-buffer **marine-snow** pass (`mote_vs`/`mote_fs`, 220 GPU-generated motes advected along the same curl-noise ocean current) and an instanced **food-cloud** pass (`update_food_buffer()` → 4 floats each: `x, y, radius, intensity`, `food_vs`/`food_fs` with domain-warped animated FBM tendrils and twinkling spores) render into the HDR scene.
-5. `shader.wgsl` does the heavy lifting on the GPU on a HiDPI-scaled backing canvas (`devicePixelRatio` capped at 2×): it interpolates between `prev` and current position for smooth motion between sim steps, applies an **isotropic aspect-corrected** world→screen + camera (zoom/pan/pinch/auto-cam) transform, and renders each movement archetype as a distinct, animated translucent deep-sea organism (pulsing tentacled jellyfish grazers, finned whip-tail predators with glowing eyespots, glowing-spine schooling minnows with forked tail fins, rotating crystalline radiolarian stars, and morphing organelle amoebas) with genotype-stable seeds, `health`-driven vitality, and `sense`-scaled bioluminescent auras.
-6. After the creatures, an **effects** pass (`update_effect_buffer()` → 6 floats each, `effect_vs`/`effect_fs`) draws double-harmonic expanding underwater shockwaves additively: warm-gold predation sparks, aqua-green bloom/seed bursts, and crimson cull waves.
-7. A cinema-grade HDR post-process ([src/web/postprocess.rs](../src/web/postprocess.rs), `post.wgsl`) turns the HDR scene into the final frame: a **5-tap Karis soft-knee bright-pass** (1/2 res), **9-tap Jimenez radial tent downsamples** (1/4 & 1/8 res) with **5-tap bilinear-folded separable Gaussian blur**, and a **composite** pass combining the 3-tier bloom pyramid over a slowly drifting abyssal caustic backdrop through **Troy Sobotka AgX Punchy filmic tonemapping** and **Interleaved Gradient Noise (IGN)** dithering. A per-frame **trail fade** decays the scene before redrawing, leaving silky luminous wakes. The **Glow / Trails / Brightness / Size** sliders feed these stages live via `WebGpuRenderer::set_visual_params`.
+Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
-## Audio
+1. **Wake Trail Pass (half-res ping-pong):** `fade_trails` reprojects the previous wake buffer by camera delta with 5-tap water diffusion and decay; `wake_pipeline` draws additive flagellar wake ribbons.
+2. **Microscopy Scene Pass (8 draw pipelines):**
+   1. `backdrop_pipeline` — volumetric sunlit shafts, dual-layer Voronoi caustics, hydrothermal vent plumes, shock tints
+   2. `mote_pipeline` — `240` parallax marine-snow motes
+   3. `rock_pipeline` — sculpted basalt outcrops with finite-difference columnar normals (premultiplied alpha)
+   4. `nutrient_pipeline` — additive drifting plankton, mineral, and carrion droplets
+   5. `composite_trails_pipeline` — hue-preserving shoulder-compressed fluid wakes (additive)
+   6. `bond_pipeline` — interpolated flared cytoplasmic membrane bridges (premultiplied alpha)
+   7. `cell_pipeline` — organ-specific micro-anatomy with screen-consistent oblique DIC relief, ER/vacuole noise, elastic squash, senescence cues, gold ancestor ring, optical reticle (premultiplied alpha)
+   8. `effect_pipeline` — `8` effect kinds: puncture spray (`0`), nutrient dispersal (`1`), selection wave (`2`), speciation membrane halo (`3`), live-tracked mitotic tether (`4`), chitin deflection crescent (`5`), live-tracked cytoplasmic feeding siphon (`6`), cellular lysis burst (`7`)
+3. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 1.10`, `knee = 0.45`, full→1/2), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap bilinear-folded separable Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.36 / 0.42 / 0.22`), vignette, adaptive exposure, AgX Punchy filmic tonemap (decode gamma `2.42`, linear saturation `1.24`), and triangular IGN dither (`0.75 / 255` in sRGB).
 
-On by default, starting on the first interaction (browsers require a user gesture to unlock Web Audio). [web/js/audio.js](../web/js/audio.js) builds a **fully-synthesised** multi-layered deep-sea soundscape (no external samples): a 6-voice stereo analog-drifting lineage pad (shifting smoothly between D Lydian and D Dorian with species diversity and predation/crowding tension), an octave-up `2x² − 1` waveshaper shimmer send, a mono deep-sea sub-bass, a dual-low-passed ocean-current noise bed, 5 upper-harmonic plankton-sparkle LFO voices, and a look-ahead audio-clock melodic scheduler triggering soft stereo chorus notes, all routed through a 7.5 s damped stereo hall convolver (with decorrelated early reflections), warm feedback delay, subsonic HP, 4×-oversampled tanh tape saturation, breathing master filter, and compressor. Roughly 8 times a second it reads `WebSimulation::audio_features()` — 12 floats (`[population, avg_health, hue_bin0..5, activity, predation, diversity, crowding]`) — plus live camera zoom and pause state. Interactive gestures fire musical chords: water-drop chimes on food drop, ascending Lydian arpeggios on bloom/seed, and a deep tidal sigh on cull.
+## Audio Engine
 
-## Threading & WASM
+`web/js/audio.js` boots **honestly muted** (the `AudioEngine` and `6.0 s` hall IR are not allocated until sound is toggled on). Once active, `app.js` polls `audio_features()` (**26 floats**) every `160 ms`:
 
-In-browser multithreading needs `SharedArrayBuffer`, which browsers only expose in cross-origin-isolated contexts. That requires two response headers (set in `web/_headers`):
+- **Layers:** 6-voice dual-modal pad (`D2/G2/A2` with equal-power Lydian/Dorian 3rd & 7th oscillators), sunlit Lydian `#4` whisper, post-dip wet-only Chebyshev `T2` shimmer (`280 HP → 4× OS 2x² → 520 HP → BP`), mono sub-bass (`D1/G1/A1`), `4.0 s` DC-zero peak-normalized (`0.55`) brown aquatic air + `0.58×` benthic rumble, inspected-organism pulse, and `MAX_POLYPHONY = 14` (`3` reserved cue slots, `22 ms` steal fade) running `bell`/`tri`/`saw` voices plus division, lysis, armor-deflection, bite, and diatonic speciation cues.
+- **Space & Mastering:** `24 ms` pre-delayed `6.0 s` `-60 dB` hall IR (`12` early taps at `0.34` amp, `2.7–4.7 ms` L/R jitter, `3400 Hz` post-LP); asymmetric `535/357 ms` ping-pong dub delay (`160 HP`, `1950/1650 LP`, `0.38` cross-feedback); fixed-drive mastering (`preFxGain 0.85 → 34 HP → 680 Hz -3.2 dB → 0.10 Hz breath LP → parallel 4× tanh(2.1x) 16/84 → glue comp -18 dB 2.8:1 → limiter -2.5 dB 20:1 → ceiling 0.985 → post-limiter outputGain`).
 
-```
+## Threading, Build & CI Gates
+
+In-browser multithreading uses `SharedArrayBuffer`, enabled by COOP/COEP headers in `web/_headers`:
+
+```text
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-The thread pool is initialised from JS via `wasm-bindgen-rayon`. The atomics-enabled `std` is built from source (`-Z build-std`), which is why the toolchain is pinned to a specific nightly with `rust-src`.
+- `npm run build` (`scripts/build-web.sh`) compiles WASM via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `?v=<sha>` URLs inside `pkg/` before copying to `web/pkg/`, updates `web/index.html`, `web/biology.html`, `web/sound.html`, `web/js/app.js`, and `web/sw.js`, and writes `web/js/sentry-config.js`.
+- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs`, and deploys `web/` to Cloudflare Pages.
 
-## Build & Deploy
+## Deliberate Scope Limits
 
-- `npm run build` → `scripts/build-web.sh`: builds via `scripts/wasm-pack.mjs` (pinned official `wasm-pack` binary cached under `target/wasm-pack/`, `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `pkg/` once with the git-SHA `?v=` cache-busting query, copies `pkg/` → `web/pkg/`, and updates `?v=` URLs and cache revisions in `web/index.html`, `web/biology.html`, `web/sound.html`, `web/js/app.js`, `web/js/sentry-config.js`, and `web/sw.js`.
-- `npm run dev` → `wrangler pages dev web` (serves `web/`, honours `_headers`, port 8788).
-- `npm run test:smoke` → `scripts/smoke-test.mjs` (Playwright smoke test verifying cross-origin isolation, canvas render or WebGPU fallback notice, scenario switching, shortcuts popover, companion essay pages `/biology` & `/sound`, and zero page/request errors).
-- `npm run deploy` → build, then `wrangler pages deploy web --project-name evo`.
-- `cargo run --release --example headless` → native fixed-seed CLI runner for timing and stats (renderer dependencies are gated to `wasm32`, keeping native builds fast).
-- `cargo bench` → Criterion benchmarks over `spatial_grid_rebuild`, `neighbor_lookup`, `movement`, `interaction`, and `full_tick`.
-- CI (`.github/workflows/ci-cd.yml`) runs the verification gate on every push/PR, and on push to `main` builds, runs `check-routing.mjs` + `smoke-test.mjs` against local Wrangler, and deploys to Cloudflare Pages.
-
-`pkg/` and `web/pkg/` are generated and git-ignored. There is no `wrangler.toml`; the Pages project name lives only in the deploy command.
-
-## What This Architecture Deliberately Does Not Include
-
-- **No server or persistence.** Everything runs client-side; there is no backend, database, or save/load.
-- **No GPU compute for the simulation.** Neighbour search and physics are CPU + rayon; only rendering uses the GPU. (GPU-side spatial processing is a backlog idea, not current behaviour.)
-- **No WebGL fallback.** The renderer targets WebGPU only (the `wgpu` `webgl` feature is not enabled) and requests `downlevel` device limits (`downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`, clamped to `max_texture_dimension_2d`) so lower-end adapters degrade gracefully; browsers without WebGPU or Cross-Origin Isolation display a persistent status notice.
-- **A practical scaling ceiling.** The renderer's instance buffer starts at ~20,000 and grows on demand, but the CPU + rayon *simulation* tops out well below 100K–1M; that scale is exploratory and would need GPU compute (see BACKLOG).
+- **Client-side only:** No backend, database, or server persistence; universes share via `?habitat=...&seed=...`.
+- **CPU + rayon simulation:** Physics and neural stepping run on CPU Web Workers, while WebGPU handles rendering only. Practical default cap is `120` multi-cell organisms (hard limit `1000`).
+- **WebGPU only (no WebGL fallback):** Requests `downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`. Unsupported or unisolated browsers display a persistent `#status-notice` card.

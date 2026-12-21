@@ -1,0 +1,444 @@
+//! Energy-conserving mitosis, deterministic carrying-capacity selection,
+//! carrion recycling, mode-respecting rescue inflow, and interactive user actions.
+
+use crate::config::HabitatMode;
+use crate::genes::Genome;
+use crate::simulation::organism::Organism;
+use crate::simulation::rng::{mix_seed, FastRng, BLOOM_SALT, CULL_SALT, OFFSPRING_SALT};
+use crate::simulation::{Simulation, ANCESTOR_SALT};
+use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng};
+use std::f32::consts::{PI, TAU};
+
+const MIN_PARENT_POST_MITOSIS_ENERGY: f32 = 14.0;
+const MIN_CHILD_ENERGY: f32 = 10.0;
+
+impl Simulation {
+    /// Step 6: Deterministic shuffled mitosis with strict energy conservation.
+    pub(crate) fn run_reproduction(&mut self, half: f32, wall_limit: f32, tick_rng: &mut FastRng) {
+        let room_total = self
+            .config
+            .max_population
+            .saturating_sub(self.organisms.len());
+        if room_total == 0 {
+            return;
+        }
+
+        // Collect eligible indices and deterministically shuffle them so carrying-capacity
+        // slots are never biased toward lower vector indices.
+        self.repro_order_buf.clear();
+        for (idx, org) in self.organisms.iter().enumerate() {
+            if org.repro_cooldown == 0
+                && org.energy
+                    >= org.body.repro_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY
+                && org.energy >= org.body.max_energy * 0.56
+            {
+                self.repro_order_buf.push(idx);
+            }
+        }
+        self.repro_order_buf.shuffle(tick_rng);
+
+        self.newborns_buf.clear();
+        self.new_effects_buf.clear();
+        let mut_scale = self.effective_mutation_scale();
+
+        for idx_pos in 0..self.repro_order_buf.len() {
+            if self.newborns_buf.len() >= room_total {
+                break;
+            }
+            let idx = self.repro_order_buf[idx_pos];
+            let org = &mut self.organisms[idx];
+
+            let mut orng = FastRng::seed_from_u64(mix_seed(
+                self.seed,
+                OFFSPRING_SALT ^ org.id as u64,
+                self.step as u64,
+            ));
+
+            let (mut child_genome, mut structural) = org.genome.mutate(&mut orng, mut_scale);
+            let mut child_body = child_genome.body.express();
+
+            // Strict conservation: parent must pay daughter's actual `build_cost` surplus
+            // plus both cells' reserves. If a growth mutation exceeds budget, abort the
+            // oversized morphology mutation and divide as a faithful body-plan copy.
+            if org.energy
+                < child_body.repro_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY
+            {
+                child_genome.body = org.genome.body.clone();
+                child_body = org.body.clone();
+                structural = false;
+            }
+            let build_cost = child_body.repro_cost;
+            if org.energy < build_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY {
+                continue;
+            }
+
+            let surplus = org.energy - build_cost;
+            let share = org.genome.offspring_share.clamp(0.32, 0.64);
+            let child_energy = (surplus * share).min(child_body.max_energy);
+            let parent_after = surplus - child_energy;
+            // Exact conservation: `parent_after + child_energy + build_cost == org.energy`.
+            org.energy = parent_after;
+            org.repro_cooldown = 40;
+            org.offspring_count = org.offspring_count.saturating_add(1);
+
+            let child_gen = org.generation + 1;
+            let (child_clade, speciated) = self.clades.maybe_branch(
+                org.clade_id,
+                &mut child_genome,
+                structural,
+                self.step,
+                child_gen,
+                &mut orng,
+            );
+            let parent_clade = if speciated {
+                org.clade_id
+            } else {
+                org.parent_clade
+            };
+
+            let spawn_angle = org.heading + PI + orng.random_range(-0.65..0.65);
+            let dist = org.body.bounding_radius * 1.75 + 6.0;
+            let cx = (org.x + spawn_angle.cos() * dist).clamp(-wall_limit, wall_limit);
+            let cy = (org.y + spawn_angle.sin() * dist).clamp(-wall_limit, wall_limit);
+            let (fx, fy) = if self.habitat.inside_rock(cx, cy, 8.0) {
+                (org.x, org.y)
+            } else {
+                (cx, cy)
+            };
+
+            let child_id = self.next_org_id;
+            self.next_org_id += 1;
+            let parent_id = org.id;
+            let px = org.x;
+            let py = org.y;
+            let child_hue = child_genome.hue;
+
+            let mut child = Organism::spawn_with_body(
+                child_id,
+                child_clade,
+                parent_clade,
+                child_gen,
+                fx,
+                fy,
+                org.heading + orng.random_range(-0.4..0.4),
+                child_energy,
+                child_genome,
+                child_body,
+                orng.random_range(0.0..TAU),
+                0,
+            );
+            child.vx = org.vx * 0.5 + spawn_angle.cos() * 0.7;
+            child.vy = org.vy * 0.5 + spawn_angle.sin() * 0.7;
+
+            self.new_effects_buf
+                .push((px, py, fx, fy, 20, 4.0, child_hue, parent_id, child_id));
+            if speciated {
+                self.new_effects_buf
+                    .push((fx, fy, 42.0, 0.0, 32, 3.0, child_hue, 0, 0));
+            }
+            self.recent_divisions += 1;
+            self.recent_event_pan = (fx / half).clamp(-1.0, 1.0);
+            self.has_recent_event = true;
+            self.newborns_buf.push(child);
+        }
+
+        let effects = std::mem::take(&mut self.new_effects_buf);
+        for &(x, y, ax, ay, life, kind, hue, src_id, dst_id) in &effects {
+            if src_id != 0 && dst_id != 0 {
+                self.add_effect_tracked(x, y, ax, ay, life, kind, hue, src_id, 0, dst_id, 0);
+            } else {
+                self.add_effect(x, y, ax, ay, life, kind, hue);
+            }
+        }
+        self.new_effects_buf = effects;
+        self.new_effects_buf.clear();
+
+        self.organisms.append(&mut self.newborns_buf);
+    }
+
+    /// Step 7: Remove dead organisms and recycle their biomass into carrion detritus.
+    pub(crate) fn reap_dead(&mut self, tick_rng: &mut FastRng) {
+        let mut i = 0;
+        while i < self.organisms.len() {
+            if self.organisms[i].energy <= 0.0 {
+                let dead = self.organisms.swap_remove(i);
+                let biomass =
+                    (dead.body.repro_cost * 0.52 + dead.energy.max(0.0) * 0.52).clamp(12.0, 120.0);
+                self.habitat
+                    .spawn_carrion(dead.x, dead.y, biomass, tick_rng);
+                if self.inspected_id == Some(dead.id) {
+                    self.inspected_id = None;
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Step 8: Gentle mode-respecting dormant spore inflow when population dips very low.
+    /// Preserves single-ancestor descent in `AbyssalGradient` (sunlit left only) and `PrimordialSoup`.
+    pub(crate) fn maybe_rescue_inflow(&mut self, half: f32) {
+        let effective_floor = match self.config.habitat {
+            HabitatMode::PrimordialSoup => self.config.rescue_floor.min(6),
+            _ => self.config.rescue_floor,
+        };
+        if self.organisms.len() >= effective_floor {
+            return;
+        }
+        let room = self
+            .config
+            .max_population
+            .saturating_sub(self.organisms.len());
+        let need = (effective_floor - self.organisms.len()).min(2).min(room);
+        for k in 0..need {
+            let mut rrng = FastRng::seed_from_u64(mix_seed(
+                self.seed,
+                0x5EED_CAFE ^ k as u64,
+                self.step as u64,
+            ));
+            let (genome, cid, min_x, max_x, min_y, max_y) = match self.config.habitat {
+                HabitatMode::AbyssalGradient => (
+                    self.founder_genome.clone(),
+                    self.founder_clade_id,
+                    -half * 0.85,
+                    -half * 0.14,
+                    -half * 0.78,
+                    half * 0.78,
+                ),
+                HabitatMode::PrimordialSoup => (
+                    self.founder_genome.clone(),
+                    self.founder_clade_id,
+                    -half * 0.75,
+                    half * 0.75,
+                    -half * 0.75,
+                    half * 0.75,
+                ),
+                HabitatMode::TidalPool | HabitatMode::OpenPelagic => {
+                    let pick = rrng.random_range(0..self.starter_genomes.len());
+                    let (cid, ref g) = self.starter_genomes[pick];
+                    (
+                        g.clone(),
+                        cid,
+                        -half * 0.78,
+                        half * 0.78,
+                        -half * 0.78,
+                        half * 0.15,
+                    )
+                }
+            };
+            let (x, y) = self
+                .habitat
+                .sample_open_point(min_x, max_x, min_y, max_y, 16.0, &mut rrng);
+            let id = self.next_org_id;
+            self.next_org_id += 1;
+            self.organisms.push(Organism::spawn(
+                id,
+                cid,
+                0,
+                0,
+                x,
+                y,
+                rrng.random_range(0.0..TAU),
+                0.78,
+                genome,
+                rrng.random_range(0.0..TAU),
+                0,
+            ));
+        }
+    }
+
+    /// Reintroduce `count` clones of the original Gen-0 founding ancestor into
+    /// the evolved tank, strictly respecting `max_population`.
+    pub fn reintroduce_ancestors(&mut self, count: u32) -> u32 {
+        let nonce = self.next_action_nonce();
+        let half = self.habitat.world_size * 0.42;
+        let room = self
+            .config
+            .max_population
+            .saturating_sub(self.organisms.len());
+        let n = (count as usize).min(room);
+        let mut spawned = 0u32;
+
+        for i in 0..n {
+            let mut rng = FastRng::seed_from_u64(mix_seed(
+                self.seed,
+                ANCESTOR_SALT ^ nonce ^ (i as u64).wrapping_mul(0x9E37_79B9),
+                self.step as u64,
+            ));
+            let (x, y) = self.habitat.sample_open_point(
+                -half * 0.72,
+                half * 0.72,
+                -half * 0.72,
+                half * 0.25,
+                16.0,
+                &mut rng,
+            );
+            let mut g = self.founder_genome.clone();
+            g.is_reintroduced_ancestor = true;
+            let id = self.next_org_id;
+            self.next_org_id += 1;
+            self.organisms.push(Organism::spawn(
+                id,
+                self.founder_clade_id,
+                0,
+                0,
+                x,
+                y,
+                rng.random_range(0.0..TAU),
+                0.82,
+                g,
+                rng.random_range(0.0..TAU),
+                0,
+            ));
+            self.add_effect(x, y, 36.0, 0.0, 28, 3.0, self.founder_genome.hue);
+            spawned += 1;
+        }
+        // Keep cached clade counts accurate without pushing an off-cadence history snapshot.
+        self.clades.recount_live(
+            self.organisms
+                .iter()
+                .map(|o| (o.clade_id, o.genome.is_reintroduced_ancestor)),
+        );
+        spawned
+    }
+
+    /// Interactive user actions & ecological selection shocks.
+    /// - `0`: Solar Dimming (420 ticks of low sunlight)
+    /// - `1`: Drop Gen-0 Ancestors
+    /// - `2`: Mutagen Pulse (360 ticks of 3.2× Evo-Devo + neural mutation burst)
+    /// - `3`: Nutrient Tide (clears solar dimming and seeds abundant plankton & mineral blooms)
+    pub fn trigger_shock(&mut self, kind: u32) {
+        let nonce = self.next_action_nonce();
+        let mut rng = FastRng::seed_from_u64(mix_seed(
+            self.seed,
+            0x540C_0000 ^ nonce ^ kind as u64,
+            self.step as u64,
+        ));
+        match kind {
+            0 => {
+                self.solar_dim_ticks = 420;
+                self.add_effect(0.0, 0.0, self.habitat.world_size * 0.6, 0.0, 40, 2.0, 0.62);
+            }
+            1 => {
+                self.reintroduce_ancestors(14);
+            }
+            2 => {
+                self.mutagen_ticks = 360;
+                self.add_effect(0.0, 0.0, self.habitat.world_size * 0.6, 0.0, 40, 2.0, 0.84);
+            }
+            3 => {
+                self.solar_dim_ticks = 0;
+                let half = self.habitat.world_size * 0.40;
+                for _ in 0..5 {
+                    let x = rng.random_range(-half..half);
+                    let y = rng.random_range(-half..half);
+                    self.habitat.drop_nutrients(x, y, 14, &mut rng);
+                    self.add_effect(x, y, 52.0, 0.0, 30, 1.0, 0.42);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn drop_food(&mut self, x: f32, y: f32) {
+        let nonce = self.next_action_nonce();
+        let mut rng =
+            FastRng::seed_from_u64(mix_seed(self.seed, 0xF00D_D00D ^ nonce, self.step as u64));
+        self.habitat.drop_nutrients(x, y, 14, &mut rng);
+        self.add_effect(x, y, 42.0, 0.0, 26, 1.0, 0.44);
+    }
+
+    pub fn bloom_at(&mut self, x: f32, y: f32, count: u32) {
+        let nonce = self.next_action_nonce();
+        let room = self
+            .config
+            .max_population
+            .saturating_sub(self.organisms.len());
+        let n = (count as usize).min(room);
+        if n == 0 {
+            self.add_effect(x, y, 40.0, 0.0, 22, 1.0, 0.48);
+            return;
+        }
+        let mut head_rng =
+            FastRng::seed_from_u64(mix_seed(self.seed, BLOOM_SALT ^ nonce, self.step as u64));
+        let hue = head_rng.random_range(0.0..1.0);
+        let pure_soup = matches!(self.config.habitat, HabitatMode::PrimordialSoup);
+        let g0 = Genome::primitive_founder(hue, pure_soup, &mut head_rng);
+        let cid = self.clades.register_founder(g0, self.step, 0, 0);
+        let half = self.habitat.world_size * 0.47;
+
+        for i in 0..n {
+            let mut rng = FastRng::seed_from_u64(mix_seed(
+                self.seed,
+                BLOOM_SALT ^ nonce ^ (i as u64).wrapping_mul(0x9E37_79B9),
+                self.step as u64,
+            ));
+            let ang = rng.random_range(0.0..TAU);
+            let dist = rng.random_range(4.0..34.0);
+            let px = (x + ang.cos() * dist).clamp(-half, half);
+            let py = (y + ang.sin() * dist).clamp(-half, half);
+            if self.habitat.inside_rock(px, py, 8.0) {
+                continue;
+            }
+            let genome = Genome::primitive_founder(
+                (hue + rng.random_range(-0.02..0.02)).rem_euclid(1.0),
+                pure_soup,
+                &mut rng,
+            );
+            let id = self.next_org_id;
+            self.next_org_id += 1;
+            self.organisms.push(Organism::spawn(
+                id,
+                cid,
+                0,
+                0,
+                px,
+                py,
+                rng.random_range(0.0..TAU),
+                0.78,
+                genome,
+                rng.random_range(0.0..TAU),
+                0,
+            ));
+        }
+        self.clades.recount_live(
+            self.organisms
+                .iter()
+                .map(|o| (o.clade_id, o.genome.is_reintroduced_ancestor)),
+        );
+        self.add_effect(x, y, 56.0, 0.0, 28, 1.0, hue);
+    }
+
+    pub fn cull(&mut self, fraction: f32) {
+        let nonce = self.next_action_nonce();
+        let keep_prob = (1.0 - fraction.clamp(0.0, 0.85)).clamp(0.15, 1.0);
+        let mut rng =
+            FastRng::seed_from_u64(mix_seed(self.seed, CULL_SALT ^ nonce, self.step as u64));
+        let floor = self
+            .config
+            .rescue_floor
+            .min(self.config.initial_organisms)
+            .max(1);
+        let mut i = 0;
+        while i < self.organisms.len() && self.organisms.len() > floor {
+            if rng.random::<f32>() > keep_prob {
+                let dead = self.organisms.swap_remove(i);
+                let biomass = (dead.body.repro_cost * 0.52).clamp(12.0, 96.0);
+                self.habitat
+                    .spawn_carrion(dead.x, dead.y, biomass, &mut rng);
+                if self.inspected_id == Some(dead.id) {
+                    self.inspected_id = None;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        self.clades.recount_live(
+            self.organisms
+                .iter()
+                .map(|o| (o.clade_id, o.genome.is_reintroduced_ancestor)),
+        );
+        self.add_effect(0.0, 0.0, self.habitat.world_size * 0.55, 0.0, 32, 2.0, 0.05);
+    }
+}

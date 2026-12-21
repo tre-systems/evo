@@ -13,7 +13,7 @@ digraph SimulationTick {
     fontname="Avenir",
     label=<
       <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0">
-        <TR><TD><FONT POINT-SIZE="34"><B>Simulation Tick: Read &#8594; Compute &#8594; Apply</B></FONT></TD></TR>
+        <TR><TD><FONT POINT-SIZE="34"><B>Evo v2 Simulation Tick: Parallel Eval &#8594; Serial Commit</B></FONT></TD></TR>
       </TABLE>
     >,
     labelloc=t,
@@ -24,7 +24,7 @@ digraph SimulationTick {
     shape=box,
     style="rounded,filled",
     margin="0.21,0.13",
-    width=2.95,
+    width=3.05,
     height=0.72,
     fixedsize=false,
     fontname="Avenir",
@@ -46,79 +46,74 @@ digraph SimulationTick {
   ];
 
   // ---- Entry ----
-  T0 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>update()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">step += 1, once per frame</FONT></TD></TR></TABLE>>, fillcolor="#edf7ff:#ffffff", color="#2f80ed"];
+  T0 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Simulation::update()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">step += 1 · diurnal cycle (1800 ticks) · shock timers</FONT></TD></TR></TABLE>>, fillcolor="#edf7ff:#ffffff", color="#2f80ed"];
 
-  // ---- Read / prepare ----
+  // ---- Prepare ----
   subgraph cluster_read {
     graph [
       label=<
         <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="2">
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#8a5f00"><B>READ / PREPARE</B></FONT></TD></TR>
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#836b27">Snapshot positions, then rebuild the spatial grid + neighbour cache.</FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#8a5f00"><B>PREPARE · serial</B></FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#836b27">Update habitat fields and snapshot read-only organism summaries.</FONT></TD></TR>
         </TABLE>
       >,
       labelloc=t, labeljust=l,
       color="#f2cf78", fillcolor="#fffaf0", style="rounded,filled", penwidth=1.8, margin=22
     ];
-    R1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>store_previous_positions</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">snapshot for interpolation</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
-    R2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>rebuild grid + neighbour cache</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">one serial pass: SoA cache + counting-sort grid</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
+    R1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>habitat.update()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">advect nutrients · 32&#215;20 plume diffusion</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
+    R2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>proxies_buf (OrgSenseProxy)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">immutable id, clade, x, y, mass, has_jaw</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
     R1 -> R2;
   }
 
-  // ---- Compute (parallel) ----
+  // ---- Evaluate (parallel) ----
   subgraph cluster_compute {
     graph [
       label=<
         <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="2">
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#1e6b43"><B>COMPUTE &#183; parallel, read-only</B></FONT></TD></TR>
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#4e7a61">rayon fans entities across cores; no world mutation.</FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#1e6b43"><B>EVALUATE · parallel, read-only (rayon)</B></FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#4e7a61">Zero mutation of Simulation or Habitat state.</FONT></TD></TR>
         </TABLE>
       >,
       labelloc=t, labeljust=l,
       color="#b8e5c8", fillcolor="#f4fbf6", style="rounded,filled", penwidth=1.8, margin=22
     ];
-    P1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>process_entities_parallel</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">rayon par_chunks over SoA cache</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    P2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>EntityContext</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">per-entity working state</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    P3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>System pipeline</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">movement → interaction → energy → reproduction</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    P4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>EntityUpdate</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">pos · vel · energy · size · reproduce? · eaten?</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    P1 -> P2 -> P3 -> P4;
+    P1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>evaluate_organism()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">Eye cones + rock ray-occlusion + plumes</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    P2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>BrainState::step()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">10&#8594;6&#8594;3 CTRNN + w_io skips + CPG</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    P3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>ParallelEval</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">r&#215;F thrust/torque · photo + osmosis &#8722; upkeep</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    P1 -> P2 -> P3;
   }
 
-  // ---- Apply (serial) ----
+  // ---- Commit (serial) ----
   subgraph cluster_apply {
     graph [
       label=<
         <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="2">
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#0f766e"><B>APPLY &#183; serial (hecs)</B></FONT></TD></TR>
-          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#357a74">The only writer of world state.</FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#0f766e"><B>COMMIT · serial, deterministic</B></FONT></TD></TR>
+          <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="12" COLOR="#357a74">The sole writer of Vec&lt;Organism&gt;, Habitat, and CladeRegistry.</FONT></TD></TR>
         </TABLE>
       >,
       labelloc=t, labeljust=l,
       color="#99d5cf", fillcolor="#f0fdfa", style="rounded,filled", penwidth=1.8, margin=22
     ];
-
-    DQ1 [label=<<B>energy &#8804; 0?</B>>, shape=diamond, style=filled, width=2.4, height=1.05, fillcolor="#ffffff", color="#1f2f46", penwidth=2.4];
-    ALIVE [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>update in place</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">query_mut: pos · vel · energy · size</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
-    DEAD [label=<<B>despawn (starved)</B>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];
-    EATEN [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>despawn eaten prey</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">collected from EntityUpdate.eaten</FONT></TD></TR></TABLE>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];
-    OFF [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>spawn offspring</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">if reproduce, not eaten, under cap</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    C1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>integrate_physics()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">snapshot prev cells · drag · currents · rocks</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>consume_nutrients()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">organ-specialized plankton/mineral/carrion</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>resolve_collisions_and_predation()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">genetic dist &#183; 8-tick cd &#183; 0.52 transfer</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    DQ1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>eligible for</B></TD></TR><TR><TD><B>mitosis?</B></TD></TR></TABLE>>, shape=diamond, style=filled, width=2.5, height=1.22, fillcolor="#ffffff", color="#1f2f46", penwidth=2.4];
+    C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>run_reproduction()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">shuffled · exact build_cost conserved · branch</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>reap_dead() + rescue_inflow()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">52% carrion recycle · mode-safe spores</FONT></TD></TR></TABLE>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];
+    C6 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>update_effects() + clades (every 24)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">track siphon/tether · medoid fossil · H&#8242;</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C1 -> C2 -> C3 -> DQ1;
+    DQ1 -> C4 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">yes</FONT></TD></TR></TABLE>>];
+    DQ1 -> C5 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">next</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed];
+    C4 -> C5 -> C6;
   }
 
   // ---- Outcome ----
-  WORLD [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>World updated</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">renderer interpolates prev&#8594;cur for the frame</FONT></TD></TR></TABLE>>, fillcolor="#d8f5de:#effcf2", color="#15803d", penwidth=3.0];
+  WORLD [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>State committed (bit-exact)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">sync_render_buffers() packs 20f cells &amp; 12f bonds</FONT></TD></TR></TABLE>>, fillcolor="#d8f5de:#effcf2", color="#15803d", penwidth=3.0];
 
-  // ---- Edges ----
+  // ---- Cluster Edges ----
   T0 -> R1 [lhead=cluster_read, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">tick</FONT></TD></TR></TABLE>>];
-  R2 -> P1 [ltail=cluster_read, lhead=cluster_compute, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">for each living entity</FONT></TD></TR></TABLE>>];
-  P4 -> DQ1 [ltail=cluster_compute, lhead=cluster_apply, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">apply each update</FONT></TD></TR></TABLE>>];
-
-  DQ1 -> DEAD [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">yes</FONT></TD></TR></TABLE>>];
-  DQ1 -> ALIVE [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">no: survivor</FONT></TD></TR></TABLE>>];
-  DQ1 -> OFF [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">reproduced</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed, constraint=false];
-  P4 -> EATEN [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">prey eaten this tick</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed];
-
-  ALIVE -> WORLD [ltail=cluster_apply];
-  DEAD -> WORLD [color="#6b7280", fontcolor="#6b7280", style=dashed];
-  EATEN -> WORLD [color="#6b7280", fontcolor="#6b7280", style=dashed];
-  OFF -> WORLD;
+  R2 -> P1 [ltail=cluster_read, lhead=cluster_compute, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">par_iter()</FONT></TD></TR></TABLE>>];
+  P3 -> C1 [ltail=cluster_compute, lhead=cluster_apply, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">evals_buf</FONT></TD></TR></TABLE>>];
+  C6 -> WORLD [ltail=cluster_apply];
 }

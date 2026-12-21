@@ -1,14 +1,21 @@
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
 # Entry points and PWA metadata are unhashed: always revalidate so a new
 # deploy (and its new ?v= asset URLs or service-worker revision) lands at once.
+/
+  Cache-Control: public, max-age=0, must-revalidate
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 /biology
   Cache-Control: public, max-age=0, must-revalidate
 /sound
+  Cache-Control: public, max-age=0, must-revalidate
+/404.html
   Cache-Control: public, max-age=0, must-revalidate
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate

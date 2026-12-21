@@ -61,6 +61,19 @@ pub struct NutrientParticle {
     pub max_age: u32,
 }
 
+/// Width of the lightweight Eulerian chemical plume diffusion grid.
+pub const PLUME_W: usize = 32;
+/// Height of the lightweight Eulerian chemical plume diffusion grid.
+pub const PLUME_H: usize = 20;
+/// Period in ticks of the gentle natural diurnal irradiance & upwelling cycle.
+pub const DIURNAL_PERIOD_TICKS: f32 = 1800.0;
+
+/// Gentle sinusoidal diurnal irradiance multiplier in `[0.56, 1.0]`.
+#[inline]
+pub fn diurnal_factor(step: u32) -> f32 {
+    0.78 + 0.22 * (step as f32 * std::f32::consts::TAU / DIURNAL_PERIOD_TICKS).cos()
+}
+
 /// Complete physical aquatic environment for one simulation world.
 #[derive(Debug, Clone)]
 pub struct Habitat {
@@ -70,6 +83,10 @@ pub struct Habitat {
     pub vents: Vec<ThermalVent>,
     pub nutrients: Vec<NutrientParticle>,
     pub max_nutrients: usize,
+    food_plume: Vec<f32>,
+    alarm_plume: Vec<f32>,
+    scratch_food: Vec<f32>,
+    scratch_alarm: Vec<f32>,
 }
 
 impl Habitat {
@@ -197,13 +214,17 @@ impl Habitat {
             mode,
             rocks,
             vents,
-            nutrients: Vec::with_capacity(320),
-            max_nutrients: 260,
+            nutrients: Vec::with_capacity(340),
+            max_nutrients: 300,
+            food_plume: vec![0.0; PLUME_W * PLUME_H],
+            alarm_plume: vec![0.0; PLUME_W * PLUME_H],
+            scratch_food: vec![0.0; PLUME_W * PLUME_H],
+            scratch_alarm: vec![0.0; PLUME_W * PLUME_H],
         };
 
         // Pre-seed initial drifting plankton & mineral particles so the dish looks alive on tick 0.
-        for _ in 0..170 {
-            habitat.spawn_ambient_nutrient(1.0, 1.0, rng);
+        for _ in 0..200 {
+            habitat.spawn_ambient_nutrient(1.0, 1.0, 1.0, rng);
         }
 
         habitat
@@ -254,24 +275,117 @@ impl Habitat {
 
     /// Divergence-free 2D curl-noise ocean current velocity at `(x, y)`.
     pub fn current_at(&self, x: f32, y: f32, flow_phase: f32, strength: f32) -> (f32, f32) {
-        if strength <= 1e-4 {
-            return (0.0, 0.0);
+        Self::current_raw(self.world_size, self.mode, x, y, flow_phase, strength)
+    }
+
+    /// Return `true` if the straight sightline segment `(x0, y0) -> (x1, y1)` is
+    /// occluded by any basalt rock obstacle.
+    pub fn line_occluded_by_rock(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        let vx = x1 - x0;
+        let vy = y1 - y0;
+        let seg_len_sq = vx * vx + vy * vy;
+        if seg_len_sq <= 1e-4 {
+            return false;
         }
-        let inv = std::f32::consts::TAU / self.world_size.max(1.0);
-        let nx = x * inv;
-        let ny = y * inv;
-        let p1 = flow_phase;
-        let p2 = flow_phase * 0.71 + 1.3;
-        let p3 = flow_phase * 0.47 + 2.7;
-        let u = -((nx + p1).sin() * (ny - p2).sin()) - 0.42 * (2.0 * nx - ny + p3).cos();
-        let v = -((nx + p1).cos() * (ny - p2).cos()) - 0.84 * (2.0 * nx - ny + p3).cos();
-        let mode_mul = match self.mode {
-            HabitatMode::OpenPelagic => 0.24,
-            HabitatMode::AbyssalGradient => 0.16,
-            HabitatMode::TidalPool => 0.14,
-            HabitatMode::PrimordialSoup => 0.11,
-        };
-        (u * strength * mode_mul, v * strength * mode_mul)
+        let inv_len_sq = 1.0 / seg_len_sq;
+        for r in &self.rocks {
+            let t = (((r.x - x0) * vx + (r.y - y0) * vy) * inv_len_sq).clamp(0.0, 1.0);
+            let px = x0 + vx * t;
+            let py = y0 + vy * t;
+            let dx = r.x - px;
+            let dy = r.y - py;
+            if dx * dx + dy * dy < r.radius * r.radius {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Deposit chemical food scent into the Eulerian plume grid.
+    #[inline]
+    pub fn deposit_food_plume(&mut self, x: f32, y: f32, amount: f32) {
+        let idx = self.plume_index(x, y);
+        self.food_plume[idx] = (self.food_plume[idx] + amount).min(4.0);
+    }
+
+    /// Deposit wounded-prey / lysis alarm scent into the Eulerian plume grid.
+    #[inline]
+    pub fn deposit_alarm_plume(&mut self, x: f32, y: f32, amount: f32) {
+        let idx = self.plume_index(x, y);
+        self.alarm_plume[idx] = (self.alarm_plume[idx] + amount).min(4.0);
+    }
+
+    /// Sample food plume gradient `(gx, gy)` and local value at `(x, y)`.
+    #[inline]
+    pub fn sample_food_plume(&self, x: f32, y: f32) -> (f32, f32, f32) {
+        self.sample_plume_field(&self.food_plume, x, y)
+    }
+
+    /// Sample alarm/carrion plume gradient `(gx, gy)` and local value at `(x, y)`.
+    #[inline]
+    pub fn sample_alarm_plume(&self, x: f32, y: f32) -> (f32, f32, f32) {
+        self.sample_plume_field(&self.alarm_plume, x, y)
+    }
+
+    fn plume_coords(&self, x: f32, y: f32) -> (usize, usize) {
+        let half = (self.world_size * 0.5).max(1.0);
+        let u = ((x / half) * 0.5 + 0.5).clamp(0.0, 0.9999);
+        let v = ((y / half) * 0.5 + 0.5).clamp(0.0, 0.9999);
+        let ix = (u * PLUME_W as f32) as usize;
+        let iy = (v * PLUME_H as f32) as usize;
+        (ix.min(PLUME_W - 1), iy.min(PLUME_H - 1))
+    }
+
+    fn plume_index(&self, x: f32, y: f32) -> usize {
+        let (ix, iy) = self.plume_coords(x, y);
+        iy * PLUME_W + ix
+    }
+
+    fn sample_plume_field(&self, field: &[f32], x: f32, y: f32) -> (f32, f32, f32) {
+        let (ix, iy) = self.plume_coords(x, y);
+        let ix0 = ix.saturating_sub(1);
+        let ix1 = (ix + 1).min(PLUME_W - 1);
+        let iy0 = iy.saturating_sub(1);
+        let iy1 = (iy + 1).min(PLUME_H - 1);
+        let gx = (field[iy * PLUME_W + ix1] - field[iy * PLUME_W + ix0]) * 0.5;
+        let gy = (field[iy1 * PLUME_W + ix] - field[iy0 * PLUME_W + ix]) * 0.5;
+        let val = field[iy * PLUME_W + ix];
+        (gx, gy, val)
+    }
+
+    fn diffuse_plumes(&mut self) {
+        // 4-neighbor isotropic diffusion + gentle decay (zero heap allocations).
+        let diff = 0.22f32;
+        let keep = 0.965f32;
+        for y in 0..PLUME_H {
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(PLUME_H - 1);
+            let row = y * PLUME_W;
+            let row0 = y0 * PLUME_W;
+            let row1 = y1 * PLUME_W;
+            for x in 0..PLUME_W {
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(PLUME_W - 1);
+                let idx = row + x;
+                let f_c = self.food_plume[idx];
+                let f_avg = (self.food_plume[row + x0]
+                    + self.food_plume[row + x1]
+                    + self.food_plume[row0 + x]
+                    + self.food_plume[row1 + x])
+                    * 0.25;
+                self.scratch_food[idx] = (f_c + (f_avg - f_c) * diff) * keep;
+
+                let a_c = self.alarm_plume[idx];
+                let a_avg = (self.alarm_plume[row + x0]
+                    + self.alarm_plume[row + x1]
+                    + self.alarm_plume[row0 + x]
+                    + self.alarm_plume[row1 + x])
+                    * 0.25;
+                self.scratch_alarm[idx] = (a_c + (a_avg - a_c) * diff) * 0.94;
+            }
+        }
+        std::mem::swap(&mut self.food_plume, &mut self.scratch_food);
+        std::mem::swap(&mut self.alarm_plume, &mut self.scratch_alarm);
     }
 
     /// Check if `(x, y)` with `margin` lies inside any basalt rock obstacle.
@@ -304,19 +418,20 @@ impl Habitat {
         (0.0, -self.world_size * 0.22)
     }
 
-    /// Advance drifting organic nutrients, spawn sunlit plankton & hydrothermal
-    /// minerals, and expire stale droplets.
+    /// Advance drifting organic nutrients, chemical plumes, sunlit plankton &
+    /// hydrothermal minerals, and expire stale droplets.
     pub fn update(
         &mut self,
         flow_phase: f32,
         sunlight_scale: f32,
         nutrient_scale: f32,
         current_strength: f32,
+        upwelling_mul: f32,
         rng: &mut FastRng,
     ) {
         let half = self.world_size * 0.5 - 12.0;
 
-        // Advect existing droplets along currents & keep outside rock outcrops.
+        // Advect existing droplets along currents & keep outside rock outcrops and walls.
         let rocks = &self.rocks;
         let world_size = self.world_size;
         let mode = self.mode;
@@ -346,28 +461,50 @@ impl Habitat {
                 let dy = n.y - r.y;
                 let d2 = dx * dx + dy * dy;
                 let min_d = r.radius + n.radius + 2.0;
-                if d2 < min_d * min_d && d2 > 1e-4 {
-                    let d = d2.sqrt();
-                    n.x = r.x + (dx / d) * min_d;
-                    n.y = r.y + (dy / d) * min_d;
+                if d2 < min_d * min_d {
+                    let (nx, ny) = if d2 > 1e-4 {
+                        let d = d2.sqrt();
+                        (dx / d, dy / d)
+                    } else {
+                        (r.seed.cos(), r.seed.sin())
+                    };
+                    n.x = r.x + nx * min_d;
+                    n.y = r.y + ny * min_d;
                 }
             }
+            // Re-clamp against basin walls after rock push.
+            n.x = n.x.clamp(-half, half);
+            n.y = n.y.clamp(-half, half);
             i += 1;
         }
+
+        // Emit subtle scent from live nutrient particles into the Eulerian plume field.
+        for idx in 0..self.nutrients.len() {
+            let n = self.nutrients[idx];
+            match n.kind {
+                NutrientKind::Carrion => {
+                    self.deposit_food_plume(n.x, n.y, 0.14);
+                    self.deposit_alarm_plume(n.x, n.y, 0.08);
+                }
+                NutrientKind::Mineral => self.deposit_food_plume(n.x, n.y, 0.06),
+                NutrientKind::Plankton => self.deposit_food_plume(n.x, n.y, 0.045),
+            }
+        }
+        self.diffuse_plumes();
 
         // Replenish sunlit plankton + thermal mineral plumes cleanly toward carrying cap.
         let target = ((self.max_nutrients as f32) * nutrient_scale.clamp(0.15, 2.2))
             .clamp(35.0, 340.0) as usize;
         if self.nutrients.len() < target {
             let deficit = target - self.nutrients.len();
-            let spawns = (deficit / 16).clamp(1, 5);
+            let spawns = (deficit / 12).clamp(1, 7);
             for _ in 0..spawns {
-                self.spawn_ambient_nutrient(sunlight_scale, nutrient_scale, rng);
+                self.spawn_ambient_nutrient(sunlight_scale, nutrient_scale, upwelling_mul, rng);
             }
         }
     }
 
-    fn current_raw(
+    pub fn current_raw(
         world_size: f32,
         mode: HabitatMode,
         x: f32,
@@ -399,13 +536,15 @@ impl Habitat {
         &mut self,
         sunlight_scale: f32,
         nutrient_scale: f32,
+        upwelling_mul: f32,
         rng: &mut FastRng,
     ) {
         if self.nutrients.len() >= 360 {
             return;
         }
         let half = self.world_size * 0.46;
-        let from_vent = !self.vents.is_empty() && rng.random::<f32>() < 0.42;
+        let vent_prob = (0.42 * upwelling_mul).clamp(0.25, 0.70);
+        let from_vent = !self.vents.is_empty() && rng.random::<f32>() < vent_prob;
 
         if from_vent {
             let v = self.vents[rng.random_range(0..self.vents.len())];
@@ -419,7 +558,8 @@ impl Habitat {
                     y,
                     vx: rng.random_range(-0.35..0.35),
                     vy: rng.random_range(-0.65..-0.10),
-                    energy: (22.0 * v.strength * nutrient_scale.clamp(0.4, 1.8)).clamp(12.0, 42.0),
+                    energy: (28.0 * v.strength * upwelling_mul * nutrient_scale.clamp(0.4, 1.8))
+                        .clamp(14.0, 48.0),
                     radius: rng.random_range(3.2..4.8),
                     kind: NutrientKind::Mineral,
                     age: 0,
@@ -435,8 +575,8 @@ impl Habitat {
                 }
             };
             let (x, y) = self.sample_open_point(min_x, max_x, min_y, max_y, 6.0, rng);
-            let energy = (18.0 * (0.45 + 0.55 * sunlight_scale) * nutrient_scale.clamp(0.4, 1.8))
-                .clamp(10.0, 34.0);
+            let energy = (24.0 * (0.45 + 0.55 * sunlight_scale) * nutrient_scale.clamp(0.4, 1.8))
+                .clamp(12.0, 40.0);
             self.nutrients.push(NutrientParticle {
                 x,
                 y,
@@ -451,20 +591,27 @@ impl Habitat {
         }
     }
 
-    /// Release nutritious carrion detritus droplets where an organism died.
+    /// Release nutritious carrion detritus droplets where an organism died or bled.
     pub fn spawn_carrion(&mut self, x: f32, y: f32, total_energy: f32, rng: &mut FastRng) {
         let count = ((total_energy / 22.0).round() as usize).clamp(1, 5);
-        let per = (total_energy * 0.65 / count as f32).clamp(10.0, 36.0);
+        let per = (total_energy / count as f32).clamp(4.0, 36.0);
         let half = self.world_size * 0.48;
+        self.deposit_food_plume(x, y, 0.9);
+        self.deposit_alarm_plume(x, y, 0.8);
         for _ in 0..count {
             if self.nutrients.len() >= 380 {
                 break;
             }
             let ang = rng.random_range(0.0..std::f32::consts::TAU);
             let dist = rng.random_range(2.0..14.0);
+            let px = (x + ang.cos() * dist).clamp(-half, half);
+            let py = (y + ang.sin() * dist).clamp(-half, half);
+            if self.inside_rock(px, py, 2.0) {
+                continue;
+            }
             self.nutrients.push(NutrientParticle {
-                x: (x + ang.cos() * dist).clamp(-half, half),
-                y: (y + ang.sin() * dist).clamp(-half, half),
+                x: px,
+                y: py,
                 vx: ang.cos() * rng.random_range(0.15..0.55),
                 vy: ang.sin() * rng.random_range(0.15..0.55),
                 energy: per,
@@ -479,6 +626,7 @@ impl Habitat {
     /// Drop a burst of interactive organic nutrients where the user clicked.
     pub fn drop_nutrients(&mut self, x: f32, y: f32, count: usize, rng: &mut FastRng) {
         let half = self.world_size * 0.48;
+        self.deposit_food_plume(x, y, 1.4);
         for _ in 0..count {
             if self.nutrients.len() >= 380 {
                 self.nutrients.swap_remove(0);
