@@ -175,6 +175,31 @@ impl BrainGenome {
         next
     }
 
+    /// Neuron-wise sexual crossover blending two parental CTRNN controllers.
+    pub fn crossover(&self, other: &Self, rng: &mut impl Rng) -> Self {
+        let mut child = self.clone();
+        for h in 0..NUM_HIDDEN {
+            if rng.random_bool(0.5) {
+                child.w_ih[h] = other.w_ih[h];
+                child.b_h[h] = other.b_h[h];
+                child.leak[h] = other.leak[h];
+            }
+            if rng.random_bool(0.5) {
+                child.w_hh[h] = other.w_hh[h];
+            }
+        }
+        for o in 0..NUM_OUTPUTS {
+            if rng.random_bool(0.5) {
+                child.w_ho[o] = other.w_ho[o];
+                child.w_io[o] = other.w_io[o];
+                child.b_o[o] = other.b_o[o];
+            }
+        }
+        let blend = rng.random_range(0.3..0.7);
+        child.cpg_freq = (self.cpg_freq * blend + other.cpg_freq * (1.0 - blend)).clamp(0.06, 0.36);
+        child
+    }
+
     /// Normalised synaptic distance in `[0, 1]` between two neural genomes.
     pub fn distance(&self, other: &Self) -> f32 {
         let mut sum = 0.0f32;

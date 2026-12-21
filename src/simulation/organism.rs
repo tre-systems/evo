@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 
 pub(crate) const BIRTH_ANIM_TICKS: f32 = 26.0;
 
-/// Packed per-cell GPU render payload (24 floats = 96 bytes).
+/// Packed per-cell GPU render payload (28 floats = 112 bytes).
 /// RGB channels are linear-light (converted from sRGB via exact EOTF).
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
@@ -41,6 +41,14 @@ pub struct RenderCell {
     /// Heritable venom resistance (`0..1`).
     pub toxin_resist: f32,
     pub _traits_pad: f32,
+    /// Live infection load (`0..1`).
+    pub infection: f32,
+    /// Live bioluminescent courtship display (`0..1`).
+    pub mating_display: f32,
+    /// Live territorial posture intensity (`0..1`).
+    pub territory_intensity: f32,
+    /// Live mutualist symbiosis link strength (`0..1`).
+    pub symbiosis_link: f32,
 }
 
 /// Active mandible grapple lock held by a predator jaw cell onto a prey cell.
@@ -73,6 +81,8 @@ pub(crate) struct DebrisCell {
     pub max_age: u16,
     pub toxin: f32,
     pub camouflage: f32,
+    #[serde(default)]
+    pub infection: f32,
 }
 
 /// Packed inter-cellular cytoplasmic bridge (12 floats = 48 bytes).
@@ -126,6 +136,10 @@ pub struct RenderNutrient {
 /// - `kind = 6.0`: cytoplasmic feeding siphon strand prey → predator jaw (live-tracked)
 /// - `kind = 7.0`: full cellular lysis & membrane rupture burst on kill (`aux_x` = radius, `aux_y` = seed angle)
 /// - `kind = 8.0`: aposematic venom recoil discharge (`aux_x` = radius, `aux_y` = impact angle)
+/// - `kind = 9.0`: parasitic spore / contagion puff (`aux_x` = radius, `aux_y` = drift angle)
+/// - `kind = 10.0`: iridescent courtship filament strand (live-tracked)
+/// - `kind = 11.0`: territorial threat standoff ring (`aux_x` = radius, `aux_y` = facing angle)
+/// - `kind = 12.0`: mutualistic golden-teal symbiosis transfer strand (live-tracked)
 pub type EffectRenderTuple = (f32, f32, f32, f32, f32, f32, f32, f32);
 
 /// Deferred upward-growth mutation held while parent accumulates gestation energy.
@@ -183,6 +197,21 @@ pub struct InspectedSpecimen {
     pub toxin: f32,
     pub toxin_resist: f32,
     pub camouflage: f32,
+    pub immunity: f32,
+    pub lifespan_gene: f32,
+    pub sexual_affinity: f32,
+    pub display_trait: f32,
+    pub aggression: f32,
+    pub symbiosis: f32,
+    pub infection: f32,
+    pub infection_strain: u8,
+    pub mating_display: f32,
+    pub mate_partner_id: u32,
+    pub territory_intensity: f32,
+    pub home_x: f32,
+    pub home_y: f32,
+    pub symbiont_id: u32,
+    pub symbiosis_link: f32,
     pub sense_range: f32,
     pub offspring_count: u16,
     pub kills: u16,
@@ -268,6 +297,25 @@ pub struct Organism {
     pub world_cells: Vec<(f32, f32, f32, f32)>,
     /// Previous tick world-space cell positions `(px, py)` for GPU motion interpolation & wakes.
     pub prev_world_cells: Vec<(f32, f32)>,
+    /// Live parasitic / viral infection load (`0..1`).
+    pub infection: f32,
+    /// Active pathogen strain (`0` = healthy, `1..=3` = distinct strain ID).
+    pub infection_strain: u8,
+    /// Bioluminescent courtship display intensity (`0..1`).
+    pub mating_display: f32,
+    /// Currently courting compatible mate organism ID (`0` = none).
+    pub mate_partner_id: u32,
+    /// Consecutive ticks spent orbiting/displaying with `mate_partner_id`.
+    pub mate_bond_ticks: u8,
+    /// Drifting territorial home anchor coordinates.
+    pub home_x: f32,
+    pub home_y: f32,
+    /// Active territorial threat display intensity (`0..1`).
+    pub territory_intensity: f32,
+    /// Active cross-species mutualistic symbiont partner ID (`0` = none).
+    pub symbiont_id: u32,
+    /// Active mutualistic link glow strength (`0..1`).
+    pub symbiosis_link: f32,
 }
 
 impl Organism {
@@ -321,8 +369,10 @@ impl Organism {
         initial_birth_age: u32,
     ) -> Self {
         let energy = exact_energy.clamp(0.0, body.max_energy);
-        let max_age = (580.0 + body.cells.len() as f32 * 65.0 + body.armor_count as f32 * 95.0)
-            .clamp(540.0, 1750.0) as u32;
+        let life_mul = genome.lifespan_gene.clamp(0.75, 1.45);
+        let max_age = ((580.0 + body.cells.len() as f32 * 65.0 + body.armor_count as f32 * 95.0)
+            * life_mul)
+            .clamp(460.0, 2200.0) as u32;
         let cell_count = body.cells.len();
         let mut org = Self {
             id,
@@ -361,6 +411,16 @@ impl Organism {
             pending_child: None,
             world_cells: Vec::with_capacity(cell_count),
             prev_world_cells: Vec::with_capacity(cell_count),
+            infection: 0.0,
+            infection_strain: 0,
+            mating_display: 0.0,
+            mate_partner_id: 0,
+            mate_bond_ticks: 0,
+            home_x: x,
+            home_y: y,
+            territory_intensity: 0.0,
+            symbiont_id: 0,
+            symbiosis_link: 0.0,
         };
         org.sync_world_cells_reset();
         org

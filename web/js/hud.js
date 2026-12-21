@@ -401,6 +401,17 @@ export class EvolutionHud {
     this.inspectResistFill = document.getElementById("inspect-resist-fill");
     this.inspectCamo = document.getElementById("inspect-camo");
     this.inspectCamoFill = document.getElementById("inspect-camo-fill");
+    this.inspectImmunity = document.getElementById("inspect-immunity");
+    this.inspectImmunityFill = document.getElementById("inspect-immunity-fill");
+    this.inspectDisplay = document.getElementById("inspect-display");
+    this.inspectDisplayFill = document.getElementById("inspect-display-fill");
+    this.inspectAggression = document.getElementById("inspect-aggression");
+    this.inspectAggressionFill = document.getElementById("inspect-aggression-fill");
+    this.inspectSymbiosis = document.getElementById("inspect-symbiosis");
+    this.inspectSymbiosisFill = document.getElementById("inspect-symbiosis-fill");
+    this.inspectLife = document.getElementById("inspect-life");
+    this.inspectLifeFill = document.getElementById("inspect-life-fill");
+    this.inspectEcoBadges = document.getElementById("inspect-ecology-badges");
     this.inspectFollowBtn = document.getElementById("inspect-follow-btn");
     this.inspectFollowLabel = document.getElementById("inspect-follow-label");
     this.anatomyCanvas = document.getElementById("anatomy-canvas");
@@ -732,6 +743,36 @@ export class EvolutionHud {
           if (typeof latest.mean_camo === "number" && Number.isFinite(latest.mean_camo)) {
             chips.push(
               `<span class="metric-chip" title="Mean population cryptic camouflage (reduces eye detection range)">cam <b>${Math.round(latest.mean_camo * 100)}%</b></span>`,
+            );
+          }
+          if (typeof payload.producer_share === "number" && Number.isFinite(payload.producer_share)) {
+            chips.push(
+              `<span class="metric-chip" title="Food web: share deriving dominant energy from sunlight">prod <b>${Math.round(payload.producer_share * 100)}%</b></span>`,
+            );
+          }
+          if (typeof payload.grazer_share === "number" && Number.isFinite(payload.grazer_share)) {
+            chips.push(
+              `<span class="metric-chip" title="Food web: share acting mainly as plankton/mineral grazers">grz <b>${Math.round(payload.grazer_share * 100)}%</b></span>`,
+            );
+          }
+          if (typeof payload.symbiont_pairs === "number" && payload.symbiont_pairs > 0) {
+            chips.push(
+              `<span class="metric-chip" title="Active cross-species mutualistic symbiont pairs">sym <b>${payload.symbiont_pairs}</b></span>`,
+            );
+          }
+          if (typeof payload.active_matings === "number" && payload.active_matings > 0) {
+            chips.push(
+              `<span class="metric-chip" title="Active courting biparental pairs">mate <b>${payload.active_matings}</b></span>`,
+            );
+          }
+          if (typeof payload.infected_count === "number" && payload.infected_count > 0) {
+            chips.push(
+              `<span class="metric-chip" title="Organisms currently carrying an active pathogen strain">inf <b>${payload.infected_count}</b></span>`,
+            );
+          }
+          if (typeof latest.mean_immunity === "number" && Number.isFinite(latest.mean_immunity)) {
+            chips.push(
+              `<span class="metric-chip" title="Mean population immune resistance against pathogens">imm <b>${Math.round(latest.mean_immunity * 100)}%</b></span>`,
             );
           }
           if (chips.length > 0) {
@@ -1134,5 +1175,46 @@ export class EvolutionHud {
     if (this.inspectResistFill) this.inspectResistFill.style.width = `${resPct}%`;
     if (this.inspectCamo) this.inspectCamo.textContent = `${camPct}%`;
     if (this.inspectCamoFill) this.inspectCamoFill.style.width = `${camPct}%`;
+
+    const immPct = Math.max(0, Math.min(100, Math.round((spec.immunity || 0) * 100)));
+    const dispPct = Math.max(0, Math.min(100, Math.round((spec.display_trait || 0) * 100)));
+    const aggPct = Math.max(0, Math.min(100, Math.round((spec.aggression || 0) * 100)));
+    const symPct = Math.max(0, Math.min(100, Math.round((spec.symbiosis || 0) * 100)));
+    const lifeMul = Number.isFinite(spec.lifespan_gene) ? spec.lifespan_gene : 1.0;
+    const lifePct = Math.max(0, Math.min(100, Math.round(((lifeMul - 0.75) / 0.70) * 100)));
+    if (this.inspectImmunity) this.inspectImmunity.textContent = `${immPct}%`;
+    if (this.inspectImmunityFill) this.inspectImmunityFill.style.width = `${immPct}%`;
+    if (this.inspectDisplay) this.inspectDisplay.textContent = `${dispPct}%`;
+    if (this.inspectDisplayFill) this.inspectDisplayFill.style.width = `${dispPct}%`;
+    if (this.inspectAggression) this.inspectAggression.textContent = `${aggPct}%`;
+    if (this.inspectAggressionFill) this.inspectAggressionFill.style.width = `${aggPct}%`;
+    if (this.inspectSymbiosis) this.inspectSymbiosis.textContent = `${symPct}%`;
+    if (this.inspectSymbiosisFill) this.inspectSymbiosisFill.style.width = `${symPct}%`;
+    if (this.inspectLife) this.inspectLife.textContent = `${lifeMul.toFixed(2)}×`;
+    if (this.inspectLifeFill) this.inspectLifeFill.style.width = `${lifePct}%`;
+
+    if (this.inspectEcoBadges) {
+      const badges = [];
+      if ((spec.infection || 0) > 0.08) {
+        const sTag = spec.infection_strain ? ` S${spec.infection_strain}` : "";
+        badges.push(`<span class="eco-badge eco-infected">Infected${sTag} ${Math.round(spec.infection * 100)}%</span>`);
+      }
+      if (spec.mate_partner_id > 0) {
+        badges.push(`<span class="eco-badge eco-mating">Courting #${spec.mate_partner_id}</span>`);
+      } else if ((spec.mating_display || 0) > 0.35) {
+        badges.push(`<span class="eco-badge eco-mating">Display</span>`);
+      }
+      if ((spec.territory_intensity || 0) > 0.22) {
+        badges.push(`<span class="eco-badge eco-territory">Territorial</span>`);
+      }
+      if (spec.symbiont_id > 0) {
+        badges.push(`<span class="eco-badge eco-symbiont">Symbiont #${spec.symbiont_id}</span>`);
+      }
+      this.inspectEcoBadges.hidden = badges.length === 0;
+      const sig = badges.join("");
+      if (this.inspectEcoBadges.innerHTML !== sig) {
+        this.inspectEcoBadges.innerHTML = sig;
+      }
+    }
   }
 }

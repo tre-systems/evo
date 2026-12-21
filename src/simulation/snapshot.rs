@@ -15,7 +15,7 @@ use crate::simulation::{Simulation, DEBRIS_CAP, EFFECT_CAP};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -62,6 +62,26 @@ struct OrganismSnap {
     pending_child: Option<PendingChildSnap>,
     world_cells: Vec<(f32, f32, f32, f32)>,
     prev_world_cells: Vec<(f32, f32)>,
+    #[serde(default)]
+    infection: f32,
+    #[serde(default)]
+    infection_strain: u8,
+    #[serde(default)]
+    mating_display: f32,
+    #[serde(default)]
+    mate_partner_id: u32,
+    #[serde(default)]
+    mate_bond_ticks: u8,
+    #[serde(default)]
+    home_x: Option<f32>,
+    #[serde(default)]
+    home_y: Option<f32>,
+    #[serde(default)]
+    territory_intensity: f32,
+    #[serde(default)]
+    symbiont_id: u32,
+    #[serde(default)]
+    symbiosis_link: f32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,6 +112,12 @@ fn check_genome_finite(g: &Genome) -> bool {
         && g.toxin.is_finite()
         && g.toxin_resist.is_finite()
         && g.camouflage.is_finite()
+        && g.immunity.is_finite()
+        && g.lifespan_gene.is_finite()
+        && g.sexual_affinity.is_finite()
+        && g.display_trait.is_finite()
+        && g.aggression.is_finite()
+        && g.symbiosis.is_finite()
         && g.body.core_radius.is_finite()
         && g.body
             .modules
@@ -134,6 +160,12 @@ fn restore_organism(snap: OrganismSnap) -> Result<Organism, String> {
         || snap.brain.inputs.iter().any(|v| !v.is_finite())
         || snap.brain.hidden.iter().any(|v| !v.is_finite())
         || snap.brain.outputs.iter().any(|v| !v.is_finite())
+        || !snap.infection.is_finite()
+        || !snap.mating_display.is_finite()
+        || !snap.territory_intensity.is_finite()
+        || !snap.symbiosis_link.is_finite()
+        || snap.home_x.is_some_and(|v| !v.is_finite())
+        || snap.home_y.is_some_and(|v| !v.is_finite())
     {
         return Err("Snapshot organism state contains non-finite numbers".to_string());
     }
@@ -218,6 +250,16 @@ fn restore_organism(snap: OrganismSnap) -> Result<Organism, String> {
         pending_child,
         world_cells: snap.world_cells,
         prev_world_cells: snap.prev_world_cells,
+        infection: snap.infection.clamp(0.0, 1.0),
+        infection_strain: snap.infection_strain.min(3),
+        mating_display: snap.mating_display.clamp(0.0, 1.0),
+        mate_partner_id: snap.mate_partner_id,
+        mate_bond_ticks: snap.mate_bond_ticks,
+        home_x: snap.home_x.unwrap_or(snap.x),
+        home_y: snap.home_y.unwrap_or(snap.y),
+        territory_intensity: snap.territory_intensity.clamp(0.0, 1.0),
+        symbiont_id: snap.symbiont_id,
+        symbiosis_link: snap.symbiosis_link.clamp(0.0, 1.0),
     })
 }
 
@@ -267,6 +309,16 @@ impl Simulation {
                 }),
                 world_cells: o.world_cells.clone(),
                 prev_world_cells: o.prev_world_cells.clone(),
+                infection: o.infection,
+                infection_strain: o.infection_strain,
+                mating_display: o.mating_display,
+                mate_partner_id: o.mate_partner_id,
+                mate_bond_ticks: o.mate_bond_ticks,
+                home_x: Some(o.home_x),
+                home_y: Some(o.home_y),
+                territory_intensity: o.territory_intensity,
+                symbiont_id: o.symbiont_id,
+                symbiosis_link: o.symbiosis_link,
             })
             .collect();
 
@@ -301,7 +353,7 @@ impl Simulation {
         }
         let mut snap: SimulationSnapshot =
             serde_json::from_str(json).map_err(|e| format!("Snapshot parse failed: {e}"))?;
-        if snap.version != SNAPSHOT_SCHEMA_VERSION {
+        if snap.version != 1 && snap.version != SNAPSHOT_SCHEMA_VERSION {
             return Err(format!("Unsupported snapshot version: {}", snap.version));
         }
         snap.config.sanitize();
@@ -345,6 +397,7 @@ impl Simulation {
                 || !d.seed.is_finite()
                 || !d.toxin.is_finite()
                 || !d.camouflage.is_finite()
+                || !d.infection.is_finite()
         }) {
             return Err("Snapshot effect/debris data contains invalid numbers".to_string());
         }
@@ -395,6 +448,9 @@ impl Simulation {
             recent_lysis: 0,
             recent_deflect: 0,
             recent_venom: 0,
+            recent_matings: 0,
+            recent_displays: 0,
+            recent_spores: 0,
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),

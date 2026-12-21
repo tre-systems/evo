@@ -586,7 +586,7 @@ fn nutrient_fs(in: NutrientOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Shared Cell Instance Input (24-float / 96-byte ABI) + Color Lens
+// 5. Shared Cell Instance Input (28-float / 112-byte ABI) + Color Lens
 // ---------------------------------------------------------------------------
 
 struct CellInput {
@@ -604,6 +604,7 @@ struct CellInput {
     @location(11) ancestor_flag: f32,
     @location(12) extra: vec4<f32>,      // (age_frac, org_seed, squash, damage/debris)
     @location(13) traits: vec4<f32>,     // (toxin, camouflage, toxin_resist, 0.0)
+    @location(14) ecology: vec4<f32>,    // (infection, mating_display, territory, symbiosis)
 }
 
 fn organ_palette(cell_type: f32) -> vec3<f32> {
@@ -831,6 +832,7 @@ struct CellOut {
     @location(4) extra: vec4<f32>,   // age_frac, org_seed, squash, damage/debris
     @location(5) dic_dir: vec2<f32>, // screen-consistent oblique DIC light vector in local UV space
     @location(6) traits: vec4<f32>,  // toxin, camouflage, toxin_resist, 0.0
+    @location(7) ecology: vec4<f32>, // infection, mating_display, territory, symbiosis
 }
 
 @vertex
@@ -863,8 +865,8 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
         pad = 1.64; // clade member halo
     } else if (birth < 0.98) {
         pad = 1.56; // newborn mitosis pellicle gleam (covers b_r + width across Core/Photo/Armor)
-    } else if (inst.traits.x > 0.25) {
-        pad = 1.48; // aposematic venom papillae / warning halo
+    } else if (inst.traits.x > 0.25 || inst.ecology.x > 0.20 || inst.ecology.y > 0.28 || inst.ecology.z > 0.25 || inst.ecology.w > 0.25) {
+        pad = 1.54; // aposematic venom, spore biofilm, courtship glow, territory or symbiosis ring
     }
 
     let r_world = inst.radius * uniforms.creature_scale * birth_scale * pad;
@@ -889,6 +891,7 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
     out.extra = inst.extra;
     out.dic_dir = dic_dir;
     out.traits = inst.traits;
+    out.ecology = inst.ecology;
     return out;
 }
 
@@ -1198,6 +1201,50 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         rgb *= mix(1.0, 0.56, c_str * (0.70 + 0.30 * (1.0 - step(0.75, hi))));
     }
 
+    let infection = clamp(in.ecology.x, 0.0, 1.0);
+    let mating = clamp(in.ecology.y, 0.0, 1.0);
+    let territory = clamp(in.ecology.z, 0.0, 1.0);
+    let symbiosis = clamp(in.ecology.w, 0.0, 1.0);
+
+    // Ecological state overlays:
+    // - Infection / parasitism: mottled olive-violet biofilm pustules & mild turbidity.
+    if (infection > 0.06 && !is_debris) {
+        let inf_n = fbm2(p * 5.2 + vec2<f32>(seed * 7.1 + uniforms.time * 0.4, -seed * 4.3));
+        let pustule = smoothstep(0.56, 0.84, inf_n) * smoothstep(1.06, 0.28, r) * infection;
+        let inf_col = mix(
+            srgb_to_linear(vec3<f32>(0.54, 0.72, 0.16)),
+            srgb_to_linear(vec3<f32>(0.62, 0.28, 0.72)),
+            sin(uniforms.time * 2.2 + seed * 9.0) * 0.5 + 0.5,
+        );
+        rgb = mix(rgb, rgb * 0.78 + inf_col * 0.45, infection * 0.40) + inf_col * pustule * 0.58 * lum_aged;
+        alpha = max(alpha, pustule * 0.52);
+    }
+    // - Bioluminescent courtship display: subtle pearl-rose bioluminescent aura on Core soma.
+    if (mating > 0.14 && ctype < 0.5 && !is_debris) {
+        let m_pulse = 0.70 + 0.30 * sin(uniforms.time * 4.2 + seed * 10.7);
+        let m_ring = smoothstep(0.18, 0.0, abs(r - (1.09 + 0.06 * m_pulse))) * mating * m_pulse * anat_weight;
+        let pearl = srgb_to_linear(vec3<f32>(1.00, 0.68, 0.84));
+        rgb += pearl * m_ring * 0.34 * lum_aged;
+        alpha = max(alpha, m_ring * 0.28);
+    }
+    // - Territorial threat standoff flare: delicate amber corona arc on Core soma.
+    if (territory > 0.12 && ctype < 0.5 && !is_debris) {
+        let t_ang = atan2(raw_p.y, raw_p.x);
+        let t_arc = 0.5 + 0.5 * cos(t_ang * 2.0 - uniforms.time * 1.6 + seed * 4.0);
+        let t_ring = smoothstep(0.085, 0.0, abs(r - 1.20)) * territory * (0.40 + 0.60 * t_arc) * anat_weight;
+        let terr_col = srgb_to_linear(vec3<f32>(1.00, 0.62, 0.24));
+        rgb += terr_col * t_ring * 0.42 * lum_aged;
+        alpha = max(alpha, t_ring * 0.32);
+    }
+    // - Active mutualistic symbiosis: soft golden-teal shimmer rim on Core soma.
+    if (symbiosis > 0.12 && ctype < 0.5 && !is_debris) {
+        let s_pulse = 0.78 + 0.22 * sin(uniforms.time * 2.6 + seed * 7.5);
+        let s_ring = smoothstep(0.17, 0.0, abs(r - 1.08)) * symbiosis * s_pulse * anat_weight;
+        let sym_col = srgb_to_linear(vec3<f32>(0.36, 0.96, 0.86));
+        rgb += sym_col * s_ring * 0.32 * lum_aged;
+        alpha = max(alpha, s_ring * 0.24);
+    }
+
     // Progressive rupture fissures & torn-open bilayer edges on wounded / dismembered cells.
     if (dmg > 0.02) {
         let wound_n = fbm2(p * 3.8 + vec2<f32>(seed * 9.1, seed * 4.7));
@@ -1259,7 +1306,10 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
     let life = clamp(inst.params.x + inst.params.y * uniforms.interpolation_factor, 0.0, 1.0);
     let kind = inst.params.z;
 
-    let is_strand = (kind > 3.5 && kind < 4.5) || (kind > 5.5 && kind < 6.5);
+    let is_strand = (kind > 3.5 && kind < 4.5)
+        || (kind > 5.5 && kind < 6.5)
+        || (kind > 9.5 && kind < 10.5)
+        || (kind > 11.5 && kind < 12.5);
     if (is_strand) {
         let p0 = inst.pos_aux.xy;
         let p1 = inst.pos_aux.zw;
@@ -1269,7 +1319,8 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
         let dir = d / len;
         let perp = vec2<f32>(-dir.y, dir.x);
         let c_scale = max(uniforms.creature_scale, 0.25);
-        let half_w = select(5.5 * (1.0 - life * 0.45), 7.8 * (1.0 - life * 0.28), kind > 5.5) * c_scale;
+        let is_wide_strand = (kind > 5.5 && kind < 6.5) || (kind > 9.5 && kind < 10.5) || (kind > 11.5 && kind < 12.5);
+        let half_w = select(5.5 * (1.0 - life * 0.45), 7.2 * (1.0 - life * 0.24), is_wide_strand) * c_scale;
         let wp = mid + dir * (q.x * (len * 0.58 + 3.0 * c_scale)) + perp * (q.y * half_w);
         out.pos = vec4<f32>(world_to_screen(wp, ascale), 0.0, 1.0);
         out.seed = fract(p0.x * 0.037 + p0.y * 0.071 + p1.x * 0.019);
@@ -1312,6 +1363,46 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
     let kind = in.kind;
     let base_col = in.base_col;
     let seed = in.seed;
+
+    // 10 = Bioluminescent courtship filament (pearl-rose spiraling beads)
+    if (kind > 9.5 && kind < 10.5) {
+        let u = in.uv.x * 0.5 + 0.5;
+        let env_x = smoothstep(0.0, 0.14, u) * smoothstep(1.0, 0.86, u);
+        let wave = sin(u * 9.42478 + life * 8.0 + seed * 6.28) * 0.28 * sin(u * 3.14159265);
+        let d1 = abs(in.uv.y - wave);
+        let d2 = abs(in.uv.y + wave);
+        let strand = (exp(-d1 * d1 * 18.0) + exp(-d2 * d2 * 18.0)) * env_x * 0.45;
+        let pearl = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.88));
+        let gold = srgb_to_linear(vec3<f32>(1.00, 0.92, 0.74));
+        let col = mix(pearl, gold, 0.35 + 0.35 * sin(u * 6.28 - life * 5.0));
+        let a = clamp(strand * fade * 1.15, 0.0, 0.82);
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(col * a * 1.18, a);
+    }
+
+    // 12 = Mutualistic golden-teal symbiosis bridge (bidirectional energy pearls)
+    if (kind > 11.5 && kind < 12.5) {
+        let u = in.uv.x * 0.5 + 0.5;
+        let env_x = smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.88, u);
+        let thread = exp(-in.uv.y * in.uv.y * 16.0) * env_x * 0.36;
+        var beads = 0.0;
+        for (var k = 0; k < 4; k++) {
+            let kf = f32(k);
+            let dir_u = select(fract(kf * 0.25 + life * 1.2 + seed), 1.0 - fract(kf * 0.25 + life * 1.2 + seed), (k & 1) == 1);
+            let bd = length(vec2<f32>((u - dir_u) * 3.8, in.uv.y));
+            beads += smoothstep(0.24, 0.04, bd) * env_x;
+        }
+        let teal = srgb_to_linear(vec3<f32>(0.32, 0.96, 0.84));
+        let warm = srgb_to_linear(vec3<f32>(1.00, 0.88, 0.50));
+        let col = mix(teal, warm, smoothstep(0.2, 0.9, beads));
+        let a = clamp((thread + beads * 0.65) * fade, 0.0, 0.86);
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(col * a * 1.12, a);
+    }
 
     // 4 = Mitotic division tether filament
     if (kind > 3.5 && kind < 4.5) {
@@ -1393,6 +1484,43 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         }
         let rgb = (shear_col * mist + base_col * droplets * 0.80 + bright * cores * 0.84) * fade;
         return vec4<f32>(rgb, a);
+    }
+
+    // 11 = Territorial threat standoff directional ripple (soft feathered arc)
+    if (kind > 10.5 && kind < 11.5) {
+        let ang = atan2(p.y, p.x);
+        let warp = (fbm2(vec2<f32>(cos(ang), sin(ang)) * 3.0 + vec2<f32>(seed * 0.5, life * 1.2)) - 0.5) * 0.05;
+        let arc_mask = smoothstep(-0.15, 0.55, p.x / max(r, 0.001));
+        let ring = exp(-pow((r - (0.36 + 0.50 * in.life_pow + warp)) * 18.0, 2.0)) * arc_mask;
+        let terr_col = mix(base_col, srgb_to_linear(vec3<f32>(1.00, 0.64, 0.22)), 0.56);
+        let a = ring * fade * 0.48;
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(terr_col * a * 1.05, clamp(a, 0.0, 0.65));
+    }
+
+    // 9 = Parasitic spore / contagion puff (pale olive-violet micro-spores)
+    if (kind > 8.5 && kind < 9.5) {
+        let olive = srgb_to_linear(vec3<f32>(0.58, 0.76, 0.20));
+        let plum = srgb_to_linear(vec3<f32>(0.68, 0.30, 0.78));
+        let n = fbm2(p * 4.2 + vec2<f32>(seed * 1.4 + life * 1.1, -seed * 0.8 + life * 0.9));
+        let mist = exp(-r * r * 3.8) * n * fade * 0.46;
+        var spores = 0.0;
+        for (var i = 0; i < 7; i++) {
+            let fi = f32(i);
+            let h1 = hash21(vec2<f32>(fi * 3.7 + seed, 13.1));
+            let s_ang = fi * 0.8976 + (h1 - 0.5) * 0.5;
+            let s_dist = 0.14 + (0.32 + 0.50 * h1) * in.life_pow;
+            let d = length(p - vec2<f32>(cos(s_ang), sin(s_ang)) * s_dist);
+            spores += smoothstep(0.085, 0.015, d);
+        }
+        let col = mix(olive, plum, smoothstep(0.32, 0.74, n + r * 0.20));
+        let a = clamp((mist + spores * 0.62) * fade, 0.0, 0.82);
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(col * a * 1.05, a);
     }
 
     // 8 = Aposematic venom discharge: curling acid-chartreuse & electric-violet sting plume

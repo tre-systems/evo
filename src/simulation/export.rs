@@ -9,12 +9,12 @@ use crate::simulation::organism::{
 };
 use crate::simulation::Simulation;
 
-pub const FLOATS_PER_CELL: usize = 24;
+pub const FLOATS_PER_CELL: usize = 28;
 pub const FLOATS_PER_BOND: usize = 12;
 pub const FLOATS_PER_ROCK: usize = 4;
 pub const FLOATS_PER_NUTRIENT: usize = 4;
 pub const FLOATS_PER_EFFECT: usize = 8;
-pub const AUDIO_FEATURE_COUNT: usize = 29;
+pub const AUDIO_FEATURE_COUNT: usize = 35;
 
 impl Simulation {
     /// Write packed linear-light cell (20 floats) and bond (12 floats) GPU buffers
@@ -122,6 +122,10 @@ impl Simulation {
                     org.genome.camouflage,
                     org.genome.toxin_resist,
                     0.0,
+                    org.infection,
+                    org.mating_display,
+                    org.territory_intensity,
+                    org.symbiosis_link,
                 ]);
             }
         }
@@ -152,6 +156,10 @@ impl Simulation {
                 1.0 + fade,
                 d.toxin,
                 d.camouflage,
+                0.0,
+                0.0,
+                d.infection,
+                0.0,
                 0.0,
                 0.0,
             ]);
@@ -319,6 +327,10 @@ impl Simulation {
                     camouflage: org.genome.camouflage,
                     toxin_resist: org.genome.toxin_resist,
                     _traits_pad: 0.0,
+                    infection: org.infection,
+                    mating_display: org.mating_display,
+                    territory_intensity: org.territory_intensity,
+                    symbiosis_link: org.symbiosis_link,
                 });
             }
         }
@@ -350,6 +362,10 @@ impl Simulation {
                 camouflage: d.camouflage,
                 toxin_resist: 0.0,
                 _traits_pad: 0.0,
+                infection: d.infection,
+                mating_display: 0.0,
+                territory_intensity: 0.0,
+                symbiosis_link: 0.0,
             });
         }
 
@@ -455,6 +471,21 @@ impl Simulation {
             toxin: org.genome.toxin,
             toxin_resist: org.genome.toxin_resist,
             camouflage: org.genome.camouflage,
+            immunity: org.genome.immunity,
+            lifespan_gene: org.genome.lifespan_gene,
+            sexual_affinity: org.genome.sexual_affinity,
+            display_trait: org.genome.display_trait,
+            aggression: org.genome.aggression,
+            symbiosis: org.genome.symbiosis,
+            infection: org.infection,
+            infection_strain: org.infection_strain,
+            mating_display: org.mating_display,
+            mate_partner_id: org.mate_partner_id,
+            territory_intensity: org.territory_intensity,
+            home_x: org.home_x,
+            home_y: org.home_y,
+            symbiont_id: org.symbiont_id,
+            symbiosis_link: org.symbiosis_link,
             sense_range: org.body.sense_range,
             offspring_count: org.offspring_count,
             kills: org.kills,
@@ -483,22 +514,42 @@ impl Simulation {
 
     pub fn evolution_payload(&self) -> EvolutionPayload {
         if self.organisms.is_empty() {
-            return self.clades.payload(0.0, 0.0, 0.0);
+            return self.clades.payload(0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0);
         }
         let mut hunt_sum = 0.0f32;
         let mut pred_count = 0usize;
         let mut pred_hunt_sum = 0.0f32;
+        let mut producer_count = 0usize;
+        let mut grazer_count = 0usize;
+        let mut symbiont_links = 0u32;
+        let mut mating_links = 0u32;
+        let mut infected_count = 0u32;
         for o in &self.organisms {
             let h = o.hunting_score();
             hunt_sum += h;
             if o.body.jaw_count > 0 {
                 pred_count += 1;
                 pred_hunt_sum += h;
+            } else if o.photo_energy_gained >= o.forage_energy_gained && o.body.photo_count > 0 {
+                producer_count += 1;
+            } else {
+                grazer_count += 1;
+            }
+            if o.symbiont_id != 0 {
+                symbiont_links += 1;
+            }
+            if o.mate_partner_id != 0 {
+                mating_links += 1;
+            }
+            if o.infection > 0.08 {
+                infected_count += 1;
             }
         }
         let total = self.organisms.len() as f32;
         let mean_hunting_score = hunt_sum / total;
         let predator_share = pred_count as f32 / total;
+        let producer_share = producer_count as f32 / total;
+        let grazer_share = grazer_count as f32 / total;
         let mean_predator_hunting_score = if pred_count > 0 {
             pred_hunt_sum / pred_count as f32
         } else {
@@ -508,6 +559,11 @@ impl Simulation {
             mean_hunting_score,
             predator_share,
             mean_predator_hunting_score,
+            producer_share,
+            grazer_share,
+            symbiont_links / 2,
+            mating_links / 2,
+            infected_count,
         )
     }
 
@@ -557,7 +613,10 @@ impl Simulation {
     /// `[20]` division_intensity, `[21]` lysis_intensity, `[22]` deflect_intensity,
     /// `[23]` avg_depth (`0.0` surface → `1.0` benthic), `[24]` solar_level (`0.0..1.0`),
     /// `[25]` mutagen_level (`0.0..1.0`), `[26]` mean_toxin (`0.0..1.0`),
-    /// `[27]` mean_camo (`0.0..1.0`), `[28]` venom_intensity (`0.0..1.0`).
+    /// `[27]` mean_camo (`0.0..1.0`), `[28]` venom_intensity (`0.0..1.0`),
+    /// `[29]` infected_share (`0.0..1.0`), `[30]` mating_intensity (`0.0..1.0`),
+    /// `[31]` symbiont_share (`0.0..1.0`), `[32]` territory_intensity (`0.0..1.0`),
+    /// `[33]` spore_intensity (`0.0..1.0`), `[34]` mean_immunity (`0.0..1.0`).
     pub fn audio_features(&mut self) -> Vec<f32> {
         let mut out = vec![0.0f32; AUDIO_FEATURE_COUNT];
         let pop = self.organisms.len();
@@ -569,6 +628,9 @@ impl Simulation {
         out[24] = self.solar_level();
         out[25] = self.mutagen_level();
         out[28] = (self.recent_venom as f32 / 3.0).clamp(0.0, 1.0);
+        out[30] = (self.recent_matings as f32 / 3.0).clamp(0.0, 1.0);
+        out[32] = (self.recent_displays as f32 / 4.0).clamp(0.0, 1.0);
+        out[33] = (self.recent_spores as f32 / 3.0).clamp(0.0, 1.0);
 
         if pop == 0 {
             self.recent_bites = 0;
@@ -576,6 +638,9 @@ impl Simulation {
             self.recent_lysis = 0;
             self.recent_deflect = 0;
             self.recent_venom = 0;
+            self.recent_matings = 0;
+            self.recent_displays = 0;
+            self.recent_spores = 0;
             self.recent_event_pan = 0.0;
             self.has_recent_event = false;
             out[18] = 0.0;
@@ -596,6 +661,9 @@ impl Simulation {
         let mut depth_sum = 0.0f32;
         let mut tox_sum = 0.0f32;
         let mut camo_sum = 0.0f32;
+        let mut inf_cnt = 0.0f32;
+        let mut sym_cnt = 0.0f32;
+        let mut imm_sum = 0.0f32;
 
         for o in &self.organisms {
             health_sum += (o.energy / o.body.max_energy.max(1.0)).clamp(0.0, 1.0);
@@ -612,6 +680,13 @@ impl Simulation {
             depth_sum += ((o.y / half) * 0.5 + 0.5).clamp(0.0, 1.0);
             tox_sum += o.genome.toxin.clamp(0.0, 1.0);
             camo_sum += o.genome.camouflage.clamp(0.0, 1.0);
+            if o.infection > 0.08 {
+                inf_cnt += 1.0;
+            }
+            if o.symbiont_id != 0 {
+                sym_cnt += 1.0;
+            }
+            imm_sum += o.genome.immunity.clamp(0.0, 1.0);
         }
 
         let inv = 1.0 / pop as f32;
@@ -645,12 +720,18 @@ impl Simulation {
         out[23] = (depth_sum * inv).clamp(0.0, 1.0);
         out[26] = (tox_sum * inv).clamp(0.0, 1.0);
         out[27] = (camo_sum * inv).clamp(0.0, 1.0);
+        out[29] = (inf_cnt * inv).clamp(0.0, 1.0);
+        out[31] = (sym_cnt * inv).clamp(0.0, 1.0);
+        out[34] = (imm_sum * inv).clamp(0.0, 1.0);
 
         self.recent_bites = 0;
         self.recent_divisions = 0;
         self.recent_lysis = 0;
         self.recent_deflect = 0;
         self.recent_venom = 0;
+        self.recent_matings = 0;
+        self.recent_displays = 0;
+        self.recent_spores = 0;
         self.recent_event_pan = 0.0;
         self.has_recent_event = false;
         out

@@ -3,6 +3,7 @@
 
 use crate::genes::CellType;
 use crate::habitat::{Habitat, NutrientKind, RockObstacle};
+use crate::simulation::ecology::contact_transmission;
 use crate::simulation::organism::{deterministic_unit_vec, org_seed, DebrisCell, GrappleState};
 use crate::simulation::rng::FastRng;
 use crate::simulation::{Organism, Simulation, BIRTH_ANIM_TICKS};
@@ -65,6 +66,7 @@ fn make_debris_cell(
         max_age: rng.random_range(50..96),
         toxin: org.genome.toxin,
         camouflage: org.genome.camouflage,
+        infection: org.infection,
     }
 }
 
@@ -615,6 +617,29 @@ impl Simulation {
                     self.organisms[i].vy -= py * share_i * 0.18;
                     self.organisms[j].vx += px * share_j * 0.18;
                     self.organisms[j].vy += py * share_j * 0.18;
+
+                    // Direct contact pathogen transmission (higher between genetically similar hosts).
+                    if self.organisms[i].infection > 0.14 || self.organisms[j].infection > 0.14 {
+                        let dist = *cached_dist.get_or_insert_with(|| {
+                            self.organisms[i].genome.evolutionary_distance_with_bodies(
+                                &self.organisms[i].body,
+                                &self.organisms[j].genome,
+                                &self.organisms[j].body,
+                            )
+                        });
+                        let inf_i = self.organisms[i].infection;
+                        let str_i = self.organisms[i].infection_strain;
+                        let inf_j = self.organisms[j].infection;
+                        let str_j = self.organisms[j].infection_strain;
+                        if inf_i > 0.14 {
+                            let r1 = tick_rng.random::<f32>();
+                            contact_transmission(inf_i, str_i, &mut self.organisms[j], dist, r1);
+                        }
+                        if inf_j > 0.14 {
+                            let r2 = tick_rng.random::<f32>();
+                            contact_transmission(inf_j, str_j, &mut self.organisms[i], dist, r2);
+                        }
+                    }
                 }
             }
         }
@@ -646,8 +671,27 @@ impl Simulation {
             }
             self.organisms[ev.attacker].energy -= BITE_ENERGY_COST;
 
-            let stolen = ev.dmg.min(self.organisms[ev.victim].energy.max(0.0));
+            let sym_shield = if self.organisms[ev.victim].symbiont_id != 0 {
+                0.84
+            } else {
+                1.0
+            };
+            let scaled_dmg = ev.dmg * sym_shield;
+            let stolen = scaled_dmg.min(self.organisms[ev.victim].energy.max(0.0));
             self.organisms[ev.victim].energy -= stolen;
+            // Predation vector transmission: biting an infected host risks pathogen transfer.
+            let vic_inf = self.organisms[ev.victim].infection;
+            let vic_strain = self.organisms[ev.victim].infection_strain;
+            if vic_inf > 0.12 && !ev.blocked {
+                let r_vec = tick_rng.random::<f32>();
+                contact_transmission(
+                    vic_inf,
+                    vic_strain,
+                    &mut self.organisms[ev.attacker],
+                    0.22,
+                    r_vec,
+                );
+            }
             let vic_toxin = self.organisms[ev.victim].genome.toxin.clamp(0.0, 1.0);
             let att_resist = self.organisms[ev.attacker]
                 .genome
@@ -774,6 +818,10 @@ impl Simulation {
                 }
                 self.habitat.deposit_alarm_plume(vx, vy, 1.4);
                 self.add_effect(vx, vy, lysis_r, impact_ang, 40, 7.0, victim_hue);
+                if self.organisms[ev.victim].infection > 0.18 {
+                    self.add_effect(vx, vy, lysis_r * 0.85, impact_ang, 34, 9.0, 0.28);
+                    self.recent_spores = self.recent_spores.saturating_add(1);
+                }
             } else if ev.blocked {
                 self.recent_deflect += 1;
                 self.organisms[ev.attacker].grapple = None;

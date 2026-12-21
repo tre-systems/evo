@@ -493,6 +493,9 @@ export class AudioEngine {
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
     this.lastVenomCueTime = -10;
+    this.lastMatingCueTime = -10;
+    this.lastTerritoryCueTime = -10;
+    this.lastSporeCueTime = -10;
     this.lastBubbleCueTime = -10;
 
     this.lastFeatures = {
@@ -1081,6 +1084,9 @@ export class AudioEngine {
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
     this.lastVenomCueTime = -10;
+    this.lastMatingCueTime = -10;
+    this.lastTerritoryCueTime = -10;
+    this.lastSporeCueTime = -10;
     this.lastBubbleCueTime = -10;
 
     // Fade out any ringing voices cleanly without cutting or leaking nodes
@@ -1176,6 +1182,7 @@ export class AudioEngine {
     const zoomNorm = clamp((Math.log2(this.zoom) + 2) / 5, 0, 1);
     const hasExt = features.length >= 26;
     const hasTraits = features.length >= 29;
+    const hasEcology = features.length >= 35;
     const rawPan = Number.isFinite(features[18]) ? features[18] : 0;
     const camPan = this.worldToPan(rawPan * this.halfWorld);
 
@@ -1203,6 +1210,12 @@ export class AudioEngine {
       toxin: hasTraits ? clamp01(features[26]) : 0.0,
       camo: hasTraits ? clamp01(features[27]) : 0.0,
       venom: hasTraits ? clamp01(features[28]) : 0.0,
+      infected: hasEcology ? clamp01(features[29]) : 0.0,
+      mating: hasEcology ? clamp01(features[30]) : 0.0,
+      symbiont: hasEcology ? clamp01(features[31]) : 0.0,
+      territory: hasEcology ? clamp01(features[32]) : 0.0,
+      spore: hasEcology ? clamp01(features[33]) : 0.0,
+      immunity: hasEcology ? clamp01(features[34]) : 0.0,
       zoom: zoomNorm,
       paused,
       rateScale: effRate,
@@ -1245,8 +1258,8 @@ export class AudioEngine {
     const lydianMix = cross >= 1 ? 0.0 : Math.cos(angle);
     const dorianMix = cross <= 0 ? 0.0 : Math.sin(angle);
 
-    // 1. Update 6 lineage pad voices + subtle drift restlessness under mutagen_level
-    const driftCents = 3.8 + f.mutagen * 11.0;
+    // 1. Update 6 lineage pad voices + subtle drift restlessness under mutagen or infection
+    const driftCents = 3.8 + f.mutagen * 11.0 + f.infected * 6.5;
     for (let i = 0; i < this.padDriftDepths.length; i++) {
       this.padDriftDepths[i].gain.setTargetAtTime(driftCents, t, 0.7);
     }
@@ -1292,7 +1305,7 @@ export class AudioEngine {
     this.masterLp.frequency.setTargetAtTime(masterCut, t, dipCurve > 0 ? 0.24 : 0.6);
 
     // 2. Chebyshev T2 octave shimmer blooms with sunlight, photosynthesis & complexity
-    const shimmer = alive * calm * (0.012 + f.photo * 0.040 + f.complexity * 0.036 + f.mutagen * 0.025 + f.toxin * 0.014)
+    const shimmer = alive * calm * (0.012 + f.photo * 0.040 + f.complexity * 0.036 + f.mutagen * 0.025 + f.toxin * 0.014 + f.symbiont * 0.022)
       * (0.35 + f.solar * 0.65)
       * (1 - dorianWeight * 0.52)
       * h.shimmerMul;
@@ -1335,6 +1348,25 @@ export class AudioEngine {
       if (f.venom > 0.14 && t - this.lastVenomCueTime > 0.9 * burstSlow) {
         this.lastVenomCueTime = t;
         this.triggerVenomSting(t + 0.01, f.venom, f.pan, burstAtten);
+      }
+
+      if (f.mating > 0.16 && t - this.lastMatingCueTime > 1.3 * burstSlow) {
+        this.lastMatingCueTime = t;
+        const base = scaleMidi(this.currentScale, 62 + this.getRootOffset(), Math.floor(Math.random() * 5));
+        this.triggerNote(t + 0.01, base, 0.036 * burstAtten, 1.05, f.pan * 0.65, PROFILES.bell, 0.36, 0.56, false);
+        this.triggerNote(t + 0.065, base + 7, 0.030 * burstAtten, 1.15, clamp(f.pan * 0.65 + 0.12, -0.9, 0.9), PROFILES.bell, 0.38, 0.60, false);
+      }
+
+      if (f.territory > 0.18 && t - this.lastTerritoryCueTime > 1.5 * burstSlow) {
+        this.lastTerritoryCueTime = t;
+        const terrMidi = 38 + this.getRootOffset() + (Math.random() < 0.5 ? 0 : 7);
+        this.triggerNote(t + 0.01, terrMidi + 12, 0.032 * burstAtten, 0.42, f.pan * 0.72, PROFILES.tri, 0.22, 0.42, false);
+      }
+
+      if (f.spore > 0.18 && t - this.lastSporeCueTime > 1.6 * burstSlow) {
+        this.lastSporeCueTime = t;
+        const sporeMidi = scaleMidi(DORIAN_SCALE, 69 + this.getRootOffset(), Math.floor(Math.random() * 6));
+        this.triggerNote(t + 0.012, sporeMidi, 0.022 * burstAtten, 0.36, f.pan * 0.80, PROFILES.tri, 0.30, 0.52, false);
       }
 
       if (h.bubbleChance > 0 && alive > 0.15 && t - this.lastBubbleCueTime > 3.2 * burstSlow) {

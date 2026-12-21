@@ -26,7 +26,10 @@ The public URL is the custom domain `https://evo.tre.systems` (in the README). T
 
 ## Roadmap — simulation depth
 
-Longer-horizon mechanics, in rough order of appeal: aging and disease/parasites, mating rituals and territorial behaviour, and multi-species symbiosis / food webs. Each extends the modules in `src/simulation/` and the gene model in `src/genes/`.
+All core simulation-depth milestones (coevolutionary toxin/resistance/camouflage, aging & strain-based disease/parasites, biparental courtship rituals & territorial displays, and cross-species mutualistic symbiosis / food webs) are now implemented in `src/simulation/ecology.rs` and `src/genes/`. Longer-horizon ideas to revisit if wanted:
+
+- **Environmental niches & seasonal currents** — dynamic temperature/salinity bands and periodic reef storms.
+- **Parental care / colonial filaments** — persistent multi-organism colonies or temporary yolk-sac provisioning.
 
 ## Definition of Done
 

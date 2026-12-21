@@ -36,7 +36,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/css/article.css?v=319e58b-1797863156" />
+    <link rel="stylesheet" href="/css/article.css?v=44ce2d7-1797873364" />
     <style>
       .diagram {
         margin: 26px 0;
@@ -144,12 +144,12 @@
 
     <main class="content">
       <section>
-        <h2><span class="num">01</span>29-float telemetry polled every 160 ms</h2>
+        <h2><span class="num">01</span>35-float telemetry polled every 160 ms</h2>
         <p>
           Every <code>160 ms</code> (~6.25 times per second),
           <a href="https://github.com/tre-systems/evo/blob/main/web/js/app.js" target="_blank" rel="noopener noreferrer"><code>web/js/app.js</code></a>
-          calls <code>WebSimulation::audio_features()</code> and passes the 29-float vector (backward-compatible with
-          legacy 20- and 26-float callers) into
+          calls <code>WebSimulation::audio_features()</code> and passes the 35-float vector (backward-compatible with
+          legacy 20-, 26-, and 29-float callers) into
           <a href="https://github.com/tre-systems/evo/blob/main/web/js/audio.js" target="_blank" rel="noopener noreferrer"><code>web/js/audio.js</code></a>.
           <code>AudioEngine</code> is allocated lazily on the first enable/unmute action so the <code>AudioContext</code>,
           6.0 s hall impulse response, and brown-noise buffers consume zero memory while muted. Event intensities and
@@ -159,7 +159,7 @@
         <p class="swipe-hint" aria-hidden="true">Swipe table &rarr;</p>
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="telemetry-table-caption">
           <table class="spec">
-            <caption id="telemetry-table-caption" class="sr-only">29-float audio telemetry indices, signals, and musical roles</caption>
+            <caption id="telemetry-table-caption" class="sr-only">35-float audio telemetry indices, signals, and musical roles</caption>
             <thead>
               <tr>
                 <th>Indices</th>
@@ -207,6 +207,11 @@
                 <td class="idx">[26..28]</td>
                 <td>Mean toxin, mean camouflage, venom recoil intensity</td>
                 <td>Sharpens shimmer subtly with toxin, gently veils master LP with camouflage, triggers glassy FM recoil stings on venom discharge</td>
+              </tr>
+              <tr>
+                <td class="idx">[29..34]</td>
+                <td>Infected share, mating intensity, symbiont share, territorial displays, spore bursts, mean immunity</td>
+                <td>Widens subtle pitch drift under infection, enriches shimmer with symbiosis, triggers pearlescent courtship fifths, muted territorial pulses, and delicate spore pops</td>
               </tr>
             </tbody>
           </table>

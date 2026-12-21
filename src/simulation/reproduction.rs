@@ -62,7 +62,13 @@ impl Simulation {
                 && org.energy >= org.body.repro_cost + p_res + c_res
                 && org.energy >= org.body.max_energy * 0.56
             {
-                self.repro_order_buf.push(idx);
+                // Allow organisms actively courting a mate to complete the ritual before asexual fallback.
+                let waiting_for_mate = org.mate_partner_id != 0
+                    && org.genome.sexual_affinity > 0.35
+                    && org.energy < org.body.max_energy * 0.82;
+                if !waiting_for_mate {
+                    self.repro_order_buf.push(idx);
+                }
             }
         }
         self.repro_order_buf.shuffle(tick_rng);
@@ -253,6 +259,18 @@ impl Simulation {
                     7.0,
                     dead.genome.hue,
                 );
+                if dead.infection > 0.18 {
+                    self.add_effect(
+                        dead.x,
+                        dead.y,
+                        dead.body.bounding_radius * 1.9,
+                        tick_rng.random_range(0.0..TAU),
+                        34,
+                        9.0,
+                        0.28,
+                    );
+                    self.recent_spores = self.recent_spores.saturating_add(1);
+                }
                 let biomass =
                     (dead.body.repro_cost * 0.52 + dead.energy.max(0.0) * 0.52).clamp(12.0, 120.0);
                 self.habitat

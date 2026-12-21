@@ -86,6 +86,18 @@ pub struct EvolutionSnapshot {
     pub mean_resist: f32,
     #[serde(default)]
     pub mean_camo: f32,
+    #[serde(default)]
+    pub mean_immunity: f32,
+    #[serde(default)]
+    pub mean_display: f32,
+    #[serde(default)]
+    pub mean_aggression: f32,
+    #[serde(default)]
+    pub mean_symbiosis: f32,
+    #[serde(default)]
+    pub infected_share: f32,
+    #[serde(default)]
+    pub symbiont_share: f32,
     pub mean_synapses: f32,
     pub clades: Vec<CladeShare>,
 }
@@ -107,6 +119,16 @@ pub struct EvolutionPayload {
     pub predator_share: f32,
     /// Mean predation trophic fraction (`[0.0, 1.0]`) among jawed organisms (`0.0` if none).
     pub mean_predator_hunting_score: f32,
+    /// Fraction of living organisms deriving dominant energy from photosynthesis (`[0.0, 1.0]`).
+    pub producer_share: f32,
+    /// Fraction of living organisms acting mainly as nutrient/mineral grazers (`[0.0, 1.0]`).
+    pub grazer_share: f32,
+    /// Active cross-species mutualistic symbiont pairs.
+    pub symbiont_pairs: u32,
+    /// Active courting mate pairs.
+    pub active_matings: u32,
+    /// Live infected organism count (`infection > 0.08`).
+    pub infected_count: u32,
 }
 
 /// Input sample passed from [`super::Simulation`] when recording a telemetry slice.
@@ -122,6 +144,8 @@ pub struct OrganismSample<'a> {
     pub jaw_count: u8,
     pub armor_count: u8,
     pub is_ancestor: bool,
+    pub infection: f32,
+    pub has_symbiont: bool,
 }
 
 /// Deterministic phylogenetic clade & fossil registry.
@@ -516,6 +540,12 @@ impl CladeRegistry {
             mean_toxin: samples.iter().map(|s| s.genome.toxin).sum::<f32>() * inv,
             mean_resist: samples.iter().map(|s| s.genome.toxin_resist).sum::<f32>() * inv,
             mean_camo: samples.iter().map(|s| s.genome.camouflage).sum::<f32>() * inv,
+            mean_immunity: samples.iter().map(|s| s.genome.immunity).sum::<f32>() * inv,
+            mean_display: samples.iter().map(|s| s.genome.display_trait).sum::<f32>() * inv,
+            mean_aggression: samples.iter().map(|s| s.genome.aggression).sum::<f32>() * inv,
+            mean_symbiosis: samples.iter().map(|s| s.genome.symbiosis).sum::<f32>() * inv,
+            infected_share: samples.iter().filter(|s| s.infection > 0.08).count() as f32 * inv,
+            symbiont_share: samples.iter().filter(|s| s.has_symbiont).count() as f32 * inv,
             mean_synapses: syn_sum as f32 * inv,
             clades,
         });
@@ -545,11 +575,17 @@ impl CladeRegistry {
         self.history.back()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn payload(
         &self,
         mean_hunting_score: f32,
         predator_share: f32,
         mean_predator_hunting_score: f32,
+        producer_share: f32,
+        grazer_share: f32,
+        symbiont_pairs: u32,
+        active_matings: u32,
+        infected_count: u32,
     ) -> EvolutionPayload {
         let total_live: u32 = self.live_counts.values().copied().sum();
         let shannon_diversity = if total_live == 0 {
@@ -575,6 +611,11 @@ impl CladeRegistry {
             mean_hunting_score: mean_hunting_score.clamp(0.0, 1.0),
             predator_share: predator_share.clamp(0.0, 1.0),
             mean_predator_hunting_score: mean_predator_hunting_score.clamp(0.0, 1.0),
+            producer_share: producer_share.clamp(0.0, 1.0),
+            grazer_share: grazer_share.clamp(0.0, 1.0),
+            symbiont_pairs,
+            active_matings,
+            infected_count,
         }
     }
 

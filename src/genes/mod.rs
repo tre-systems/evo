@@ -569,6 +569,46 @@ impl BodyPlan {
     pub fn morphological_distance(&self, other: &Self) -> f32 {
         self.express().morphological_distance(&other.express())
     }
+
+    /// Recombine two parental body plans while preserving valid developmental tree indices.
+    pub fn crossover(&self, other: &Self, rng: &mut impl Rng) -> Self {
+        let pick_a = rng.random_bool(0.5);
+        let (base, donor) = if pick_a { (self, other) } else { (other, self) };
+        let blend = rng.random_range(0.35..0.65);
+        let core_radius =
+            (self.core_radius * blend + other.core_radius * (1.0 - blend)).clamp(4.4, 8.2);
+        let mut modules = base.modules.clone();
+        // Splice compatible same-slot traits (or append a safe trailing organ) from donor.
+        for (i, dm) in donor.modules.iter().enumerate() {
+            if i < modules.len() {
+                if rng.random_bool(0.38) {
+                    let parent = modules[i].parent;
+                    modules[i] = CellModule {
+                        parent,
+                        angle: dm.angle,
+                        radius: dm.radius,
+                        cell_type: dm.cell_type,
+                        mirror: dm.mirror,
+                        phase: dm.phase,
+                    };
+                }
+            } else if modules.len() < MAX_MODULES && rng.random_bool(0.35) {
+                let safe_parent = dm.parent.min(modules.len() as u8);
+                modules.push(CellModule {
+                    parent: safe_parent,
+                    angle: dm.angle,
+                    radius: dm.radius,
+                    cell_type: dm.cell_type,
+                    mirror: dm.mirror,
+                    phase: dm.phase,
+                });
+            }
+        }
+        Self {
+            core_radius,
+            modules,
+        }
+    }
 }
 
 impl ExpressedBody {
@@ -585,6 +625,25 @@ impl ExpressedBody {
         let shape_diff = (self.elongation - other.elongation).abs() / 2.0;
         (count_diff * 0.35 + organ_diff * 0.50 + shape_diff * 0.15).clamp(0.0, 1.0)
     }
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+fn default_immunity() -> f32 {
+    0.08
+}
+fn default_sexual_affinity() -> f32 {
+    0.35
+}
+fn default_display_trait() -> f32 {
+    0.25
+}
+fn default_aggression() -> f32 {
+    0.30
+}
+fn default_symbiosis() -> f32 {
+    0.15
 }
 
 /// Complete heritable genome of an Evo organism: bilateral developmental body
@@ -608,6 +667,24 @@ pub struct Genome {
     /// Heritable cryptic chromatophore stealth / countershading (`[0.0, 1.0]`).
     #[serde(default)]
     pub camouflage: f32,
+    /// Heritable immune resistance & recovery rate against pathogens (`[0.0, 1.0]`).
+    #[serde(default = "default_immunity")]
+    pub immunity: f32,
+    /// Heritable somatic longevity multiplier (`[0.75, 1.45]`, traded against upkeep).
+    #[serde(default = "default_one")]
+    pub lifespan_gene: f32,
+    /// Heritable inclination toward biparental sexual courtship & recombination (`[0.0, 1.0]`).
+    #[serde(default = "default_sexual_affinity")]
+    pub sexual_affinity: f32,
+    /// Heritable bioluminescent courtship display brilliance (`[0.0, 1.0]`).
+    #[serde(default = "default_display_trait")]
+    pub display_trait: f32,
+    /// Heritable territorial defense intensity (`[0.0, 1.0]`).
+    #[serde(default = "default_aggression")]
+    pub aggression: f32,
+    /// Heritable cross-species mutualism affinity (`[0.0, 1.0]`).
+    #[serde(default = "default_symbiosis")]
+    pub symbiosis: f32,
     /// True if this organism is a reintroduced Gen-0 living ancestor.
     #[serde(default)]
     pub is_reintroduced_ancestor: bool,
@@ -625,6 +702,12 @@ impl Genome {
             toxin: rng.random_range(0.02..0.10),
             toxin_resist: rng.random_range(0.02..0.10),
             camouflage: rng.random_range(0.02..0.10),
+            immunity: rng.random_range(0.10..0.30),
+            lifespan_gene: rng.random_range(0.92..1.08),
+            sexual_affinity: rng.random_range(0.30..0.60),
+            display_trait: rng.random_range(0.18..0.42),
+            aggression: rng.random_range(0.16..0.44),
+            symbiosis: rng.random_range(0.12..0.38),
             is_reintroduced_ancestor: false,
         }
     }
@@ -650,21 +733,30 @@ impl Genome {
         let s = mutation_scale.clamp(0.25, 3.0);
         let trait_prob = (0.28 * s).min(0.80);
         let trait_step = 0.11 * s.clamp(0.4, 2.2);
-        let toxin = if rng.random::<f32>() < trait_prob {
-            (self.toxin + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
-        } else {
-            self.toxin.clamp(0.0, 1.0)
-        };
-        let toxin_resist = if rng.random::<f32>() < trait_prob {
-            (self.toxin_resist + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
-        } else {
-            self.toxin_resist.clamp(0.0, 1.0)
-        };
-        let camouflage = if rng.random::<f32>() < trait_prob {
-            (self.camouflage + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
-        } else {
-            self.camouflage.clamp(0.0, 1.0)
-        };
+        fn mutate_trait(v: f32, lo: f32, hi: f32, step: f32, prob: f32, r: &mut impl Rng) -> f32 {
+            if r.random::<f32>() < prob {
+                (v + r.random_range(-step..step)).clamp(lo, hi)
+            } else {
+                v.clamp(lo, hi)
+            }
+        }
+        let toxin = mutate_trait(self.toxin, 0.0, 1.0, trait_step, trait_prob, rng);
+        let toxin_resist = mutate_trait(self.toxin_resist, 0.0, 1.0, trait_step, trait_prob, rng);
+        let camouflage = mutate_trait(self.camouflage, 0.0, 1.0, trait_step, trait_prob, rng);
+        let immunity = mutate_trait(self.immunity, 0.0, 1.0, trait_step, trait_prob, rng);
+        let lifespan_gene = mutate_trait(
+            self.lifespan_gene,
+            0.75,
+            1.45,
+            trait_step * 0.55,
+            trait_prob,
+            rng,
+        );
+        let sexual_affinity =
+            mutate_trait(self.sexual_affinity, 0.0, 1.0, trait_step, trait_prob, rng);
+        let display_trait = mutate_trait(self.display_trait, 0.0, 1.0, trait_step, trait_prob, rng);
+        let aggression = mutate_trait(self.aggression, 0.0, 1.0, trait_step, trait_prob, rng);
+        let symbiosis = mutate_trait(self.symbiosis, 0.0, 1.0, trait_step, trait_prob, rng);
 
         (
             Self {
@@ -676,10 +768,64 @@ impl Genome {
                 toxin,
                 toxin_resist,
                 camouflage,
+                immunity,
+                lifespan_gene,
+                sexual_affinity,
+                display_trait,
+                aggression,
+                symbiosis,
                 is_reintroduced_ancestor: false,
             },
             structural,
         )
+    }
+
+    /// Biparental sexual crossover with modest Red Queen heterozygote immunity bonus
+    /// and subsequent mutation. Returns `(child_genome, had_structural_mutation)`.
+    pub fn crossover(&self, other: &Self, rng: &mut impl Rng, mutation_scale: f32) -> (Self, bool) {
+        fn mix_trait(a: f32, b: f32, r: &mut impl Rng) -> f32 {
+            let w = r.random_range(0.2..0.8);
+            a * w + b * (1.0 - w)
+        }
+        let dh = (other.hue - self.hue + 1.5).rem_euclid(1.0) - 0.5;
+        let hue = (self.hue + dh * rng.random_range(0.3..0.7)).rem_euclid(1.0);
+        // Outbreeding heterosis slightly elevates initial daughter immunity when parents differ.
+        let trait_div = ((self.immunity - other.immunity).abs()
+            + (self.toxin - other.toxin).abs()
+            + (self.camouflage - other.camouflage).abs())
+            / 3.0;
+        let heterosis = (0.04 + trait_div * 0.14).min(0.14);
+        let crossed = Self {
+            body: self.body.crossover(&other.body, rng),
+            brain: self.brain.crossover(&other.brain, rng),
+            hue,
+            neural_mutation_rate: mix_trait(
+                self.neural_mutation_rate,
+                other.neural_mutation_rate,
+                rng,
+            )
+            .clamp(0.005, 0.25),
+            offspring_share: mix_trait(self.offspring_share, other.offspring_share, rng)
+                .clamp(0.32, 0.64),
+            toxin: mix_trait(self.toxin, other.toxin, rng).clamp(0.0, 1.0),
+            toxin_resist: mix_trait(self.toxin_resist, other.toxin_resist, rng).clamp(0.0, 1.0),
+            camouflage: mix_trait(self.camouflage, other.camouflage, rng).clamp(0.0, 1.0),
+            immunity: (mix_trait(self.immunity, other.immunity, rng) + heterosis).clamp(0.0, 1.0),
+            lifespan_gene: mix_trait(self.lifespan_gene, other.lifespan_gene, rng)
+                .clamp(0.75, 1.45),
+            sexual_affinity: mix_trait(self.sexual_affinity, other.sexual_affinity, rng)
+                .clamp(0.0, 1.0),
+            display_trait: mix_trait(self.display_trait, other.display_trait, rng).clamp(0.0, 1.0),
+            aggression: mix_trait(self.aggression, other.aggression, rng).clamp(0.0, 1.0),
+            symbiosis: mix_trait(self.symbiosis, other.symbiosis, rng).clamp(0.0, 1.0),
+            is_reintroduced_ancestor: false,
+        };
+        let (mut child, mut structural) = crossed.mutate(rng, mutation_scale * 0.72);
+        if self.body.modules.len() != other.body.modules.len() {
+            structural = true;
+        }
+        child.is_reintroduced_ancestor = false;
+        (child, structural)
     }
 
     /// Combined morphological + neural evolutionary distance in `[0, 1]`.
@@ -699,11 +845,17 @@ impl Genome {
     ) -> f32 {
         let m = body.morphological_distance(other_body);
         let b = self.brain.distance(&other.brain);
-        let t = ((self.toxin - other.toxin).abs()
+        let t_def = ((self.toxin - other.toxin).abs()
             + (self.toxin_resist - other.toxin_resist).abs()
             + (self.camouflage - other.camouflage).abs())
             / 3.0;
-        (m * 0.58 + b * 0.27 + t * 0.15).clamp(0.0, 1.0)
+        let t_eco = ((self.immunity - other.immunity).abs()
+            + (self.lifespan_gene - other.lifespan_gene).abs()
+            + (self.display_trait - other.display_trait).abs()
+            + (self.aggression - other.aggression).abs()
+            + (self.symbiosis - other.symbiosis).abs())
+            / 5.0;
+        (m * 0.50 + b * 0.22 + t_def * 0.16 + t_eco * 0.12).clamp(0.0, 1.0)
     }
 
     /// Shortest circular distance on the hue wheel `[0, 1]` (`0` = identical, `1` = opposite).

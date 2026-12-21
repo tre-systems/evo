@@ -6,6 +6,7 @@
 //! (`BrainState` + `BrainGenome`) with zero hardcoded steering or AI rules.
 
 pub mod clades;
+mod ecology;
 pub mod export;
 pub mod organism;
 mod physics;
@@ -88,6 +89,9 @@ pub struct Simulation {
     recent_lysis: u32,
     recent_deflect: u32,
     recent_venom: u32,
+    recent_matings: u32,
+    recent_displays: u32,
+    recent_spores: u32,
     recent_event_pan: f32,
     has_recent_event: bool,
 
@@ -235,6 +239,9 @@ impl Simulation {
             recent_lysis: 0,
             recent_deflect: 0,
             recent_venom: 0,
+            recent_matings: 0,
+            recent_displays: 0,
+            recent_spores: 0,
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),
@@ -364,6 +371,7 @@ impl Simulation {
 
         // 2. Snapshot read-only organism summaries and evaluate sensing + CTRNN in parallel.
         self.proxies_buf.clear();
+        let habitat_ref = &self.habitat;
         for o in &self.organisms {
             self.proxies_buf.push(OrgSenseProxy {
                 id: o.id,
@@ -376,6 +384,8 @@ impl Simulation {
                 has_jaw: o.body.jaw_count > 0,
                 speed: (o.vx * o.vx + o.vy * o.vy).sqrt(),
                 camouflage: o.genome.camouflage,
+                display_trait: o.mating_display,
+                sunlight: habitat_ref.sunlight_at(o.x, o.y, flow_phase),
             });
         }
         let proxies = &self.proxies_buf;
@@ -405,7 +415,11 @@ impl Simulation {
         self.consume_nutrients();
         self.resolve_collisions_and_predation(half, wall_limit, &mut tick_rng);
 
-        // 6–8. Strict energy-conserving mitosis, carrion recycling, mode-respecting rescue inflow.
+        // 6–8. Ecology (disease/aging, territory, symbiosis, courtship mating), mitosis, carrion, rescue.
+        self.update_disease_and_aging(&mut tick_rng);
+        self.update_territory_and_home();
+        self.update_symbiosis();
+        self.update_courtship_and_mating(half, wall_limit, &mut tick_rng);
         self.run_reproduction(half, wall_limit, &mut tick_rng);
         self.reap_dead(&mut tick_rng);
         self.maybe_rescue_inflow(half);
@@ -468,6 +482,7 @@ impl Simulation {
                     max_age: rng.random_range(max_age_lo..max_age_hi),
                     toxin: dead.genome.toxin,
                     camouflage: dead.genome.camouflage,
+                    infection: dead.infection,
                 });
             }
         }
@@ -551,7 +566,10 @@ impl Simulation {
         };
 
         self.effects.retain_mut(|e| {
-            let is_tracked_link = (e.kind - 4.0).abs() < 0.01 || (e.kind - 6.0).abs() < 0.01;
+            let is_tracked_link = (e.kind - 4.0).abs() < 0.01
+                || (e.kind - 6.0).abs() < 0.01
+                || (e.kind - 10.0).abs() < 0.01
+                || (e.kind - 12.0).abs() < 0.01;
             let mut endpoint_dead = false;
             if e.src_org_id != 0 {
                 if let Some(org) = lookup(e.src_org_id) {
@@ -610,6 +628,8 @@ impl Simulation {
                 jaw_count: o.body.jaw_count,
                 armor_count: o.body.armor_count,
                 is_ancestor: o.genome.is_reintroduced_ancestor,
+                infection: o.infection,
+                has_symbiont: o.symbiont_id != 0,
             })
             .collect();
         self.clades.record_snapshot(&samples, self.step);

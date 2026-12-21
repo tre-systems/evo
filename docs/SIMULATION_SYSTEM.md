@@ -17,7 +17,7 @@ For the parallel/serial tick breakdown, see [simulation-tick.png](diagrams/simul
 
 ## Bilateral Evo-Devo Body Plans (`src/genes/mod.rs`)
 
-Each `Genome` pairs a developmental `BodyPlan` tree with a `BrainGenome`, lineage `hue` in `[0, 1)`, `neural_mutation_rate`, `offspring_share` (`[0.32, 0.64]`), and three continuous coevolutionary physiological traits (`toxin`, `toxin_resist`, `camouflage`, each initialized in `[0.02, 0.10]` and drifting in `[0, 1]`).
+Each `Genome` pairs a developmental `BodyPlan` tree with a `BrainGenome`, lineage `hue` in `[0, 1)`, `neural_mutation_rate`, `offspring_share` (`[0.32, 0.64]`), three continuous coevolutionary defense traits (`toxin`, `toxin_resist`, `camouflage`), and six ecological/life-history traits (`immunity`, `lifespan_gene` in `[0.75, 1.45]`, `sexual_affinity`, `display_trait`, `aggression`, `symbiosis`).
 
 - `BodyPlan::modules` holds up to `MAX_MODULES = 10` child `CellModule` nodes rooted at `Core` (`0`).
 - When `mirror = true` and `MIRROR_DEADZONE < angle < π - MIRROR_DEADZONE` (`MIRROR_DEADZONE = 0.22` rad), embryogenesis expresses both `+angle` (right) and `-angle` (left) cells, up to `MAX_EXPRESSED_CELLS = 16`.
@@ -80,7 +80,12 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
 
 ## Speciation, Fossils & Telemetry (`src/simulation/clades.rs`)
 
-- **Evolutionary distance:** `0.58 * morphological_distance + 0.27 * brain_distance + 0.15 * trait_distance` (mean L1 distance over `toxin`, `toxin_resist`, and `camouflage`).
+- **Evolutionary distance:** `0.50 * morphological_distance + 0.22 * brain_distance + 0.16 * defense_trait_distance + 0.12 * ecology_trait_distance`.
+- **Ecological systems (`src/simulation/ecology.rs`):**
+  - **Aging & Red Queen disease:** Three distinct pathogen strains (`1..=3`) spread via cell contact (`1.35×` faster between genetically similar kin) and predation bites. Senescence (`age > 0.62 * max_age`) reduces immune clearance while `immunity` clears load faster at quadratic upkeep cost. Opportunistic outbreaks seed low-immunity or aged hosts in populations `>= 32` every `110` ticks.
+  - **Courtship rituals & sexual crossover:** Fertile assortative conspecifics (`evo_dist <= 0.28`, `sexual_affinity >= 0.25`) display bioluminescent pearl-rose glows (`mating_display`, trading off against camouflage via the handicap principle), spiral along tracked courtship strands (`kind = 10.0`) for `16` ticks, and produce energy-conserving biparental offspring (`Genome::crossover` + heterosis immunity bonus).
+  - **Territoriality:** Well-fed aggressive organisms anchor drifting `(home_x, home_y)` zones, flare amber standoff rings (`kind = 11.0`), and apply ritualized non-lethal display pushes to intruders.
+  - **Cross-species symbiosis & food webs:** Complementary unrelated clades (`dist > 0.10`, both `symbiosis >= 0.28`) link via golden-teal bidirectional bridges (`kind = 12.0`), buffering energy at `88%` transfer efficiency, providing cleaner immunity against infection, and reducing third-party bite trauma (`0.84×`). `EvolutionPayload` exposes `producer_share`, `grazer_share`, `predator_share`, `symbiont_pairs`, `active_matings`, and `infected_count`.
 - **Branching:** A daughter founds a new clade when `dist > 0.26` (or `structural_mutation && dist > 0.20`), shifting hue by `±[0.11, 0.34]`. Clades become established at `ESTABLISHED_POP = 6`.
 - **Medoid Fossil Record:** Up to `6` fossils are retained (slot `0` pinned to the Gen-0 founder). At adaptive generation spacing (`gen_gap = 4, 8, 12, 16`), the dominant clade's **medoid** (closest organism to the clade's mean 6D organ/cell vector) is selected so fossils capture distinct evolved body plans rather than duplicates or outliers.
 - **Ecological metrics & roles:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, `mean_hunting_score`, `predator_share`, and `mean_predator_hunting_score`, alongside roles including `"Ambush Hunter"` and `"Vent Grazer"`.

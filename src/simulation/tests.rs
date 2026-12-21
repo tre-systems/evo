@@ -1212,6 +1212,8 @@ fn test_camouflage_reduces_eye_detection_and_breaks_with_motion() {
         has_jaw: false,
         speed,
         camouflage: camo,
+        display_trait: 0.0,
+        sunlight: sim.habitat.sunlight_at(92.0, 42.0, 0.0),
     };
 
     let clear = evaluate_organism(
@@ -1323,4 +1325,251 @@ fn test_snapshot_rejects_corrupt_and_version_mismatch() {
     let mut bad_cell: serde_json::Value = serde_json::from_str(&json).unwrap();
     bad_cell["organisms"][0]["cell_hp"] = serde_json::json!([]);
     assert!(Simulation::from_snapshot_json(&bad_cell.to_string()).is_err());
+}
+
+#[test]
+fn test_disease_contagion_immunity_and_aging() {
+    let mut rng = FastRng::seed_from_u64(313);
+    let mut low_g = Genome::primitive_founder(0.3, false, &mut rng);
+    low_g.immunity = 0.05;
+    let mut high_g = low_g.clone();
+    high_g.immunity = 0.95;
+
+    let mut vulnerable = Organism::spawn(1, 1, 0, 1, 0.0, 0.0, 0.0, 0.8, low_g.clone(), 0.0, 30);
+    let mut immune = Organism::spawn(2, 2, 0, 1, 0.0, 0.0, 0.0, 0.8, high_g.clone(), 0.0, 30);
+
+    // Deterministic roll 0.08 triggers transmission on low-immunity kin, blocked on high-immunity distant host.
+    assert!(ecology::contact_transmission(
+        0.8,
+        1,
+        &mut vulnerable,
+        0.05,
+        0.08
+    ));
+    assert!(!ecology::contact_transmission(
+        0.8,
+        1,
+        &mut immune,
+        0.30,
+        0.08
+    ));
+    assert!(vulnerable.infection > 0.25 && vulnerable.infection_strain == 1);
+
+    let mut sim = Simulation::new_with_config_seeded(
+        800.0,
+        SimulationConfig {
+            initial_organisms: 0,
+            rescue_floor: 0,
+            ..SimulationConfig::default()
+        },
+        77,
+    );
+    let mut young_imm = Organism::spawn(10, 1, 0, 1, 0.0, 0.0, 0.0, 0.9, high_g, 0.0, 30);
+    young_imm.infection = 0.6;
+    young_imm.infection_strain = 1;
+    let mut old_vuln = Organism::spawn(11, 2, 0, 1, 50.0, 0.0, 0.0, 0.9, low_g, 0.0, 30);
+    old_vuln.age = old_vuln.max_age;
+    old_vuln.infection = 0.6;
+    old_vuln.infection_strain = 1;
+    sim.organisms.push(young_imm);
+    sim.organisms.push(old_vuln);
+
+    let mut trng = FastRng::seed_from_u64(88);
+    for _ in 0..20 {
+        sim.update_disease_and_aging(&mut trng);
+    }
+    assert!(
+        sim.organisms[0].infection < sim.organisms[1].infection,
+        "young high-immunity host ({}) must clear infection faster than senescent low-immunity host ({})",
+        sim.organisms[0].infection,
+        sim.organisms[1].infection
+    );
+}
+
+#[test]
+fn test_courtship_mating_crossover_conserves_energy() {
+    let mut sim = Simulation::new_with_config_seeded(
+        800.0,
+        SimulationConfig {
+            initial_organisms: 0,
+            rescue_floor: 0,
+            max_population: 20,
+            ..SimulationConfig::default()
+        },
+        1234,
+    );
+    let mut rng = FastRng::seed_from_u64(1234);
+    let mut g1 = Genome::primitive_founder(0.45, false, &mut rng);
+    g1.sexual_affinity = 0.95;
+    g1.display_trait = 0.85;
+    let mut g2 = g1.clone();
+    g2.hue = 0.47;
+    g2.display_trait = 0.78;
+
+    let mut p1 = Organism::spawn(1, 1, 0, 2, 0.0, 0.0, 0.0, 0.95, g1, 0.0, 30);
+    let mut p2 = Organism::spawn(2, 1, 0, 2, 22.0, 0.0, 3.1, 0.95, g2, 0.0, 30);
+    p1.age = 120;
+    p2.age = 120;
+    p1.repro_cooldown = 0;
+    p2.repro_cooldown = 0;
+    let total_before = p1.energy + p2.energy;
+    sim.organisms.push(p1);
+    sim.organisms.push(p2);
+
+    for _ in 0..22 {
+        sim.update_courtship_and_mating(400.0, 386.0, &mut rng);
+        if sim.organisms.len() > 2 {
+            break;
+        }
+    }
+    assert_eq!(
+        sim.organisms.len(),
+        3,
+        "compatible courting pair should produce offspring via crossover"
+    );
+    let child = &sim.organisms[2];
+    let total_after =
+        sim.organisms[0].energy + sim.organisms[1].energy + child.energy + child.body.repro_cost;
+    assert!(
+        (total_after - total_before).abs() < 1e-2,
+        "sexual reproduction must strictly conserve energy: before={total_before}, after={total_after}"
+    );
+    let af = sim.audio_features();
+    assert_eq!(af.len(), AUDIO_FEATURE_COUNT);
+    assert!(
+        af[30] > 0.0,
+        "mating telemetry slot [30] must fire on courtship birth"
+    );
+}
+
+#[test]
+fn test_territorial_display_pushes_rival_away() {
+    let mut sim = Simulation::new_with_config_seeded(
+        800.0,
+        SimulationConfig {
+            initial_organisms: 0,
+            rescue_floor: 0,
+            ..SimulationConfig::default()
+        },
+        42,
+    );
+    let mut rng = FastRng::seed_from_u64(42);
+    let mut def_g = Genome::primitive_founder(0.1, false, &mut rng);
+    def_g.aggression = 0.95;
+    let mut riv_g = Genome::primitive_founder(0.6, false, &mut rng);
+    riv_g.aggression = 0.1;
+
+    let def = Organism::spawn(1, 1, 0, 1, 0.0, 0.0, 0.0, 0.9, def_g, 0.0, 30);
+    let riv = Organism::spawn(2, 2, 0, 1, 32.0, 0.0, 3.1, 0.9, riv_g, 0.0, 30);
+    sim.organisms.push(def);
+    sim.organisms.push(riv);
+
+    sim.update_territory_and_home();
+    assert!(
+        sim.organisms[0].territory_intensity > 0.0,
+        "anchored aggressive defender must flare territory_intensity"
+    );
+    assert!(
+        sim.organisms[1].vx > 0.0,
+        "rival inside home range must be pushed outward, got vx={}",
+        sim.organisms[1].vx
+    );
+}
+
+#[test]
+fn test_cross_species_symbiosis_shares_energy_and_cleans_infection() {
+    let mut sim = Simulation::new_with_config_seeded(
+        800.0,
+        SimulationConfig {
+            initial_organisms: 0,
+            rescue_floor: 0,
+            ..SimulationConfig::default()
+        },
+        99,
+    );
+    let mut rng = FastRng::seed_from_u64(99);
+    let mut photo_g = Genome::primitive_founder(0.35, false, &mut rng);
+    photo_g.symbiosis = 0.9;
+    photo_g.immunity = 0.10;
+    photo_g.body.modules.push(crate::genes::CellModule {
+        parent: 0,
+        angle: 0.5,
+        radius: 4.5,
+        cell_type: crate::genes::CellType::Photo,
+        mirror: true,
+        phase: 0.0,
+    });
+    let mut guard_g = Genome::primitive_founder(0.85, false, &mut rng);
+    guard_g.symbiosis = 0.9;
+    guard_g.immunity = 0.90;
+    guard_g.body.modules.push(crate::genes::CellModule {
+        parent: 0,
+        angle: 0.7,
+        radius: 4.5,
+        cell_type: crate::genes::CellType::Armor,
+        mirror: true,
+        phase: 0.0,
+    });
+
+    let mut photo = Organism::spawn(1, 1, 0, 2, 0.0, 0.0, 0.0, 0.90, photo_g, 0.0, 30);
+    photo.infection = 0.55;
+    photo.infection_strain = 1;
+    let guard = Organism::spawn(2, 2, 0, 2, 24.0, 0.0, 0.0, 0.30, guard_g, 0.0, 30);
+    let guard_e0 = guard.energy;
+    sim.organisms.push(photo);
+    sim.organisms.push(guard);
+
+    sim.update_symbiosis();
+    assert_eq!(sim.organisms[0].symbiont_id, 2);
+    assert_eq!(sim.organisms[1].symbiont_id, 1);
+    assert!(
+        sim.organisms[1].energy > guard_e0,
+        "well-fed phototroph must share surplus energy with partner"
+    );
+    assert!(
+        sim.organisms[0].infection < 0.55,
+        "higher-immunity symbiont must clean partner infection"
+    );
+    let payload = sim.evolution_payload();
+    assert_eq!(payload.symbiont_pairs, 1);
+}
+
+#[test]
+fn test_v1_snapshot_backcompat() {
+    let sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 55);
+    let json = sim.export_snapshot_json().unwrap();
+    let mut val: serde_json::Value = serde_json::from_str(&json).unwrap();
+    val["version"] = serde_json::json!(1);
+    for org in val["organisms"].as_array_mut().unwrap() {
+        let map = org.as_object_mut().unwrap();
+        for key in [
+            "infection",
+            "infection_strain",
+            "mating_display",
+            "mate_partner_id",
+            "mate_bond_ticks",
+            "home_x",
+            "home_y",
+            "territory_intensity",
+            "symbiont_id",
+            "symbiosis_link",
+        ] {
+            map.remove(key);
+        }
+        let g = map["genome"].as_object_mut().unwrap();
+        for key in [
+            "immunity",
+            "lifespan_gene",
+            "sexual_affinity",
+            "display_trait",
+            "aggression",
+            "symbiosis",
+        ] {
+            g.remove(key);
+        }
+    }
+    let restored =
+        Simulation::from_snapshot_json(&val.to_string()).expect("v1 snapshots must still load");
+    assert_eq!(restored.organism_count(), sim.organism_count());
+    assert!((restored.organisms()[0].genome.lifespan_gene - 1.0).abs() < 1e-6);
 }

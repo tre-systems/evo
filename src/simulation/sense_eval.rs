@@ -25,6 +25,8 @@ pub(crate) struct OrgSenseProxy {
     pub has_jaw: bool,
     pub speed: f32,
     pub camouflage: f32,
+    pub display_trait: f32,
+    pub sunlight: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -232,12 +234,13 @@ pub(crate) fn evaluate_organism(
         let uy = dy / d;
 
         let vis_w = if eye_n > 0 {
+            // Handicap principle: bright bioluminescent courtship displays erode cryptic camouflage.
             let motion_break = (other.speed / 2.8).clamp(0.0, 1.0) * 0.65;
-            let other_light = habitat
-                .sunlight_at(other.x, other.y, flow_phase)
-                .clamp(0.0, 1.0);
+            let other_light = other.sunlight.clamp(0.0, 1.0);
             let shade_bonus = 1.0 + (1.0 - other_light) * 0.30;
-            let eff_camo = (other.camouflage * (1.0 - motion_break) * shade_bonus).clamp(0.0, 0.82);
+            let display_reveal = other.display_trait.clamp(0.0, 1.0) * 0.45;
+            let eff_camo = (other.camouflage * (1.0 - motion_break) * shade_bonus - display_reveal)
+                .clamp(0.0, 0.82);
             let vis_range = range * (1.0 - eff_camo * 0.62);
             if d <= vis_range {
                 best_eye_visibility(&eyes, eye_n, other.x, other.y, habitat)
@@ -405,18 +408,29 @@ pub(crate) fn evaluate_organism(
         }
     }
     let osmosis = 0.015 * crowding_shade * config.nutrients.clamp(0.2, 2.0);
-    // Coevolutionary maintenance costs + aposematism-vs-crypsis cross-term.
+    // Coevolutionary & life-history maintenance costs + aposematism-vs-crypsis cross-term.
+    let imm = org.genome.immunity.clamp(0.0, 1.0);
+    let life_extra = (org.genome.lifespan_gene - 1.0).max(0.0);
+    let disp = org.genome.display_trait.clamp(0.0, 1.0);
+    let agg = org.genome.aggression.clamp(0.0, 1.0);
+    let sym = org.genome.symbiosis.clamp(0.0, 1.0);
     let trait_upkeep = tox * (0.026 + 0.012 * tox)
         + res * (0.020 + 0.008 * res)
         + camo * (0.022 + 0.010 * camo)
-        + (tox * camo) * 0.030;
+        + (tox * camo) * 0.030
+        + imm * imm * 0.018
+        + life_extra * 0.010
+        + disp * disp * 0.014 * (0.25 + 0.75 * org.mating_display)
+        + agg * agg * 0.010 * org.territory_intensity
+        + sym * sym * 0.004;
+    let malaise_mul = 1.0 - org.infection.clamp(0.0, 1.0) * 0.16;
     let upkeep = (org.body.base_upkeep + trait_upkeep + swim_burn) * config.metabolism;
     let energy_delta = photo_gain + osmosis - upkeep;
 
     ParallelEval {
         next_brain,
-        fx,
-        fy,
+        fx: fx * malaise_mul,
+        fy: fy * malaise_mul,
         torque,
         energy_delta,
         photo_gain,

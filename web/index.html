@@ -38,7 +38,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
     />
-    <link rel="stylesheet" href="css/style.css?v=dev" />
+    <link rel="stylesheet" href="css/style.css?v=44ce2d7-1797873364" />
   </head>
   <body class="ui-idle">
     <div id="container">
@@ -158,6 +158,7 @@
               <span id="inspect-meta" class="inspect-meta">3 cells · 1 living</span>
               <button id="inspect-parent-btn" class="parent-link" type="button" hidden></button>
             </div>
+            <div id="inspect-ecology-badges" class="inspect-ecology-badges" hidden aria-label="Live ecological states"></div>
           </div>
 
           <div class="inspect-body">
@@ -227,6 +228,36 @@
                 <div class="stat-row"><dt>Stealth</dt><dd id="inspect-camo">0%</dd></div>
                 <div class="stat-bar" aria-hidden="true">
                   <span id="inspect-camo-fill" class="stat-bar-fill fill-camo"></span>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Immune</dt><dd id="inspect-immunity">0%</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-immunity-fill" class="stat-bar-fill fill-immunity"></span>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Display</dt><dd id="inspect-display">0%</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-display-fill" class="stat-bar-fill fill-display"></span>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Aggr</dt><dd id="inspect-aggression">0%</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-aggression-fill" class="stat-bar-fill fill-aggression"></span>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Life</dt><dd id="inspect-life">1.00×</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-life-fill" class="stat-bar-fill fill-life"></span>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Symb</dt><dd id="inspect-symbiosis">0%</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-symbiosis-fill" class="stat-bar-fill fill-symbiosis"></span>
                 </div>
               </div>
             </dl>
@@ -645,9 +676,9 @@
       </main>
     </div>
 
-    <script src="js/sentry-config.js?v=dev"></script>
-    <script src="js/sentry.js?v=dev" defer></script>
-    <script type="module" src="js/app.js?v=dev"></script>
+    <script src="js/sentry-config.js?v=44ce2d7-1797873364"></script>
+    <script src="js/sentry.js?v=44ce2d7-1797873364" defer></script>
+    <script type="module" src="js/app.js?v=44ce2d7-1797873364"></script>
     <script>
       if (location.hostname.endsWith("tre.systems")) {
         const beacon = document.createElement("script");
