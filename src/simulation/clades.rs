@@ -31,6 +31,12 @@ pub struct FossilEntry {
     pub hue: f32,
     pub cell_count: u8,
     pub role: String,
+    #[serde(default)]
+    pub toxin: f32,
+    #[serde(default)]
+    pub toxin_resist: f32,
+    #[serde(default)]
+    pub camouflage: f32,
     pub bounding_radius: f32,
     pub cells: Vec<FossilCell>,
     pub bonds: Vec<(u8, u8)>,
@@ -74,6 +80,12 @@ pub struct EvolutionSnapshot {
     pub eye_share: f32,
     pub jaw_share: f32,
     pub armor_share: f32,
+    #[serde(default)]
+    pub mean_toxin: f32,
+    #[serde(default)]
+    pub mean_resist: f32,
+    #[serde(default)]
+    pub mean_camo: f32,
     pub mean_synapses: f32,
     pub clades: Vec<CladeShare>,
 }
@@ -501,6 +513,9 @@ impl CladeRegistry {
             eye_share: eye_sum as f32 / organ_total,
             jaw_share: jaw_sum as f32 / organ_total,
             armor_share: armor_sum as f32 / organ_total,
+            mean_toxin: samples.iter().map(|s| s.genome.toxin).sum::<f32>() * inv,
+            mean_resist: samples.iter().map(|s| s.genome.toxin_resist).sum::<f32>() * inv,
+            mean_camo: samples.iter().map(|s| s.genome.camouflage).sum::<f32>() * inv,
             mean_synapses: syn_sum as f32 * inv,
             clades,
         });
@@ -685,6 +700,9 @@ fn build_fossil_entry(
         hue: genome.hue,
         cell_count: body.cells.len() as u8,
         role: role.to_string(),
+        toxin: genome.toxin,
+        toxin_resist: genome.toxin_resist,
+        camouflage: genome.camouflage,
         bounding_radius: body.bounding_radius,
         cells,
         bonds: body.bonds.clone(),

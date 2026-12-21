@@ -86,6 +86,7 @@ pub struct Simulation {
     recent_divisions: u32,
     recent_lysis: u32,
     recent_deflect: u32,
+    recent_venom: u32,
     recent_event_pan: f32,
     has_recent_event: bool,
 
@@ -232,6 +233,7 @@ impl Simulation {
             recent_divisions: 0,
             recent_lysis: 0,
             recent_deflect: 0,
+            recent_venom: 0,
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),
@@ -367,6 +369,8 @@ impl Simulation {
                 bounding_radius: o.body.bounding_radius,
                 photo_count: o.body.photo_count,
                 has_jaw: o.body.jaw_count > 0,
+                speed: (o.vx * o.vx + o.vy * o.vy).sqrt(),
+                camouflage: o.genome.camouflage,
             });
         }
         let proxies = &self.proxies_buf;
@@ -457,6 +461,8 @@ impl Simulation {
                     seed: org_seed(dead.id.wrapping_mul(31).wrapping_add(ci as u32)),
                     age: 0,
                     max_age: rng.random_range(max_age_lo..max_age_hi),
+                    toxin: dead.genome.toxin,
+                    camouflage: dead.genome.camouflage,
                 });
             }
         }

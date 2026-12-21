@@ -63,6 +63,8 @@ fn make_debris_cell(
         seed: org_seed(org.id.wrapping_mul(31).wrapping_add(ci as u32)),
         age: 0,
         max_age: rng.random_range(50..96),
+        toxin: org.genome.toxin,
+        camouflage: org.genome.camouflage,
     }
 }
 
@@ -646,7 +648,20 @@ impl Simulation {
 
             let stolen = ev.dmg.min(self.organisms[ev.victim].energy.max(0.0));
             self.organisms[ev.victim].energy -= stolen;
-            let gained = stolen * TROPHIC_TRANSFER;
+            let vic_toxin = self.organisms[ev.victim].genome.toxin.clamp(0.0, 1.0);
+            let att_resist = self.organisms[ev.attacker]
+                .genome
+                .toxin_resist
+                .clamp(0.0, 1.0);
+            let eff_venom = (vic_toxin - att_resist * 0.88).max(0.0);
+            let venom_triggered = !ev.blocked && eff_venom > 0.14;
+            let venom_breaks_grapple = venom_triggered && eff_venom > 0.28;
+            let trophic_mul = if venom_triggered {
+                (1.0 - eff_venom * 0.65).max(0.20)
+            } else {
+                1.0
+            };
+            let gained = stolen * TROPHIC_TRANSFER * trophic_mul;
             self.organisms[ev.attacker].energy = (self.organisms[ev.attacker].energy + gained)
                 .min(self.organisms[ev.attacker].body.max_energy);
             self.organisms[ev.attacker].bite_energy_gained += gained;
@@ -668,6 +683,31 @@ impl Simulation {
             let victim_hue = self.organisms[ev.victim].genome.hue;
             let att_id = self.organisms[ev.attacker].id;
             let vic_id = self.organisms[ev.victim].id;
+
+            if venom_triggered {
+                let poison_dmg = eff_venom * (8.5 + 5.0 * eff_venom);
+                self.organisms[ev.attacker].energy =
+                    (self.organisms[ev.attacker].energy - poison_dmg).max(0.0);
+                self.organisms[ev.attacker].hurt_flash =
+                    (self.organisms[ev.attacker].hurt_flash + eff_venom).min(1.0);
+                self.organisms[ev.attacker].squash =
+                    (self.organisms[ev.attacker].squash - 0.65 * eff_venom).clamp(-1.0, 1.0);
+                self.organisms[ev.attacker].vx -= nx * 0.45 * eff_venom;
+                self.organisms[ev.attacker].vy -= ny * 0.45 * eff_venom;
+                self.recent_venom += 1;
+                if venom_breaks_grapple {
+                    self.organisms[ev.attacker].grapple = None;
+                }
+                self.add_effect(
+                    mx,
+                    my,
+                    20.0 + eff_venom * 18.0,
+                    impact_ang + std::f32::consts::PI,
+                    28,
+                    8.0,
+                    0.28,
+                );
+            }
 
             // Crack the struck cell structurally so prey visibly breaks open over multiple chomps.
             let vic_ci = ev.vic_cell as usize;
@@ -778,24 +818,30 @@ impl Simulation {
                 self.habitat.deposit_alarm_plume(mx, my, 0.95);
                 self.recent_lysis += 1;
 
-                // Retarget grapple onto the next surviving cell on the victim (eating inward toward Core).
-                let next_cell = (0..self.organisms[ev.victim].cell_hp.len())
-                    .rev()
-                    .find(|&ci| self.organisms[ev.victim].is_cell_alive(ci));
-                self.organisms[ev.attacker].grapple = next_cell.map(|nc| GrappleState {
-                    victim_id: vic_id,
-                    att_cell: ev.att_cell,
-                    vic_cell: nc as u8,
-                    hold_ticks: GRAPPLE_HOLD_TICKS,
-                });
+                // Retarget grapple onto the next surviving cell on the victim unless venom forces release.
+                self.organisms[ev.attacker].grapple = if venom_breaks_grapple {
+                    None
+                } else {
+                    let next_cell = (0..self.organisms[ev.victim].cell_hp.len())
+                        .rev()
+                        .find(|&ci| self.organisms[ev.victim].is_cell_alive(ci));
+                    next_cell.map(|nc| GrappleState {
+                        victim_id: vic_id,
+                        att_cell: ev.att_cell,
+                        vic_cell: nc as u8,
+                        hold_ticks: GRAPPLE_HOLD_TICKS,
+                    })
+                };
             } else {
-                // Sustained violent bite: lock jaw onto victim, recoil/shake, puncture spray & siphon.
-                self.organisms[ev.attacker].grapple = Some(GrappleState {
-                    victim_id: vic_id,
-                    att_cell: ev.att_cell,
-                    vic_cell: ev.vic_cell,
-                    hold_ticks: GRAPPLE_HOLD_TICKS,
-                });
+                // Sustained violent bite: lock jaw onto victim (unless venom repels it), recoil/shake, spray & siphon.
+                if !venom_breaks_grapple {
+                    self.organisms[ev.attacker].grapple = Some(GrappleState {
+                        victim_id: vic_id,
+                        att_cell: ev.att_cell,
+                        vic_cell: ev.vic_cell,
+                        hold_ticks: GRAPPLE_HOLD_TICKS,
+                    });
+                }
                 self.organisms[ev.victim].hurt_flash = 1.0;
                 self.organisms[ev.victim].squash =
                     (self.organisms[ev.victim].squash - 0.80).clamp(-1.0, 1.0);

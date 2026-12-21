@@ -395,6 +395,12 @@ export class EvolutionHud {
     this.inspectAgeFill = document.getElementById("inspect-age-fill");
     this.inspectOffspring = document.getElementById("inspect-offspring");
     this.inspectKills = document.getElementById("inspect-kills");
+    this.inspectToxin = document.getElementById("inspect-toxin");
+    this.inspectToxinFill = document.getElementById("inspect-toxin-fill");
+    this.inspectResist = document.getElementById("inspect-resist");
+    this.inspectResistFill = document.getElementById("inspect-resist-fill");
+    this.inspectCamo = document.getElementById("inspect-camo");
+    this.inspectCamoFill = document.getElementById("inspect-camo-fill");
     this.inspectFollowBtn = document.getElementById("inspect-follow-btn");
     this.inspectFollowLabel = document.getElementById("inspect-follow-label");
     this.anatomyCanvas = document.getElementById("anatomy-canvas");
@@ -713,6 +719,21 @@ export class EvolutionHud {
               `<span class="metric-chip" title="Share of living organisms carrying at least one jaw cell">pred <b>${Math.round(payload.predator_share * 100)}%</b></span>`,
             );
           }
+          if (typeof latest.mean_toxin === "number" && Number.isFinite(latest.mean_toxin)) {
+            chips.push(
+              `<span class="metric-chip" title="Mean population venom potency (aposematic chemical defense)">tox <b>${Math.round(latest.mean_toxin * 100)}%</b></span>`,
+            );
+          }
+          if (typeof latest.mean_resist === "number" && Number.isFinite(latest.mean_resist)) {
+            chips.push(
+              `<span class="metric-chip" title="Mean population venom resistance (predator detoxification)">res <b>${Math.round(latest.mean_resist * 100)}%</b></span>`,
+            );
+          }
+          if (typeof latest.mean_camo === "number" && Number.isFinite(latest.mean_camo)) {
+            chips.push(
+              `<span class="metric-chip" title="Mean population cryptic camouflage (reduces eye detection range)">cam <b>${Math.round(latest.mean_camo * 100)}%</b></span>`,
+            );
+          }
           if (chips.length > 0) {
             const sig = chips.join("|");
             if (sig !== this.lastMetricsSig) {
@@ -775,7 +796,7 @@ export class EvolutionHud {
       ...f,
       isLive: false,
       label: idx === 0 ? "Gen 0" : `Gen ${f.generation}`,
-      tooltip: `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id} (born G${f.generation})`,
+      tooltip: `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id} (born G${f.generation}) · tox ${Math.round((f.toxin || 0) * 100)}% / cam ${Math.round((f.camouflage || 0) * 100)}%`,
     }));
     if (
       live &&
@@ -1103,5 +1124,15 @@ export class EvolutionHud {
     if (this.inspectKills) {
       this.inspectKills.textContent = `${spec.kills}`;
     }
+
+    const toxPct = Math.max(0, Math.min(100, Math.round((spec.toxin || 0) * 100)));
+    const resPct = Math.max(0, Math.min(100, Math.round((spec.toxin_resist || 0) * 100)));
+    const camPct = Math.max(0, Math.min(100, Math.round((spec.camouflage || 0) * 100)));
+    if (this.inspectToxin) this.inspectToxin.textContent = `${toxPct}%`;
+    if (this.inspectToxinFill) this.inspectToxinFill.style.width = `${toxPct}%`;
+    if (this.inspectResist) this.inspectResist.textContent = `${resPct}%`;
+    if (this.inspectResistFill) this.inspectResistFill.style.width = `${resPct}%`;
+    if (this.inspectCamo) this.inspectCamo.textContent = `${camPct}%`;
+    if (this.inspectCamoFill) this.inspectCamoFill.style.width = `${camPct}%`;
   }
 }

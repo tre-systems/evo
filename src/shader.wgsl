@@ -586,7 +586,7 @@ fn nutrient_fs(in: NutrientOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Shared Cell Instance Input (Locked 20-float / 80-byte ABI) + Color Lens
+// 5. Shared Cell Instance Input (24-float / 96-byte ABI) + Color Lens
 // ---------------------------------------------------------------------------
 
 struct CellInput {
@@ -602,7 +602,8 @@ struct CellInput {
     @location(9) birth_progress: f32,
     @location(10) highlight: f32,
     @location(11) ancestor_flag: f32,
-    @location(12) extra: vec4<f32>,      // (age_frac, org_seed, squash, 0.0)
+    @location(12) extra: vec4<f32>,      // (age_frac, org_seed, squash, damage/debris)
+    @location(13) traits: vec4<f32>,     // (toxin, camouflage, toxin_resist, 0.0)
 }
 
 fn organ_palette(cell_type: f32) -> vec3<f32> {
@@ -699,11 +700,14 @@ fn wake_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> WakeOut {
     let hi = inst.highlight;
     let ff = smoothstep(0.0, 1.0, clamp(uniforms.focus_fade, 0.0, 1.0));
     let hi_mul = select(select(1.0, mix(1.0, 1.45, ff), hi > 0.25), mix(1.0, 0.12, ff), hi < -0.2);
+    let tox_v = clamp(inst.traits.x, 0.0, 1.0);
+    let camo_v = clamp(inst.traits.y, 0.0, 1.0) * (1.0 - tox_v * 0.55);
+    let stealth_wake = mix(1.0, 0.22, camo_v);
 
     out.pos = vec4<f32>(sc, 0.0, 1.0);
     out.uv = q;
     out.color = resolve_cell_color(inst.color, ctype, inst.health, inst.neural_activity);
-    out.alpha = wake_strength * (0.12 + 0.14 * is_flag) * hi_mul * birth_alpha;
+    out.alpha = wake_strength * (0.12 + 0.14 * is_flag) * hi_mul * birth_alpha * stealth_wake;
     return out;
 }
 
@@ -824,8 +828,9 @@ struct CellOut {
     @location(1) color: vec3<f32>,
     @location(2) organ_a: vec4<f32>, // cell_type, world_angle, health, neural_activity
     @location(3) organ_b: vec4<f32>, // phase_drive, birth_progress, highlight, ancestor_flag
-    @location(4) extra: vec4<f32>,   // age_frac, org_seed, squash, 0.0
+    @location(4) extra: vec4<f32>,   // age_frac, org_seed, squash, damage/debris
     @location(5) dic_dir: vec2<f32>, // screen-consistent oblique DIC light vector in local UV space
+    @location(6) traits: vec4<f32>,  // toxin, camouflage, toxin_resist, 0.0
 }
 
 @vertex
@@ -858,6 +863,8 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
         pad = 1.64; // clade member halo
     } else if (birth < 0.98) {
         pad = 1.56; // newborn mitosis pellicle gleam (covers b_r + width across Core/Photo/Armor)
+    } else if (inst.traits.x > 0.25) {
+        pad = 1.48; // aposematic venom papillae / warning halo
     }
 
     let r_world = inst.radius * uniforms.creature_scale * birth_scale * pad;
@@ -881,6 +888,7 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
     out.organ_b = vec4<f32>(inst.phase_drive, birth, hi, inst.ancestor_flag);
     out.extra = inst.extra;
     out.dic_dir = dic_dir;
+    out.traits = inst.traits;
     return out;
 }
 
@@ -903,6 +911,12 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let is_debris = raw_dmg > 1.0;
     let debris_fade = select(1.0, clamp(raw_dmg - 1.0, 0.0, 1.0), is_debris);
     let dmg = select(clamp(raw_dmg, 0.0, 1.0), 1.0, is_debris);
+    let toxin = clamp(in.traits.x, 0.0, 1.0);
+    let camo_raw = clamp(in.traits.y, 0.0, 1.0);
+    let resist = clamp(in.traits.z, 0.0, 1.0);
+    // Aposematism vs crypsis: bright venom partially cancels visual stealth.
+    let camo_vis = camo_raw * (1.0 - toxin * 0.55);
+    let anat_weight = 1.0 - smoothstep(0.05, 0.85, abs(uniforms.color_mode)) * 0.72;
 
     // Volume-preserving elastic deformation for turns & bites + membrane wobble when damaged.
     let sx = 1.0 + sq * 0.28;
@@ -1139,6 +1153,51 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         alpha = max(alpha, b_ring * 0.65);
     }
 
+    // Coevolutionary physiology cues:
+    // - Venom resistance: subtle warm amber detox lattice inside Core & Jaw cells.
+    if (resist > 0.20 && (ctype < 0.5 || (ctype > 3.5 && ctype < 4.5))) {
+        let r_ang = atan2(p.y, p.x);
+        let detox = smoothstep(0.20, 0.85, resist) * anat_weight;
+        let lattice = smoothstep(0.09, 0.0, abs(r - 0.64))
+            * (0.45 + 0.55 * sin(r_ang * 6.0 - uniforms.time * 1.4 + seed * 8.0));
+        let amber = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.22));
+        rgb += amber * lattice * detox * 0.42 * lum_aged;
+        alpha = max(alpha, lattice * detox * 0.24);
+    }
+    // - Aposematic toxin: acid-chartreuse / electric-magenta warning ring & glowing venom vesicles.
+    if (toxin > 0.16 && !is_debris) {
+        let t_str = smoothstep(0.16, 0.92, toxin) * anat_weight;
+        let t_ang = atan2(p.y, p.x);
+        let t_pulse = 0.78 + 0.22 * sin(uniforms.time * 3.8 + seed * 12.6);
+        let tox_hue = 0.5 + 0.5 * sin(t_ang * 4.0 + seed * 10.0 - uniforms.time * 1.6);
+        let tox_col = mix(
+            srgb_to_linear(vec3<f32>(0.68, 1.00, 0.16)),
+            srgb_to_linear(vec3<f32>(0.96, 0.24, 0.88)),
+            tox_hue,
+        );
+        let warn_ring = smoothstep(0.12, 0.0, abs(r - 0.98)) * t_str * t_pulse;
+        let lobe = max(0.0, sin(t_ang * 8.0 + seed * 15.0));
+        let vesicle = pow(lobe, 5.0)
+            * smoothstep(0.22, 0.0, abs(r - (1.03 + 0.12 * t_str)))
+            * t_str * (0.65 + 0.35 * t_pulse);
+        rgb += tox_col * (warn_ring * 0.58 + vesicle * 0.92) * lum_aged;
+        alpha = max(alpha, clamp((warn_ring * 0.46 + vesicle * 0.72), 0.0, 0.96));
+    }
+    // - Cryptic camouflage: cool countershaded chromatophore mottling & ghost translucency.
+    if (camo_vis > 0.12 && !is_debris) {
+        let c_str = smoothstep(0.12, 0.95, camo_vis) * anat_weight;
+        let mottle = fbm2(p * 4.8 + vec2<f32>(seed * 13.7, -seed * 9.3));
+        let dark_slate = srgb_to_linear(vec3<f32>(0.10, 0.22, 0.28));
+        let luma_c = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let muted = mix(vec3<f32>(luma_c * 0.85, luma_c * 0.96, luma_c * 1.02), dark_slate * 0.45, mottle * 0.65);
+        rgb = mix(rgb, muted, c_str * 0.68);
+        let ghost_rim = smoothstep(0.10, 0.0, abs(r - 0.90)) * c_str * 0.16;
+        rgb += srgb_to_linear(vec3<f32>(0.42, 0.74, 0.82)) * ghost_rim;
+        let stealth_alpha = mix(1.0, 0.34, c_str * (0.65 + 0.35 * (1.0 - step(0.75, hi))));
+        alpha *= stealth_alpha;
+        rgb *= mix(1.0, 0.56, c_str * (0.70 + 0.30 * (1.0 - step(0.75, hi))));
+    }
+
     // Progressive rupture fissures & torn-open bilayer edges on wounded / dismembered cells.
     if (dmg > 0.02) {
         let wound_n = fbm2(p * 3.8 + vec2<f32>(seed * 9.1, seed * 4.7));
@@ -1333,6 +1392,31 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
             discard;
         }
         let rgb = (shear_col * mist + base_col * droplets * 0.80 + bright * cores * 0.84) * fade;
+        return vec4<f32>(rgb, a);
+    }
+
+    // 8 = Aposematic venom discharge: curling acid-chartreuse & electric-violet sting plume
+    if (kind > 7.5) {
+        let acid = srgb_to_linear(vec3<f32>(0.68, 1.00, 0.18));
+        let violet = srgb_to_linear(vec3<f32>(0.92, 0.22, 0.86));
+        let n = fbm2(p * 3.8 + vec2<f32>(seed * 1.9 + life * 1.8, -seed * 1.1 + life * 1.3));
+        let haze = exp(-r * r * 3.4) * (0.35 + 0.65 * n) * fade * 0.64;
+        let ring = smoothstep(0.15, 0.0, abs(r - (0.24 + 0.62 * in.life_pow))) * (0.45 + 0.55 * n) * fade;
+        var stings = 0.0;
+        for (var i = 0; i < 6; i++) {
+            let fi = f32(i);
+            let h1 = hash21(vec2<f32>(fi * 4.13 + seed, 17.3));
+            let s_ang = fi * 1.0472 + (h1 - 0.5) * 0.55;
+            let s_dist = 0.18 + (0.36 + 0.44 * h1) * in.life_pow;
+            let d = length(p - vec2<f32>(cos(s_ang), sin(s_ang)) * s_dist);
+            stings += smoothstep(0.10, 0.015, d);
+        }
+        let swirl = mix(acid, violet, smoothstep(0.35, 0.72, n + r * 0.25));
+        let rgb = (swirl * (haze + ring * 0.82) + acid * stings * 0.95 * fade);
+        let a = clamp(haze + ring * 0.70 + stings * 0.78 * fade, 0.0, 0.94);
+        if (a < 0.004) {
+            discard;
+        }
         return vec4<f32>(rgb, a);
     }
 

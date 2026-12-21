@@ -6,7 +6,7 @@
     <title>Generative Soundscape - Evo</title>
     <meta
       name="description"
-      content="How Evo synthesizes a real-time Web Audio score from 26 live evolutionary telemetry floats: dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s hall IR, ping-pong dub delay, and a post-limiter volume stage."
+      content="How Evo synthesizes a real-time Web Audio score from 29 live evolutionary telemetry floats: dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s hall IR, ping-pong dub delay, and a post-limiter volume stage."
     />
     <link rel="canonical" href="https://evo.tre.systems/sound" />
     <meta property="og:type" content="article" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="How Evo's Evolutionary Soundscape Works" />
     <meta
       property="og:description"
-      content="Zero audio samples: 26 evolutionary telemetry floats drive dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s procedural hall reverb, and dub delay."
+      content="Zero audio samples: 29 evolutionary telemetry floats drive dual-voiced Lydian/Dorian pads, Chebyshev T2 shimmer, 6.0 s procedural hall reverb, and dub delay."
     />
     <meta property="og:url" content="https://evo.tre.systems/sound" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
@@ -24,7 +24,7 @@
     <meta name="twitter:title" content="How Evo's Evolutionary Soundscape Works" />
     <meta
       name="twitter:description"
-      content="Zero audio samples: 26 evolutionary telemetry floats drive a live Web Audio synthesis engine with Lydian/Dorian harmony and procedural reverb."
+      content="Zero audio samples: 29 evolutionary telemetry floats drive a live Web Audio synthesis engine with Lydian/Dorian harmony and procedural reverb."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
     <meta name="theme-color" content="#030711" />
@@ -36,7 +36,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/css/article.css?v=dev" />
+    <link rel="stylesheet" href="/css/article.css?v=319e58b-1797863156" />
     <style>
       .diagram {
         margin: 26px 0;
@@ -138,18 +138,18 @@
         sound on. Every sound is synthesized in Web Audio using patterns shared with
         <a href="https://geno-2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a> and
         <a href="https://cymion.tre.systems/" target="_blank" rel="noopener noreferrer">Cymion</a>, driven continuously
-        by 26 live telemetry floats from Rust.
+        by 29 live telemetry floats from Rust.
       </p>
     </header>
 
     <main class="content">
       <section>
-        <h2><span class="num">01</span>26-float telemetry polled every 160 ms</h2>
+        <h2><span class="num">01</span>29-float telemetry polled every 160 ms</h2>
         <p>
           Every <code>160 ms</code> (~6.25 times per second),
           <a href="https://github.com/tre-systems/evo/blob/main/web/js/app.js" target="_blank" rel="noopener noreferrer"><code>web/js/app.js</code></a>
-          calls <code>WebSimulation::audio_features()</code> and passes the 26-float vector (backward-compatible with
-          legacy 20-float callers) into
+          calls <code>WebSimulation::audio_features()</code> and passes the 29-float vector (backward-compatible with
+          legacy 20- and 26-float callers) into
           <a href="https://github.com/tre-systems/evo/blob/main/web/js/audio.js" target="_blank" rel="noopener noreferrer"><code>web/js/audio.js</code></a>.
           <code>AudioEngine</code> is allocated lazily on the first enable/unmute action so the <code>AudioContext</code>,
           6.0 s hall impulse response, and brown-noise buffers consume zero memory while muted. Event intensities and
@@ -159,7 +159,7 @@
         <p class="swipe-hint" aria-hidden="true">Swipe table &rarr;</p>
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="telemetry-table-caption">
           <table class="spec">
-            <caption id="telemetry-table-caption" class="sr-only">26-float audio telemetry indices, signals, and musical roles</caption>
+            <caption id="telemetry-table-caption" class="sr-only">29-float audio telemetry indices, signals, and musical roles</caption>
             <thead>
               <tr>
                 <th>Indices</th>
@@ -202,6 +202,11 @@
                 <td class="idx">[23..25]</td>
                 <td>Mean depth, solar level, mutagen level</td>
                 <td>Drives benthic rumble, darkens filters with depth, dims shimmer at night, widens drift and delay during mutagen pulses</td>
+              </tr>
+              <tr>
+                <td class="idx">[26..28]</td>
+                <td>Mean toxin, mean camouflage, venom recoil intensity</td>
+                <td>Sharpens shimmer subtly with toxin, gently veils master LP with camouflage, triggers glassy FM recoil stings on venom discharge</td>
               </tr>
             </tbody>
           </table>

@@ -1079,3 +1079,184 @@ fn test_organic_transitions_nutrients_cull_and_regrowth() {
         }
     }
 }
+
+#[test]
+fn test_toxin_venom_recoil_and_resistance_counteradaptation() {
+    let setup_duel = |resist: f32| -> (Simulation, f32, u32, bool) {
+        let cfg = SimulationConfig {
+            habitat: HabitatMode::OpenPelagic,
+            initial_organisms: 2,
+            rescue_floor: 0,
+            predation: 1.2,
+            ..SimulationConfig::default()
+        };
+        let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 777);
+        sim.habitat.rocks.clear();
+        let mut rng = FastRng::seed_from_u64(101);
+
+        let mut att_g = Genome::primitive_founder(0.05, false, &mut rng);
+        att_g.body.modules.clear();
+        att_g.body.modules.push(crate::genes::CellModule {
+            parent: 0,
+            angle: 0.0,
+            radius: 4.5,
+            cell_type: crate::genes::CellType::Jaw,
+            mirror: false,
+            phase: 0.0,
+        });
+        att_g.toxin = 0.0;
+        att_g.toxin_resist = resist;
+
+        let mut vic_g = Genome::primitive_founder(0.55, false, &mut rng);
+        vic_g.body.modules.clear();
+        vic_g.body.modules.push(crate::genes::CellModule {
+            parent: 0,
+            angle: 0.0,
+            radius: 4.5,
+            cell_type: crate::genes::CellType::Photo,
+            mirror: false,
+            phase: 0.0,
+        });
+        vic_g.toxin = 0.92;
+        vic_g.toxin_resist = 0.0;
+
+        let mut att = Organism::spawn(1, 1, 0, 1, -6.0, 0.0, 0.0, 0.85, att_g, 0.0, 30);
+        let mut vic = Organism::spawn(
+            2,
+            2,
+            0,
+            1,
+            6.0,
+            0.0,
+            std::f32::consts::PI,
+            0.85,
+            vic_g,
+            0.0,
+            30,
+        );
+        att.jaw_cooldowns.fill(0);
+        att.update_world_cells();
+        vic.update_world_cells();
+        let start_e = att.energy;
+        sim.organisms = vec![att, vic];
+        sim.effects.clear();
+        sim.recent_venom = 0;
+
+        sim.resolve_collisions_and_predation(400.0, 390.0, &mut rng);
+        let delta_e = sim.organisms[0].energy - start_e;
+        let has_venom_fx = sim.effects.iter().any(|e| (e.kind - 8.0).abs() < 0.01);
+        let grapple_held = sim.organisms[0].grapple.is_some();
+        let recent_venom = sim.recent_venom;
+        (sim, delta_e, recent_venom, has_venom_fx && !grapple_held)
+    };
+
+    let (mut sim_naive, d_naive, v_naive, fx_and_break) = setup_duel(0.0);
+    let (_sim_res, d_res, v_res, _) = setup_duel(0.95);
+
+    assert!(v_naive >= 1, "unresistant bite must record venom event");
+    assert!(
+        fx_and_break,
+        "strong venom must emit kind=8.0 burst and break grapple"
+    );
+    assert!(
+        d_naive < 0.0,
+        "venom recoil should cause net energy loss to naive predator, got {d_naive}"
+    );
+    assert_eq!(
+        v_res, 0,
+        "resistant predator should neutralize venom recoil"
+    );
+    assert!(
+        d_res > d_naive,
+        "resistant predator ({d_res}) must outperform naive predator ({d_naive})"
+    );
+    let audio = sim_naive.audio_features();
+    assert_eq!(audio.len(), crate::simulation::AUDIO_FEATURE_COUNT);
+    assert!(
+        audio[28] > 0.0,
+        "venom intensity should export in audio[28]"
+    );
+}
+
+#[test]
+fn test_camouflage_reduces_eye_detection_and_breaks_with_motion() {
+    let cfg = SimulationConfig {
+        habitat: HabitatMode::OpenPelagic,
+        initial_organisms: 2,
+        rescue_floor: 0,
+        ..SimulationConfig::default()
+    };
+    let sim = Simulation::new_with_config_seeded(800.0, cfg.clone(), 909);
+    let mut rng = FastRng::seed_from_u64(909);
+
+    let mut obs_g = Genome::primitive_founder(0.05, false, &mut rng);
+    obs_g.body.modules.push(crate::genes::CellModule {
+        parent: 0,
+        angle: 0.28,
+        radius: 4.0,
+        cell_type: crate::genes::CellType::Eye,
+        mirror: true,
+        phase: 0.0,
+    });
+    let mut obs = Organism::spawn(10, 1, 0, 1, 0.0, 0.0, 0.0, 0.8, obs_g, 0.0, 30);
+    obs.update_world_cells();
+
+    let make_proxy = |camo: f32, speed: f32| OrgSenseProxy {
+        id: 20,
+        clade_id: 2,
+        x: 92.0,
+        y: 42.0,
+        mass: 5.0,
+        bounding_radius: 10.0,
+        photo_count: 1,
+        has_jaw: false,
+        speed,
+        camouflage: camo,
+    };
+
+    let clear = evaluate_organism(
+        &obs,
+        &[make_proxy(0.0, 0.0)],
+        &sim.habitat,
+        &cfg,
+        0.0,
+        1.0,
+        0.2,
+    );
+    let hidden = evaluate_organism(
+        &obs,
+        &[make_proxy(0.95, 0.0)],
+        &sim.habitat,
+        &cfg,
+        0.0,
+        1.0,
+        0.2,
+    );
+    let moving = evaluate_organism(
+        &obs,
+        &[make_proxy(0.95, 3.0)],
+        &sim.habitat,
+        &cfg,
+        0.0,
+        1.0,
+        0.2,
+    );
+
+    assert!(
+        clear.next_brain.inputs[2].abs() > 0.2,
+        "uncamouflaged prey should trigger S2 prey bearing, got {}",
+        clear.next_brain.inputs[2]
+    );
+    assert!(
+        hidden.next_brain.inputs[2].abs() < clear.next_brain.inputs[2].abs() * 0.25,
+        "still camouflaged prey should evade eye sight: hidden={} vs clear={}",
+        hidden.next_brain.inputs[2],
+        clear.next_brain.inputs[2]
+    );
+    assert!(
+        moving.next_brain.inputs[2].abs() > hidden.next_brain.inputs[2].abs(),
+        "fast swimming must break camouflage: moving={} vs hidden={}",
+        moving.next_brain.inputs[2],
+        hidden.next_brain.inputs[2]
+    );
+}

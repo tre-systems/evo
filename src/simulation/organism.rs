@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 
 pub(crate) const BIRTH_ANIM_TICKS: f32 = 26.0;
 
-/// Packed per-cell GPU render payload (20 floats = 80 bytes).
+/// Packed per-cell GPU render payload (24 floats = 96 bytes).
 /// RGB channels are linear-light (converted from sRGB via exact EOTF).
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
@@ -34,6 +34,13 @@ pub struct RenderCell {
     pub squash: f32,
     /// `0.0` = healthy, `(0.0, 1.0]` = live cell rupture damage, `(1.0, 2.0]` = tumbling debris (`fade = extra.w - 1.0`).
     pub _pad: f32,
+    /// Heritable venom potency (`0..1`).
+    pub toxin: f32,
+    /// Heritable cryptic stealth (`0..1`).
+    pub camouflage: f32,
+    /// Heritable venom resistance (`0..1`).
+    pub toxin_resist: f32,
+    pub _traits_pad: f32,
 }
 
 /// Active mandible grapple lock held by a predator jaw cell onto a prey cell.
@@ -64,6 +71,8 @@ pub(crate) struct DebrisCell {
     pub seed: f32,
     pub age: u16,
     pub max_age: u16,
+    pub toxin: f32,
+    pub camouflage: f32,
 }
 
 /// Packed inter-cellular cytoplasmic bridge (12 floats = 48 bytes).
@@ -116,6 +125,7 @@ pub struct RenderNutrient {
 /// - `kind = 5.0`: chitin armor crystalline deflection crescent (`aux_x` = radius, `aux_y` = contact angle)
 /// - `kind = 6.0`: cytoplasmic feeding siphon strand prey → predator jaw (live-tracked)
 /// - `kind = 7.0`: full cellular lysis & membrane rupture burst on kill (`aux_x` = radius, `aux_y` = seed angle)
+/// - `kind = 8.0`: aposematic venom recoil discharge (`aux_x` = radius, `aux_y` = impact angle)
 pub type EffectRenderTuple = (f32, f32, f32, f32, f32, f32, f32, f32);
 
 /// Deferred upward-growth mutation held while parent accumulates gestation energy.
@@ -170,6 +180,9 @@ pub struct InspectedSpecimen {
     pub eye_count: u8,
     pub jaw_count: u8,
     pub armor_count: u8,
+    pub toxin: f32,
+    pub toxin_resist: f32,
+    pub camouflage: f32,
     pub sense_range: f32,
     pub offspring_count: u16,
     pub kills: u16,

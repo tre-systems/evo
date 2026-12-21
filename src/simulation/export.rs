@@ -9,12 +9,12 @@ use crate::simulation::organism::{
 };
 use crate::simulation::Simulation;
 
-pub const FLOATS_PER_CELL: usize = 20;
+pub const FLOATS_PER_CELL: usize = 24;
 pub const FLOATS_PER_BOND: usize = 12;
 pub const FLOATS_PER_ROCK: usize = 4;
 pub const FLOATS_PER_NUTRIENT: usize = 4;
 pub const FLOATS_PER_EFFECT: usize = 8;
-pub const AUDIO_FEATURE_COUNT: usize = 26;
+pub const AUDIO_FEATURE_COUNT: usize = 29;
 
 impl Simulation {
     /// Write packed linear-light cell (20 floats) and bond (12 floats) GPU buffers
@@ -118,6 +118,10 @@ impl Simulation {
                     seed,
                     squash,
                     damage,
+                    org.genome.toxin,
+                    org.genome.camouflage,
+                    org.genome.toxin_resist,
+                    0.0,
                 ]);
             }
         }
@@ -146,6 +150,10 @@ impl Simulation {
                 d.seed,
                 (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
                 1.0 + fade,
+                d.toxin,
+                d.camouflage,
+                0.0,
+                0.0,
             ]);
         }
     }
@@ -307,6 +315,10 @@ impl Simulation {
                     org_seed: seed,
                     squash,
                     _pad: damage,
+                    toxin: org.genome.toxin,
+                    camouflage: org.genome.camouflage,
+                    toxin_resist: org.genome.toxin_resist,
+                    _traits_pad: 0.0,
                 });
             }
         }
@@ -334,6 +346,10 @@ impl Simulation {
                 org_seed: d.seed,
                 squash: (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
                 _pad: 1.0 + fade,
+                toxin: d.toxin,
+                camouflage: d.camouflage,
+                toxin_resist: 0.0,
+                _traits_pad: 0.0,
             });
         }
 
@@ -436,6 +452,9 @@ impl Simulation {
             eye_count: org.body.eye_count,
             jaw_count: org.body.jaw_count,
             armor_count: org.body.armor_count,
+            toxin: org.genome.toxin,
+            toxin_resist: org.genome.toxin_resist,
+            camouflage: org.genome.camouflage,
             sense_range: org.body.sense_range,
             offspring_count: org.offspring_count,
             kills: org.kills,
@@ -528,7 +547,7 @@ impl Simulation {
         (o.x, o.y, (o.body.bounding_radius * 5.2).clamp(95.0, 210.0))
     }
 
-    /// 26-float evolutionary acoustic telemetry vector (backward compatible with `0..20`):
+    /// 29-float evolutionary acoustic telemetry vector (backward compatible with `0..20` & `0..26`):
     /// `[0]` pop, `[1]` mean_health, `[2..8]` 6 hue-sector shares,
     /// `[8]` swim_activity, `[9]` bite_intensity, `[10]` shannon_diversity,
     /// `[11]` avg_cells_norm, `[12]` photo_share, `[13]` flagellum_share,
@@ -537,7 +556,8 @@ impl Simulation {
     /// `[19]` speciation_hue (`>= 0` when established, else `-1.0`),
     /// `[20]` division_intensity, `[21]` lysis_intensity, `[22]` deflect_intensity,
     /// `[23]` avg_depth (`0.0` surface → `1.0` benthic), `[24]` solar_level (`0.0..1.0`),
-    /// `[25]` mutagen_level (`0.0..1.0`).
+    /// `[25]` mutagen_level (`0.0..1.0`), `[26]` mean_toxin (`0.0..1.0`),
+    /// `[27]` mean_camo (`0.0..1.0`), `[28]` venom_intensity (`0.0..1.0`).
     pub fn audio_features(&mut self) -> Vec<f32> {
         let mut out = vec![0.0f32; AUDIO_FEATURE_COUNT];
         let pop = self.organisms.len();
@@ -548,12 +568,14 @@ impl Simulation {
         out[22] = (self.recent_deflect as f32 / 4.0).clamp(0.0, 1.0);
         out[24] = self.solar_level();
         out[25] = self.mutagen_level();
+        out[28] = (self.recent_venom as f32 / 3.0).clamp(0.0, 1.0);
 
         if pop == 0 {
             self.recent_bites = 0;
             self.recent_divisions = 0;
             self.recent_lysis = 0;
             self.recent_deflect = 0;
+            self.recent_venom = 0;
             self.recent_event_pan = 0.0;
             self.has_recent_event = false;
             out[18] = 0.0;
@@ -572,6 +594,8 @@ impl Simulation {
         let mut armor_sum = 0.0f32;
         let mut neural_sum = 0.0f32;
         let mut depth_sum = 0.0f32;
+        let mut tox_sum = 0.0f32;
+        let mut camo_sum = 0.0f32;
 
         for o in &self.organisms {
             health_sum += (o.energy / o.body.max_energy.max(1.0)).clamp(0.0, 1.0);
@@ -586,6 +610,8 @@ impl Simulation {
             armor_sum += o.body.armor_count as f32;
             neural_sum += o.brain.activity();
             depth_sum += ((o.y / half) * 0.5 + 0.5).clamp(0.0, 1.0);
+            tox_sum += o.genome.toxin.clamp(0.0, 1.0);
+            camo_sum += o.genome.camouflage.clamp(0.0, 1.0);
         }
 
         let inv = 1.0 / pop as f32;
@@ -617,11 +643,14 @@ impl Simulation {
             0.0
         };
         out[23] = (depth_sum * inv).clamp(0.0, 1.0);
+        out[26] = (tox_sum * inv).clamp(0.0, 1.0);
+        out[27] = (camo_sum * inv).clamp(0.0, 1.0);
 
         self.recent_bites = 0;
         self.recent_divisions = 0;
         self.recent_lysis = 0;
         self.recent_deflect = 0;
+        self.recent_venom = 0;
         self.recent_event_pan = 0.0;
         self.has_recent_event = false;
         out

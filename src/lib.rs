@@ -18,7 +18,7 @@ mod web;
 
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-const FLOATS_PER_CELL: usize = 20;
+const FLOATS_PER_CELL: usize = 24;
 const FLOATS_PER_BOND: usize = 12;
 const FLOATS_PER_ROCK: usize = 4;
 const FLOATS_PER_NUTRIENT: usize = 4;
@@ -315,7 +315,7 @@ impl WebSimulation {
         Ok(WebSimulation {
             simulation,
             seed,
-            cell_buffer: Vec::with_capacity(24_000),
+            cell_buffer: Vec::with_capacity(28_800),
             bond_buffer: Vec::with_capacity(12_000),
             rock_buffer: Vec::with_capacity(64),
             nutrient_buffer: Vec::with_capacity(1_600),

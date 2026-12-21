@@ -36,7 +36,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/css/article.css?v=dev" />
+    <link rel="stylesheet" href="/css/article.css?v=319e58b-1797863156" />
     <style>
       .diagram {
         margin: 26px 0;
@@ -632,6 +632,16 @@
             fragments alongside cellular lysis wisps.
           </li>
           <li>
+            <strong>Coevolutionary defense arms race:</strong> Alongside organs, genomes carry continuous
+            <strong>Toxin</strong>, <strong>Resistance</strong>, and <strong>Stealth (camouflage)</strong> traits
+            initialized low (<code>0.02–0.10</code>) with resting metabolic upkeep. Toxic prey recoil biting predators
+            (scaled by <code>max(0, toxin &minus; 0.88&middot;resist)</code>), reduce trophic gain, break grapples above
+            <code>0.28</code>, and display aposematic acid-chartreuse/magenta vesicles; predators counter-adapt with
+            <code>toxin_resist</code>. Camouflage shrinks sighted <code>Eye</code> detection range (up to 62%, enhanced
+            in dim water, broken by swimming speed) while dimming photosynthetic light capture by up to 28% and paying an
+            extra upkeep cross-term if paired with high toxin.
+          </li>
+          <li>
             <strong>Strict mitosis energy conservation:</strong> A parent may divide only when off cooldown with at
             least <code>repro_cost + p_reserve + c_reserve</code> energy (and &ge;56% capacity), where reserves scale
             with upkeep (<code>55&times;</code> / <code>45&times; base_upkeep</code>, floors <code>14.0</code> /
@@ -703,10 +713,12 @@
           basalt strata outcrops with 3-tap finite-difference normals and cast shadows, nutrient droplets with
           spawn/expiry/phagocytic absorption envelopes (<code>ABSORB_TICKS = 12</code>), curl-advected half-res
           world-reprojected fluid wakes, wet cytoplasmic membrane bridges, organ-specific cells with oblique DIC
-          phase-contrast relief (<code>20</code> floats / 80 bytes per cell, <code>12</code> floats / 48 bytes per bond,
-          linear RGB via exact sRGB EOTF), cytokinesis emergence (<code>0.18&times; &rarr; 1.0&times;</code>) and
-          budding organ regrowth (<code>cell_bud</code>), progressive debris tears, and 8 transient biological effects
-          including warped liquid pressure fronts and culling lysis waves.
+          phase-contrast relief (<code>24</code> floats / 96 bytes per cell including physiological traits,
+          <code>12</code> floats / 48 bytes per bond,
+          linear RGB via exact sRGB EOTF), aposematic venom vesicles and cryptic countershading translucency,
+          cytokinesis emergence (<code>0.18&times; &rarr; 1.0&times;</code>) and
+          budding organ regrowth (<code>cell_bud</code>), progressive debris tears, and 9 transient biological effects
+          including venom recoil discharge, warped liquid pressure fronts, and culling lysis waves.
         </p>
         <p>
           A dedicated post-processing pass (<a href="https://github.com/tre-systems/evo/blob/main/src/post.wgsl" target="_blank" rel="noopener noreferrer"><code>src/post.wgsl</code></a>)

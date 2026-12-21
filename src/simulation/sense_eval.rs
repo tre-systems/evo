@@ -23,6 +23,8 @@ pub(crate) struct OrgSenseProxy {
     pub bounding_radius: f32,
     pub photo_count: u8,
     pub has_jaw: bool,
+    pub speed: f32,
+    pub camouflage: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -230,7 +232,19 @@ pub(crate) fn evaluate_organism(
         let uy = dy / d;
 
         let vis_w = if eye_n > 0 {
-            best_eye_visibility(&eyes, eye_n, other.x, other.y, habitat)
+            let motion_break = (other.speed / 2.8).clamp(0.0, 1.0) * 0.65;
+            let other_light = habitat
+                .sunlight_at(other.x, other.y, flow_phase)
+                .clamp(0.0, 1.0);
+            let shade_bonus = 1.0 + (1.0 - other_light) * 0.30;
+            let eff_camo = (other.camouflage * (1.0 - motion_break) * shade_bonus).clamp(0.0, 0.82);
+            let vis_range = range * (1.0 - eff_camo * 0.62);
+            if d <= vis_range {
+                best_eye_visibility(&eyes, eye_n, other.x, other.y, habitat)
+                    * (1.0 - eff_camo * 0.52)
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
@@ -373,9 +387,13 @@ pub(crate) fn evaluate_organism(
     let fx = local_fx * ch - local_fy * sh;
     let fy = local_fx * sh + local_fy * ch;
 
-    // 7. Real energy budget: photosynthesis (aligned exponent with Photo upkeep + self-shading)
-    // plus tiny dissolved osmosis minus resting upkeep and propulsion burn.
+    // 7. Real energy budget: photosynthesis (aligned exponent with Photo upkeep + self-shading
+    // and cryptic chromatophore light penalty) plus dissolved osmosis minus resting, trait, and swim upkeep.
     let crowding_shade = (1.0 - pop_density * 0.44).clamp(0.35, 1.0);
+    let camo = org.genome.camouflage.clamp(0.0, 1.0);
+    let tox = org.genome.toxin.clamp(0.0, 1.0);
+    let res = org.genome.toxin_resist.clamp(0.0, 1.0);
+    let camo_photo_mul = 1.0 - camo * 0.28;
     let mut photo_gain = 0.0f32;
     for (ci, c) in org.body.cells.iter().enumerate() {
         if c.cell_type == CellType::Photo {
@@ -383,11 +401,16 @@ pub(crate) fn evaluate_organism(
             let cell_light = (habitat.sunlight_at(cx, cy, flow_phase) * solar_scale * canopy_shade)
                 .clamp(0.0, 1.6);
             let area = (c.radius / 4.0).powf(1.12);
-            photo_gain += 0.56 * area * c.exposure * cell_light * crowding_shade;
+            photo_gain += 0.56 * area * c.exposure * cell_light * crowding_shade * camo_photo_mul;
         }
     }
     let osmosis = 0.015 * crowding_shade * config.nutrients.clamp(0.2, 2.0);
-    let upkeep = (org.body.base_upkeep + swim_burn) * config.metabolism;
+    // Coevolutionary maintenance costs + aposematism-vs-crypsis cross-term.
+    let trait_upkeep = tox * (0.026 + 0.012 * tox)
+        + res * (0.020 + 0.008 * res)
+        + camo * (0.022 + 0.010 * camo)
+        + (tox * camo) * 0.030;
+    let upkeep = (org.body.base_upkeep + trait_upkeep + swim_burn) * config.metabolism;
     let energy_delta = photo_gain + osmosis - upkeep;
 
     ParallelEval {

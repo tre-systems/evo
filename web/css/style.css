@@ -1151,6 +1151,41 @@ body.ui-idle .fossil-drawer {
   background: linear-gradient(90deg, rgba(103, 200, 255, 0.65), #a9f4ff);
 }
 
+.inspect-traits {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding-top: 7px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(154, 212, 240, 0.08);
+}
+
+.inspect-traits dt {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+
+.inspect-traits dd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.stat-bar-fill.fill-toxin {
+  background: linear-gradient(90deg, #98f536, #ee44db);
+}
+
+.stat-bar-fill.fill-resist {
+  background: linear-gradient(90deg, #d99124, #ffd257);
+}
+
+.stat-bar-fill.fill-camo {
+  background: linear-gradient(90deg, #3c697a, #7db9c9);
+}
+
 .stat-marker {
   position: absolute;
   top: 0;

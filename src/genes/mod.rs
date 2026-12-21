@@ -599,6 +599,15 @@ pub struct Genome {
     pub neural_mutation_rate: f32,
     /// Fraction of post-build surplus energy invested into daughter (`[0.32, 0.64]`).
     pub offspring_share: f32,
+    /// Heritable chemical defense / aposematic venom potency (`[0.0, 1.0]`).
+    #[serde(default)]
+    pub toxin: f32,
+    /// Heritable venom detoxification / resistance (`[0.0, 1.0]`, counters prey toxin).
+    #[serde(default)]
+    pub toxin_resist: f32,
+    /// Heritable cryptic chromatophore stealth / countershading (`[0.0, 1.0]`).
+    #[serde(default)]
+    pub camouflage: f32,
     /// True if this organism is a reintroduced Gen-0 living ancestor.
     #[serde(default)]
     pub is_reintroduced_ancestor: bool,
@@ -613,11 +622,14 @@ impl Genome {
             hue: hue.rem_euclid(1.0),
             neural_mutation_rate: rng.random_range(0.03..0.05),
             offspring_share: rng.random_range(0.42..0.52),
+            toxin: rng.random_range(0.02..0.10),
+            toxin_resist: rng.random_range(0.02..0.10),
+            camouflage: rng.random_range(0.02..0.10),
             is_reintroduced_ancestor: false,
         }
     }
 
-    /// Reproduce with structural Evo-Devo + neural synaptic mutations.
+    /// Reproduce with structural Evo-Devo + neural synaptic + physiological trait mutations.
     /// Returns `(child_genome, had_structural_mutation)`.
     pub fn mutate(&self, rng: &mut impl Rng, mutation_scale: f32) -> (Self, bool) {
         let (body, structural) = self.body.mutate(rng, mutation_scale);
@@ -635,6 +647,24 @@ impl Genome {
         } else {
             self.offspring_share
         };
+        let s = mutation_scale.clamp(0.25, 3.0);
+        let trait_prob = (0.28 * s).min(0.80);
+        let trait_step = 0.11 * s.clamp(0.4, 2.2);
+        let toxin = if rng.random::<f32>() < trait_prob {
+            (self.toxin + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
+        } else {
+            self.toxin.clamp(0.0, 1.0)
+        };
+        let toxin_resist = if rng.random::<f32>() < trait_prob {
+            (self.toxin_resist + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
+        } else {
+            self.toxin_resist.clamp(0.0, 1.0)
+        };
+        let camouflage = if rng.random::<f32>() < trait_prob {
+            (self.camouflage + rng.random_range(-trait_step..trait_step)).clamp(0.0, 1.0)
+        } else {
+            self.camouflage.clamp(0.0, 1.0)
+        };
 
         (
             Self {
@@ -643,6 +673,9 @@ impl Genome {
                 hue,
                 neural_mutation_rate,
                 offspring_share,
+                toxin,
+                toxin_resist,
+                camouflage,
                 is_reintroduced_ancestor: false,
             },
             structural,
@@ -656,8 +689,8 @@ impl Genome {
         self.evolutionary_distance_with_bodies(&a, other, &b)
     }
 
-    /// Combined morphological + neural evolutionary distance in `[0, 1]` reusing
-    /// pre-expressed bodies to avoid redundant `BodyPlan::express()` work.
+    /// Combined morphological + neural + physiological trait evolutionary distance in `[0, 1]`
+    /// reusing pre-expressed bodies to avoid redundant `BodyPlan::express()` work.
     pub fn evolutionary_distance_with_bodies(
         &self,
         body: &ExpressedBody,
@@ -666,7 +699,11 @@ impl Genome {
     ) -> f32 {
         let m = body.morphological_distance(other_body);
         let b = self.brain.distance(&other.brain);
-        (m * 0.68 + b * 0.32).clamp(0.0, 1.0)
+        let t = ((self.toxin - other.toxin).abs()
+            + (self.toxin_resist - other.toxin_resist).abs()
+            + (self.camouflage - other.camouflage).abs())
+            / 3.0;
+        (m * 0.58 + b * 0.27 + t * 0.15).clamp(0.0, 1.0)
     }
 
     /// Shortest circular distance on the hue wheel `[0, 1]` (`0` = identical, `1` = opposite).

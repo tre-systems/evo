@@ -6,13 +6,13 @@ use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
 
-const FLOATS_PER_CELL: u32 = 20;
+const FLOATS_PER_CELL: u32 = 24;
 const FLOATS_PER_BOND: u32 = 12;
 const FLOATS_PER_ROCK: u32 = 4;
 const FLOATS_PER_NUTRIENT: u32 = 4;
 const FLOATS_PER_EFFECT: u32 = 8;
 
-/// Cell instance layout (20 floats / 80 bytes, matching Track A shared ABI).
+/// Cell instance layout (24 floats / 96 bytes, matching Track A shared ABI).
 /// `color` is already linear RGB.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -29,7 +29,8 @@ struct CellInstance {
     birth_progress: f32,  // offset 52 -> @location(9)
     highlight: f32,       // offset 56 -> @location(10)
     ancestor_flag: f32,   // offset 60 -> @location(11)
-    extra: [f32; 4],      // offset 64 -> @location(12) (age_frac, org_seed, squash, 0.0)
+    extra: [f32; 4],      // offset 64 -> @location(12) (age_frac, org_seed, squash, damage/debris)
+    traits: [f32; 4],     // offset 80 -> @location(13) (toxin, camouflage, toxin_resist, 0.0)
 }
 
 /// Bond instance layout (12 floats / 48 bytes, matching Track A shared ABI).
@@ -63,7 +64,7 @@ struct EffectInstance {
 
 const _: () = {
     assert!(std::mem::size_of::<CellInstance>() == (FLOATS_PER_CELL as usize) * 4);
-    assert!(std::mem::size_of::<CellInstance>() == 80);
+    assert!(std::mem::size_of::<CellInstance>() == 96);
     assert!(std::mem::offset_of!(CellInstance, prev_pos) == 0);
     assert!(std::mem::offset_of!(CellInstance, curr_pos) == 8);
     assert!(std::mem::offset_of!(CellInstance, radius) == 16);
@@ -77,6 +78,7 @@ const _: () = {
     assert!(std::mem::offset_of!(CellInstance, highlight) == 56);
     assert!(std::mem::offset_of!(CellInstance, ancestor_flag) == 60);
     assert!(std::mem::offset_of!(CellInstance, extra) == 64);
+    assert!(std::mem::offset_of!(CellInstance, traits) == 80);
 
     assert!(std::mem::size_of::<BondInstance>() == (FLOATS_PER_BOND as usize) * 4);
     assert!(std::mem::size_of::<BondInstance>() == 48);
@@ -386,6 +388,11 @@ impl WebGpuRenderer {
             wgpu::VertexAttribute {
                 offset: 64,
                 shader_location: 12,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 80,
+                shader_location: 13,
                 format: wgpu::VertexFormat::Float32x4,
             },
         ];

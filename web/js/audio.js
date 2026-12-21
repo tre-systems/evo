@@ -492,6 +492,7 @@ export class AudioEngine {
     this.lastDivisionCueTime = -10;
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
+    this.lastVenomCueTime = -10;
     this.lastBubbleCueTime = -10;
 
     this.lastFeatures = {
@@ -512,6 +513,9 @@ export class AudioEngine {
       divisions: 0.0,
       lysis: 0.0,
       deflect: 0.0,
+      toxin: 0.0,
+      camo: 0.0,
+      venom: 0.0,
       depth: 0.35,
       solar: 0.85,
       mutagen: 0.0,
@@ -1076,6 +1080,7 @@ export class AudioEngine {
     this.lastDivisionCueTime = -10;
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
+    this.lastVenomCueTime = -10;
     this.lastBubbleCueTime = -10;
 
     // Fade out any ringing voices cleanly without cutting or leaking nodes
@@ -1170,6 +1175,7 @@ export class AudioEngine {
 
     const zoomNorm = clamp((Math.log2(this.zoom) + 2) / 5, 0, 1);
     const hasExt = features.length >= 26;
+    const hasTraits = features.length >= 29;
     const rawPan = Number.isFinite(features[18]) ? features[18] : 0;
     const camPan = this.worldToPan(rawPan * this.halfWorld);
 
@@ -1194,6 +1200,9 @@ export class AudioEngine {
       depth: hasExt ? clamp01(features[23]) : 0.35,
       solar: hasExt ? clamp01(features[24]) : 0.85,
       mutagen: hasExt ? clamp01(features[25]) : 0.0,
+      toxin: hasTraits ? clamp01(features[26]) : 0.0,
+      camo: hasTraits ? clamp01(features[27]) : 0.0,
+      venom: hasTraits ? clamp01(features[28]) : 0.0,
       zoom: zoomNorm,
       paused,
       rateScale: effRate,
@@ -1277,18 +1286,18 @@ export class AudioEngine {
     this.padLp.frequency.setTargetAtTime(padCut, t, dipCurve > 0 ? 0.28 : 0.8);
 
     const rawMasterCut = (1750 + f.complexity * 980 + f.eye * 600 + f.zoom * 420)
-      * solarScale * (1 - f.depth * 0.14) * h.masterCutMul * (1 - 0.44 * dipCurve);
+      * solarScale * (1 - f.depth * 0.14) * (1 - f.camo * 0.14) * h.masterCutMul * (1 - 0.44 * dipCurve);
     const masterCut = clamp(rawMasterCut, 950, 4400);
     this.lastMasterCut = masterCut;
     this.masterLp.frequency.setTargetAtTime(masterCut, t, dipCurve > 0 ? 0.24 : 0.6);
 
     // 2. Chebyshev T2 octave shimmer blooms with sunlight, photosynthesis & complexity
-    const shimmer = alive * calm * (0.012 + f.photo * 0.040 + f.complexity * 0.036 + f.mutagen * 0.025)
+    const shimmer = alive * calm * (0.012 + f.photo * 0.040 + f.complexity * 0.036 + f.mutagen * 0.025 + f.toxin * 0.014)
       * (0.35 + f.solar * 0.65)
       * (1 - dorianWeight * 0.52)
       * h.shimmerMul;
     this.shimmerGain.gain.setTargetAtTime(shimmer, t, 1.1);
-    this.shimmerBp.frequency.setTargetAtTime(1680 + f.solar * 220 + f.mutagen * 420, t, 0.9);
+    this.shimmerBp.frequency.setTargetAtTime(1680 + f.solar * 220 + f.mutagen * 420 + f.toxin * 280, t, 0.9);
 
     // Space depth adapts gently to habitat, depth & mutagen restlessness
     this.reverbWet.gain.setTargetAtTime(clamp(h.reverbWetBase + f.depth * 0.06, 0.22, 0.54), t, 1.0);
@@ -1321,6 +1330,11 @@ export class AudioEngine {
       if (f.deflect > 0.15 && t - this.lastDeflectCueTime > 0.55 * burstSlow) {
         this.lastDeflectCueTime = t;
         this.triggerDeflectTick(t + 0.008, f.deflect, f.pan, burstAtten);
+      }
+
+      if (f.venom > 0.14 && t - this.lastVenomCueTime > 0.9 * burstSlow) {
+        this.lastVenomCueTime = t;
+        this.triggerVenomSting(t + 0.01, f.venom, f.pan, burstAtten);
       }
 
       if (h.bubbleChance > 0 && alive > 0.15 && t - this.lastBubbleCueTime > 3.2 * burstSlow) {
@@ -2013,6 +2027,87 @@ export class AudioEngine {
     osc.onended = () => this.cleanupVoice(voice);
     osc.start(t0);
     osc.stop(stopT);
+  }
+
+  // Glassy FM recoil sting for aposematic venom discharge telemetry [28] (routed to clarityBus)
+  triggerVenomSting(time, intensity, panVal, atten = 1) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const now = ctx.currentTime;
+    const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
+    const deg = [1, 4, 6, 8][Math.floor(Math.random() * 4)];
+    const hz = midiToHz(clamp(scaleMidi(this.currentScale, 69 + this.getRootOffset(), deg % 7), 66, 92));
+    const end = t0 + 0.19;
+    const stopT = end + 0.05;
+
+    const carrier = ctx.createOscillator();
+    carrier.type = "sine";
+    carrier.frequency.setValueAtTime(hz, t0);
+    carrier.frequency.exponentialRampToValueAtTime(hz * 0.92, end);
+
+    const mod = ctx.createOscillator();
+    mod.type = "triangle";
+    mod.frequency.setValueAtTime(hz * 2.41, t0);
+    const modGain = ctx.createGain();
+    modGain.gain.setValueAtTime(hz * (0.45 + intensity * 0.55), t0);
+    modGain.gain.exponentialRampToValueAtTime(1.0, end);
+
+    const bp = biquad(ctx, "bandpass", Math.min(3600, hz * 1.45), 1.6);
+    const env = ctx.createGain();
+    const peak = (0.020 + intensity * 0.022) * atten;
+    const atkT = t0 + 0.004;
+    env.gain.setValueAtTime(0.0, t0);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
+    env.gain.linearRampToValueAtTime(0.0, end);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(panVal, -0.88, 0.88);
+    const dSend = ctx.createGain();
+    dSend.gain.value = 0.34;
+    const rSend = ctx.createGain();
+    rSend.gain.value = 0.46;
+    const cSend = ctx.createGain();
+    cSend.gain.value = 0.80;
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(bp);
+    bp.connect(env);
+    env.connect(pan);
+    pan.connect(this.master);
+    pan.connect(cSend);
+    cSend.connect(this.clarityBus);
+    pan.connect(dSend);
+    dSend.connect(this.delayIn);
+    pan.connect(rSend);
+    rSend.connect(this.reverbIn);
+
+    const voice = {
+      env,
+      mainOsc: carrier,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end - 0.02,
+      sustainFrac: 1.0,
+      end: stopT,
+      t0,
+      isCue: false,
+      stolen: false,
+      cleaned: false,
+      cleanupTimer: null,
+      nodes: [carrier, mod, modGain, bp, env, pan, dSend, rSend, cSend],
+    };
+    if (!this.registerVoice(voice, false, now)) {
+      this.cleanupVoice(voice);
+      return;
+    }
+    carrier.onended = () => this.cleanupVoice(voice);
+    mod.start(t0);
+    carrier.start(t0);
+    mod.stop(stopT);
+    carrier.stop(stopT);
   }
 
   // Strictly diatonic speciation chime (never introduces non-scale clashes against pedal)

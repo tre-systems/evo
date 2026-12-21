@@ -195,6 +195,40 @@ fn test_circular_hue_distance_wraps_cleanly() {
     assert!(Genome::circular_hue_distance(0.0, 0.5) > 0.95);
 }
 
+#[test]
+fn test_coevolutionary_trait_bounds_distance_and_serde_defaults() {
+    let mut rng = FastRng::seed_from_u64(4242);
+    let g0 = Genome::primitive_founder(0.35, false, &mut rng);
+    assert!((0.02..=0.10).contains(&g0.toxin));
+    assert!((0.02..=0.10).contains(&g0.toxin_resist));
+    assert!((0.02..=0.10).contains(&g0.camouflage));
+
+    let mut cur = g0.clone();
+    for _ in 0..80 {
+        let (next, _) = cur.mutate(&mut rng, 1.5);
+        assert!(next.toxin.is_finite() && (0.0..=1.0).contains(&next.toxin));
+        assert!(next.toxin_resist.is_finite() && (0.0..=1.0).contains(&next.toxin_resist));
+        assert!(next.camouflage.is_finite() && (0.0..=1.0).contains(&next.camouflage));
+        cur = next;
+    }
+
+    let mut g_diff = g0.clone();
+    g_diff.toxin = 1.0;
+    g_diff.camouflage = 1.0;
+    g_diff.toxin_resist = 1.0;
+    assert!(g0.evolutionary_distance(&g_diff) > 0.12);
+
+    let mut val = serde_json::to_value(&g0).unwrap();
+    let obj = val.as_object_mut().unwrap();
+    obj.remove("toxin");
+    obj.remove("toxin_resist");
+    obj.remove("camouflage");
+    let decoded: Genome = serde_json::from_value(val).unwrap();
+    assert_eq!(decoded.toxin, 0.0);
+    assert_eq!(decoded.toxin_resist, 0.0);
+    assert_eq!(decoded.camouflage, 0.0);
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;

@@ -34,7 +34,7 @@ src/
 │   ├── sense_eval.rs      # Rayon-parallel directional Eye vision, plume chemotaxis, CTRNN, propulsion
 │   ├── physics.rs         # Anisotropic drag, walls/rocks, nutrient intake, collisions & jaw predation
 │   ├── reproduction.rs    # Strict energy-conserving mitosis, carrion reaping, rescue inflow, user actions
-│   ├── export.rs          # Zero-alloc GPU buffer writers, 26-float audio telemetry, specimen/evolution JSON
+│   ├── export.rs          # Zero-alloc GPU buffer writers, 29-float audio telemetry, specimen/evolution JSON
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
 │   └── tests.rs           # 18 active tests + 2 #[ignore] soak tests
@@ -82,7 +82,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 | Buffer | Stride | Layout |
 |--------|--------|--------|
 | `SimulationUniforms` | `128` B (`8 × vec4`) | World/camera/time/habitat/shock params (`0..48`), `vents[4]` (`48..112`), `prev_color_mode`, `color_blend`, `focus_fade`, `_pad_u` (`112..128`) |
-| `CellInstance` | `20` floats (`80 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)` (min with `cell_bud`), `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, damage/debris` — `0` healthy, `(0,1]` wound crack, `(1,2]` debris fade) |
+| `CellInstance` | `24` floats (`96 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)` (min with `cell_bud`), `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, damage/debris` — `0` healthy, `(0,1]` wound crack, `(1,2]` debris fade), `traits(4)` (`toxin, camouflage, toxin_resist, 0.0`) |
 | `BondInstance` | `12` floats (`48 B`) | `prev_endpoints(4)`, `curr_endpoints(4)`, linear `rgb(3)`, `width_highlight(1)` (`±100` highlight tag; width scaled by birth/bud growth) |
 | `RockInstance` | `4` floats (`16 B`) | `x, y, radius, seed` (cached in `rock_cache`, cleared on habitat change) |
 | `NutrientInstance` | `4` floats (`16 B`) | `x, y, r_vis, kind + intensity` (`0`=plankton, `1`=mineral, `2`=carrion; scaled by `visual_envelope()`) |
@@ -104,7 +104,7 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 ## Audio Engine
 
-`web/js/audio.js` boots **honestly muted** (the `AudioEngine` and `6.0 s` hall IR are not allocated until sound is toggled on). Once active, `app.js` polls `audio_features()` (**26 floats**) every `160 ms`:
+`web/js/audio.js` boots **honestly muted** (the `AudioEngine` and `6.0 s` hall IR are not allocated until sound is toggled on). Once active, `app.js` polls `audio_features()` (**29 floats**, backward-compatible with `20`/`26`-float callers) every `160 ms`:
 
 - **Layers:** 6-voice dual-modal pad (habitat-configured roots via `setHabitat(0..3)` with steepened `0.38..0.62` equal-power Lydian/Dorian S-curve), sunlit Lydian `#4` whisper (gated out at `dorianWeight ≥ 0.40` and for `4 s` across root shifts), post-dip wet-only Chebyshev `T2` shimmer (`280 HP → 4× OS 2x² → 520 HP → BP`), mono sub-bass, `4.0 s` DC-zero peak-normalized (`0.55`) brown aquatic air + `0.58×` benthic rumble, inspected-organism pulse, and `MAX_POLYPHONY = 14` (`3` reserved cue slots, `22 ms` steal fade + `60 ms` cleanup) running `bell`/`tri`/`saw` `phraseMotif` voices plus `clarityBus` division/deflect cues, lysis, bite, and diatonic speciation triads. Async `resume()` calls are guarded by `suspendSeq` against rapid toggle races.
 - **Space & Mastering:** `24 ms` pre-delayed `6.0 s` `-60 dB` hall IR (`12` early taps at `0.34` amp, `2.7–4.7 ms` L/R jitter, `3400 Hz` post-LP); asymmetric ping-pong dub delay (habitat-tuned times around `535/357 ms`, `160 HP`, `1950/1650 LP`, `0.38` cross-feedback); fixed-drive mastering (`preFxGain 0.85 → 34 HP → 680 Hz -3.2 dB → 0.10 Hz breath LP → parallel 4× tanh(2.1x) 16/84 → glue comp -18 dB 2.8:1 makeup 1.09 → limiter -2.5 dB 20:1 → 4× C² cubic ceiling 0.950 (len 2049) → post-limiter outputGain`).
