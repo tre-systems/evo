@@ -15,7 +15,7 @@ const hueCss = (hue) => `hsl(${(hue * 360).toFixed(0)} 82% 64%)`;
 export class FieldNotes {
   /** @param {{onSelectClade: (id:number)=>void, onListen: ()=>void}} actions */
   constructor({ onSelectClade, onListen }) {
-    this.naturalist = new Naturalist();
+    this.naturalist = new Naturalist({ touch: window.matchMedia?.("(pointer: coarse)")?.matches });
     this.onSelectClade = onSelectClade;
     this.region = el("field-notes");
     this.intro = el("field-intro");

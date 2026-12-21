@@ -452,6 +452,7 @@ impl Simulation {
             recent_matings: 0,
             recent_displays: 0,
             recent_spores: 0,
+            rescued_spores: 0,
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),

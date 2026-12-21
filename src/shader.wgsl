@@ -235,7 +235,7 @@ fn water_color(pal: WaterPalette, light: f32) -> vec3<f32> {
 
 // Distant seabed ridge with swaying kelp. Returns coverage of one parallax layer.
 fn ridge_layer(ndc: vec2<f32>, ascale: vec2<f32>, par: f32, base_y: f32, seed: f32, t: f32) -> f32 {
-    let zoom = pow(uniforms.camera_zoom, par) * pow(1.56, 1.0 - par);
+    let zoom = pow(uniforms.camera_zoom, par) * pow(1.25, 1.0 - par);
     let x = ndc.x / (zoom * ascale.x) - uniforms.camera_x * par;
     let y = -(ndc.y / (zoom * ascale.y) - uniforms.camera_y * par);
     let hill = vnoise(vec2<f32>(x * 1.7 + seed, seed)) * 0.30 + vnoise(vec2<f32>(x * 6.3 - seed, seed * 2.0)) * 0.055;

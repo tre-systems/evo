@@ -64,6 +64,8 @@ patch_file "s|from \"\.\./pkg/evo\.js?v=[^\"]*\"|from \"../pkg/evo.js?v=$CACHE_V
 patch_file "s|from \"\./audio\.js?v=[^\"]*\"|from \"./audio.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./field-notes\.js?v=[^\"]*\"|from \"./field-notes.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./naturalist\.js?v=[^\"]*\"|from \"./naturalist.js?v=$CACHE_VERSION\"|g" web/js/field-notes.js
+patch_file "s|from \"\./traits\.js?v=[^\"]*\"|from \"./traits.js?v=$CACHE_VERSION\"|g" web/js/naturalist.js
+patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/field-notes.js
 patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/audio.js
 patch_file "s|from \"\./instruments\.js?v=[^\"]*\"|from \"./instruments.js?v=$CACHE_VERSION\"|g" web/js/audio.js

@@ -362,7 +362,7 @@
                 <td class="num">0.068</td>
                 <td class="num">62.0</td>
                 <td class="num">24.0</td>
-                <td>Metabolic soma, mitosis origin, 0.90&times; plankton &amp; 1.0&times; mineral uptake</td>
+                <td>Metabolic soma, mitosis origin, 0.58&times; plankton &amp; 1.0&times; mineral uptake</td>
               </tr>
               <tr>
                 <td><strong>Photo</strong></td>
@@ -429,10 +429,10 @@
           <code>30</code> direct Braitenberg skip weights in <code>w_io</code>).
         </p>
         <p>
-          Direct <code>w_io</code> skip synapses let single mutations wire left-right food, rock, or threat contrast
-          straight to turning torque in a few generations. Meanwhile, the 6 hidden neurons carry leaky membrane state
+          Direct <code>w_io</code> skip synapses let a single mutation wire left-right food, rock, or threat contrast
+          straight to turning torque. Meanwhile, the 6 hidden neurons carry leaky membrane state
           (<code>leak &isin; [0.15, 0.94]</code>) and <code>w_hh</code> recurrence (mutated at <code>0.65&times;</code>
-          the feedforward rate so temporal motifs stay intact), letting lineages layer memory, obstacle clearing, and
+          the feedforward rate so temporal motifs stay intact), which gives lineages room to evolve memory and
           rhythmic gait timing synced to the internal central-pattern-generator (CPG) oscillator.
         </p>
 
@@ -594,16 +594,16 @@
           Sunlight oscillates on a gentle diurnal sine cycle (<code>DIURNAL_PERIOD_TICKS = 1800</code>, multiplying
           irradiance between <code>0.20</code> and <code>1.0</code>). As live solar irradiance dips (or under Solar
           Dim), hydrothermal vent upwelling scales upward (<code>1.0&ndash;1.75&times;</code>) to shift energy toward
-          the reef floor so photosynthetic and chemosynthetic niches stay alive together.
+          the reef floor while photosynthesis is weak.
         </p>
         <ul>
           <li>
             <strong>Nutrient specialization:</strong> Plankton droplets (emerald-cyan, base energy <code>24</code>
-            scaled by sun) feed <code>Photo</code> (<code>1.0&times;</code>) and <code>Core</code> (<code>0.90&times;</code>).
+            scaled by sun) feed <code>Photo</code> (<code>1.0&times;</code>) and <code>Core</code> (<code>0.58&times;</code>).
             Hydrothermal mineral droplets (amber-gold, base energy <code>28</code> scaled by vent strength and upwelling)
             feed <code>Core</code> (<code>1.0&times;</code>) and <code>Flagellum</code> (<code>0.55&times;</code>).
             Carrion detritus (lavender-pearl) feeds <code>Jaw</code> (<code>1.0&times;</code>) and <code>Core</code>
-            (<code>0.65&times;</code>).
+            (<code>0.28&times;</code>).
           </li>
           <li>
             <strong>Predation mechanics:</strong> A <code>Jaw</code> hitting a non-kin cell deals
@@ -662,7 +662,7 @@
       </section>
 
       <section>
-        <h2><span class="num">04</span>What's emergent vs. scaffolded</h2>
+        <h2><span class="num">04</span>What evolves and what is scaffolded</h2>
         <div class="note info">
           <span class="tag">Honesty box · Implementation disclosures</span>
           <p>
@@ -670,7 +670,9 @@
             engineering priors to stay legible and keep lineages from collapsing silently:
           </p>
           <ul>
-            <li><strong>Emergent:</strong> Bilateral symmetry adoption (via selection on torque stability), eye/jaw/armor trade-offs, grazing vs. hunting diets, niche separation across sunlit/abyssal habitats, predator-prey waves, CTRNN steering/avoidance weights, and clade divergence.</li>
+            <li><strong>Selected, by measurement:</strong> In 24 test worlds (six seeds per habitat), creatures around generation 50 carried an average of <code>2.3</code> sunlight cells and an immunity of <code>0.67</code>. Lineages that only mutate, with nothing dying or competing, reach <code>0.9</code> and <code>0.26</code>. Both traits were above that baseline in every world. Part of the immunity gain may come from the built-in boost for young of two different parents.</li>
+            <li><strong>Usually selected against:</strong> Eyes. They cost energy, and creatures carried fewer than mutation alone would give them in 22 of the 24 worlds (<code>0.4</code> against <code>0.9</code> on average).</li>
+            <li><strong>Not shown:</strong> Bodies grow from their first two or three cells, but in these worlds they were not reliably bigger than mutation alone makes them. Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
             <li><strong>Scaffolded priors:</strong> Newly budded organs have soft initial attachment-angle ranges (Eyes forward <code>0.12..1.30</code> rad, Jaws <code>0..1.05</code> rad, Flagella rear <code>1.65..&pi;</code> rad) before mutating freely across <code>[0, &pi;]</code>; <code>MIRROR_DEADZONE = 0.22</code> rad keeps near-midline organs single.</li>
             <li><strong>Single-tail turning assist:</strong> Midline-only flagella (<code>side == 0</code>) get a steering torque term proportional to <code>turn_cmd</code> so Gen-0 protocells can steer before evolving paired fins.</li>
             <li><strong>Baseline energy &amp; rescue inflow:</strong> Every cell receives tiny dissolved osmosis (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code> in reef/pelagic, capped to <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
@@ -686,7 +688,7 @@
           tools built directly on the clade registry (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/clades.rs" target="_blank" rel="noopener noreferrer"><code>src/simulation/clades.rs</code></a>):
         </p>
         <ul>
-          <li><strong>+25 Gen (G):</strong> Runs chunked Rust + Rayon ticks (90 ticks per frame) to jump forward ~25 generations in under a second while keeping the viewport live.</li>
+          <li><strong>+25 Gen (G):</strong> Runs chunked Rust + Rayon ticks (90 ticks per frame) to jump forward ~25 generations in a few seconds while keeping the viewport live.</li>
           <li><strong>Fossil Record (E):</strong> Stores up to 6 snapshots starting from the pinned Gen-0 ancestor, plus an interactive Muller lineage ribbon. Each fossil selects the dominant clade's <strong>medoid</strong> (the organism closest to the clade's mean 6D organ/cell vector), avoiding unrepresentative outliers. Telemetry reports <strong>Shannon diversity</strong> (<code>H&prime;</code> in nats), cumulative established clade <strong>extinctions</strong>, and <strong>mean hunting score</strong> (share of energy gained from bites).</li>
           <li><strong>Ancestors (B):</strong> Reintroduces <strong>14</strong> clones of the preserved Gen-0 founder (marked with a dashed pale-gold ring) back into the evolved tank so you can compare baseline and evolved morphologies side by side.</li>
         </ul>
@@ -706,7 +708,8 @@
           Sensory evaluation and CTRNN stepping execute in parallel across Web Workers via
           <code>wasm-bindgen-rayon</code> and <code>SharedArrayBuffer</code>, while integration, ingestion, predation,
           deterministically shuffled mitosis, and speciation commit serially. All RNG streams derive from a single
-          <code>u64</code> seed via SplitMix64 (<code>mix_seed</code>), so a shared URL replays bit-for-bit on any run.
+          <code>u64</code> seed via SplitMix64 (<code>mix_seed</code>), so the same habitat and seed replay bit-for-bit for as long as nobody
+          intervenes. A shared link carries only those two values: it starts the world from the beginning, with the habitat's own settings.
         </p>
         <p>
           On the GPU (<a href="https://github.com/tre-systems/evo/blob/main/src/shader.wgsl" target="_blank" rel="noopener noreferrer"><code>src/shader.wgsl</code></a>),

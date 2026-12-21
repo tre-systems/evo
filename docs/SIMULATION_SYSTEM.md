@@ -30,7 +30,7 @@ Each `Genome` pairs a developmental `BodyPlan` tree with a `BrainGenome`, lineag
 | `Flagellum` | `0.72` | `0.036` | `18.0` | `8.5` | Directional thrust & lever-arm torque (`0.56 * (r × F)`) |
 | `Eye` | `0.85` | `0.030` | `16.0` | `9.0` | `~104°` cone vision (`EYE_CONE_COS = 0.62`), rock-occluded |
 | `Jaw` | `1.15` | `0.064` | `20.0` | `10.5` | Sustained grapple predation on non-kin contact, `1.0×` carrion uptake |
-| `Armor` | `1.95` | `0.046` | `24.0` | `11.0` | Cuts incoming jaw bite damage by `82%`, `0.85×` mineral uptake |
+| `Armor` | `1.95` | `0.046` | `24.0` | `11.0` | Cuts incoming jaw bite damage by `80%`, `0.85×` mineral uptake |
 
 Resting upkeep scales by a Kleiber-like factor `(n / 3)^-0.18` (plus `0.025 * (n - 11)` above 11 cells). Structural `repro_cost` (`build_cost`) is never discounted.
 
@@ -88,4 +88,4 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
   - **Cross-species symbiosis & food webs:** Complementary unrelated clades (`dist > 0.10`, both `symbiosis >= 0.28`) link via golden-teal bidirectional bridges (`kind = 12.0`), buffering energy at `88%` transfer efficiency, providing cleaner immunity against infection, and reducing third-party bite trauma (`0.84×`). `EvolutionPayload` exposes `producer_share`, `grazer_share`, `predator_share`, `symbiont_pairs`, `active_matings`, and `infected_count`.
 - **Branching:** A daughter founds a new clade when `dist > 0.26` (or `structural_mutation && dist > 0.20`), shifting hue by `±[0.11, 0.34]`. Clades become established at `ESTABLISHED_POP = 6`.
 - **Medoid Fossil Record:** Up to `6` fossils are retained (slot `0` pinned to the Gen-0 founder). At adaptive generation spacing (`gen_gap = 4, 8, 12, 16`), the dominant clade's **medoid** (closest organism to the clade's mean 6D organ/cell vector) is selected so fossils capture distinct evolved body plans rather than duplicates or outliers.
-- **Ecological metrics & roles:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, `mean_hunting_score`, `predator_share`, and `mean_predator_hunting_score`, alongside roles including `"Ambush Hunter"` and `"Vent Grazer"`.
+- **Ecological metrics & roles:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, `mean_hunting_score`, `predator_share`, `eyed_share` and `armored_share` (shares of creatures carrying jaws, eyes and armor), `mean_predator_hunting_score`, and `rescued_spores` (rescue arrivals since the world was opened, for narration only), alongside roles including `"Ambush Hunter"` and `"Vent Grazer"`.

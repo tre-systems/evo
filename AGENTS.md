@@ -56,7 +56,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 - Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (half-res bloom + AgX tone mapping), `src/shader.wgsl` + `src/post.wgsl`.
 - Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/{app,hud}.js`.
 - Sound: `web/js/score.js` (what is played, pure), `web/js/instruments.js` (voices), `web/js/audio.js` (scheduling, space, cues).
-- Narration: `web/js/naturalist.js` (what to say, pure), `web/js/field-notes.js` (DOM).
+- Narration: `web/js/naturalist.js` (what to say, pure), `web/js/traits.js` (whether a new organ spreads, pure), `web/js/field-notes.js` (DOM).
 
 ## Tests
 

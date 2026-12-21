@@ -101,8 +101,9 @@ function tapeCurve() {
 }
 
 export class AudioEngine {
-  constructor() {
-    this.score = new Score();
+  /** @param {Score} [score] the score to perform, shared so it can learn tunes before sound is on */
+  constructor(score = new Score()) {
+    this.score = score;
     this.volume = 0.5;
     this.enabled = false;
     this.suspended = false;

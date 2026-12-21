@@ -467,6 +467,93 @@ async function checkMobileDock(browser) {
   await context.close();
 }
 
+/** Find an on-screen creature in the paused tank by asking the hover label. */
+function findCreature(page) {
+  return page.evaluate(() => {
+    const canvas = document.getElementById("simulation-canvas");
+    for (let y = 120; y < innerHeight - 160; y += 8) {
+      for (let x = 60; x < innerWidth - 60; x += 8) {
+        canvas.dispatchEvent(
+          new PointerEvent("pointermove", { clientX: x, clientY: y, pointerType: "mouse", bubbles: true }),
+        );
+        if (canvas.classList.contains("is-over-creature")) return { x, y };
+      }
+    }
+    return null;
+  });
+}
+
+async function openPausedTank(page) {
+  await page.goto(new URL("/?habitat=tidal&seed=12345", origin).toString(), { waitUntil: "domcontentloaded" });
+  const ready = await page
+    .waitForFunction(() => document.body.dataset.evoReady === "1", null, { timeout: 15_000 })
+    .catch(() => null);
+  if (!ready) return null;
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Space");
+  const spot = await findCreature(page);
+  assert.ok(spot, "a creature must be on screen");
+  return spot;
+}
+
+const inspectorOpen = (page) => page.locator("#inspector-card").evaluate((el) => !el.hidden);
+const toastText = (page) => page.locator("#status-toast").textContent();
+
+async function checkSelection(browser) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const { pageErrors } = attachListeners(page, origin);
+  const spot = await openPausedTank(page);
+  if (!spot) {
+    console.log("Selection check skipped (WebGPU unavailable in headless context).");
+    await context.close();
+    return;
+  }
+
+  await page.mouse.click(spot.x, spot.y);
+  assert.equal(await inspectorOpen(page), true, "clicking a creature must open the inspector");
+
+  // Looking at another lineage closes the inspector without reporting a death.
+  await page.keyboard.press("e");
+  await page.locator("#muller-canvas").focus();
+  for (let i = 0; i < 6 && (await inspectorOpen(page)); i++) await page.keyboard.press("ArrowRight");
+  assert.equal(await inspectorOpen(page), false, "selecting another lineage must close the inspector");
+  assert.doesNotMatch(await toastText(page), /died/, "a creature that is still alive must not be reported dead");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("e");
+
+  // A new random world stays in its habitat, in the page and in the shared link.
+  await page.locator("#scenario-select").evaluate((el) => {
+    el.value = "soup";
+    el.dispatchEvent(new Event("change"));
+  });
+  await page.keyboard.press("n");
+  const world = await page.evaluate(() => ({
+    habitat: new URL(location.href).searchParams.get("habitat"),
+    seed: new URL(location.href).searchParams.get("seed"),
+    select: document.getElementById("scenario-select").value,
+  }));
+  assert.equal(world.habitat, "soup", "the link must keep the habitat after a new random world");
+  assert.equal(world.select, "soup", "the habitat menu must show the real habitat");
+  assert.notEqual(world.seed, "42071", "a new random world must have a new seed");
+  assert.deepEqual(pageErrors, [], `selection page errors: ${pageErrors.join("; ")}`);
+  await context.close();
+  console.log("Selection check passed (inspect, switch lineage, random world link).");
+}
+
+async function checkWakingTap(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const spot = await openPausedTank(page);
+  if (spot) {
+    await page.waitForFunction(() => document.body.classList.contains("ui-idle"), null, { timeout: 15_000 });
+    await page.touchscreen.tap(spot.x, spot.y);
+    assert.equal(await inspectorOpen(page), true, "the first tap after an idle spell must open the creature");
+    console.log("Waking tap check passed (first tap opens a creature).");
+  }
+  await context.close();
+}
+
 async function checkCompanionPages(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -488,6 +575,8 @@ const browser = await launchBrowser();
 try {
   await checkPrimaryBoot(browser);
   await checkMobileDock(browser);
+  await checkSelection(browser);
+  await checkWakingTap(browser);
   await checkNoWebGpuFallback(browser);
   await checkCompanionPages(browser);
 } finally {

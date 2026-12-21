@@ -129,6 +129,12 @@ pub struct EvolutionPayload {
     pub active_matings: u32,
     /// Live infected organism count (`infection > 0.08`).
     pub infected_count: u32,
+    /// Fraction of living organisms with at least one `Eye` (`[0.0, 1.0]`).
+    pub eyed_share: f32,
+    /// Fraction of living organisms with at least one `Armor` plate (`[0.0, 1.0]`).
+    pub armored_share: f32,
+    /// Dormant spores hatched by the rescue inflow since this world was opened.
+    pub rescued_spores: u32,
 }
 
 /// Input sample passed from [`super::Simulation`] when recording a telemetry slice.
@@ -616,6 +622,9 @@ impl CladeRegistry {
             symbiont_pairs,
             active_matings,
             infected_count,
+            eyed_share: 0.0,
+            armored_share: 0.0,
+            rescued_spores: 0,
         }
     }
 

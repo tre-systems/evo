@@ -908,6 +908,34 @@ fn test_bloom_on_rock_creates_no_ghost_clade() {
 }
 
 #[test]
+fn test_payload_counts_organ_carriers_and_rescues() {
+    let cfg = SimulationConfig {
+        initial_organisms: 24,
+        rescue_floor: 18,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 42);
+    for _ in 0..600 {
+        sim.update();
+    }
+    let payload = sim.evolution_payload();
+    let share = |has: fn(&Organism) -> bool| {
+        sim.organisms().iter().filter(|o| has(o)).count() as f32 / sim.organism_count() as f32
+    };
+    assert_eq!(payload.eyed_share, share(|o| o.body.eye_count > 0));
+    assert_eq!(payload.armored_share, share(|o| o.body.armor_count > 0));
+
+    let rescued = payload.rescued_spores;
+    sim.organisms.truncate(4);
+    sim.update();
+    let after = sim.evolution_payload().rescued_spores;
+    assert!(
+        after > rescued,
+        "spores hatched below the floor are counted"
+    );
+}
+
+#[test]
 fn test_vents_and_predator_telemetry_export() {
     let sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
     let vents = sim.get_vents();

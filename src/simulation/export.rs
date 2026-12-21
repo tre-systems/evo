@@ -4,8 +4,8 @@
 use crate::genes::CellType;
 use crate::simulation::clades::{classify_role, EvolutionPayload, FossilCell};
 use crate::simulation::organism::{
-    org_seed, EffectRenderTuple, InspectedSpecimen, RenderBond, RenderCell, RenderNutrient,
-    RenderRock, BIRTH_ANIM_TICKS,
+    org_seed, EffectRenderTuple, InspectedSpecimen, Organism, RenderBond, RenderCell,
+    RenderNutrient, RenderRock, BIRTH_ANIM_TICKS,
 };
 use crate::simulation::Simulation;
 
@@ -564,7 +564,10 @@ impl Simulation {
         } else {
             0.0
         };
-        self.clades.payload(
+        let share_with = |has: fn(&Organism) -> bool| {
+            self.organisms.iter().filter(|o| has(o)).count() as f32 / total
+        };
+        let mut payload = self.clades.payload(
             mean_hunting_score,
             predator_share,
             mean_predator_hunting_score,
@@ -573,7 +576,11 @@ impl Simulation {
             symbiont_links / 2,
             mating_links / 2,
             infected_count,
-        )
+        );
+        payload.eyed_share = share_with(|o| o.body.eye_count > 0);
+        payload.armored_share = share_with(|o| o.body.armor_count > 0);
+        payload.rescued_spores = self.rescued_spores;
+        payload
     }
 
     pub fn view_focus(&self) -> (f32, f32, f32) {

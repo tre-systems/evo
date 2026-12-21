@@ -6,13 +6,14 @@ import init, {
   SimParam,
 } from "../pkg/evo.js?v=dev";
 import { AudioEngine } from "./audio.js?v=dev";
+import { Score } from "./score.js?v=dev";
 import { FieldNotes } from "./field-notes.js?v=dev";
 import { EvolutionHud } from "./hud.js?v=dev";
 
 const WORLD_SIZE = 800.0;
 const DEFAULT_SEED = 12345;
 const DEFAULT_VOLUME = 0.50;
-const DEFAULT_ZOOM = 1.56;
+const DEFAULT_ZOOM = 1.25;
 const UI_IDLE_MS = 3000;
 const BURST_MAX_TICKS = 4000;
 
@@ -45,14 +46,9 @@ const HABITATS = {
     params: { sunlight: 1.15, nutrients: 1.25, mutation: 1.25, predation: 0.95, currents: 0.55 },
     visual: { glow: 0.44, trails: 0.84, brightness: 0.96, size: 1.18 },
   },
-  random: {
-    label: "Random Seed",
-    randomSeed: true,
-    habitat: 0,
-    params: { sunlight: 1.0, nutrients: 1.0, mutation: 1.0, predation: 1.0, currents: 0.75 },
-    visual: { glow: 0.42, trails: 0.84, brightness: 0.96, size: 1.15 },
-  },
 };
+
+const randomSeed = () => Math.floor(Math.random() * 1_000_000_000) + 1;
 
 const PARAM_SLIDERS = [
   { id: "param-sunlight", valId: "val-sunlight", key: "sunlight", label: "Sunlight", param: SimParam.Sunlight, decimals: 2 },
@@ -154,6 +150,9 @@ class EvoApp {
     this.lastFrameTime = 0;
     this.startTime = performance.now();
     this.lastAudioUpdate = 0;
+    // The score outlives the audio engine, so it knows each lineage's ancestry when sound starts late.
+    this.score = new Score();
+    this.lastTuning = 0;
     this.lastNarration = 0;
     this.lastPeek = 0;
     this.hoverPoint = null;
@@ -233,16 +232,14 @@ class EvoApp {
       },
       onSpecimenDied: () => {
         this.pointerOverChrome = false;
-        this.setFollowInspected(false);
-        this.audio?.setSolo(null);
         this.restoreFocusIfInside(document.getElementById("inspector-card"));
+        this.clearInspection({ restoreFocus: false });
         this.showToast("Specimen died");
-        this.scheduleUiHide();
       },
     });
 
     this.notes = new FieldNotes({
-      onSelectClade: (cid) => this.selectClade(cid),
+      onSelectClade: (cid) => this.toggleClade(cid),
       onListen: () => {
         if (!this.soundOn) this.toggleSound();
       },
@@ -420,20 +417,14 @@ class EvoApp {
       if (hab && Object.prototype.hasOwnProperty.call(HABITATS, hab)) {
         habitatKey = hab;
       }
+      if (hab === "random") explicitSeed = randomSeed();
       const raw = params.get("seed");
       if (raw !== null && /^\d+$/.test(raw.trim())) {
         const parsed = Number.parseInt(raw.trim(), 10);
         if (Number.isSafeInteger(parsed) && parsed >= 0) explicitSeed = parsed;
       }
     } catch {}
-    const spec = HABITATS[habitatKey];
-    const seed =
-      explicitSeed !== null
-        ? explicitSeed
-        : spec.randomSeed
-          ? Math.floor(Math.random() * 1_000_000_000) + 1
-          : spec.seed;
-    return { habitatKey, seed };
+    return { habitatKey, seed: explicitSeed ?? HABITATS[habitatKey].seed };
   }
 
   syncUrlParams() {
@@ -937,7 +928,7 @@ class EvoApp {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       const had = pointers.delete(e.pointerId);
       if (!had || pointers.size > 0) return;
-      if (e.type === "pointercancel" || moved || multiTouch || dismissedPanel || wokeFromIdle || !this.simulation) {
+      if (e.type === "pointercancel" || moved || multiTouch || dismissedPanel || !this.simulation) {
         return;
       }
 
@@ -973,9 +964,12 @@ class EvoApp {
         return;
       }
 
-      if (this.hud.isInspectorOpen()) {
+      if (this.highlightedClade()) {
         cancelPendingFeed();
+        suppressDblClickUntil = Date.now() + 450;
         this.clearInspection({ restoreFocus: false });
+      } else if (wokeFromIdle) {
+        // The tap that brings the controls back never also feeds.
       } else if (e.pointerType === "touch") {
         this.simulation.drop_food(worldX, worldY);
         this.audio?.feedChime(pan);
@@ -1081,22 +1075,23 @@ class EvoApp {
   }
 
   switchHabitat(key) {
+    if (key === "random") {
+      this.newRandomSeed();
+      return;
+    }
     const spec = HABITATS[key] || HABITATS.tidal;
-    this.habitatKey = key;
+    this.habitatKey = HABITATS[key] ? key : "tidal";
     this.habitatMode = spec.habitat;
-    this.seed = spec.randomSeed
-      ? Math.floor(Math.random() * 1_000_000_000) + 1
-      : spec.seed;
+    this.seed = spec.seed;
     this.syncUrlParams();
     this.transitionResetWorld(() => this.resetWorld());
     this.showToast(spec.label);
   }
 
   newRandomSeed() {
-    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
+    this.seed = randomSeed();
     const select = document.getElementById("scenario-select");
-    if (select) select.value = "random";
-    this.habitatKey = "random";
+    if (select) select.value = this.habitatKey;
     this.syncUrlParams();
     this.transitionResetWorld(() => this.resetWorld());
     this.showToast(`New seed · ${this.seed}`);
@@ -1116,6 +1111,7 @@ class EvoApp {
     this.pointerOverChrome = false;
     this.hud.setFollowState(false);
     this.hud.reset?.();
+    this.score.reset();
     this.audio?.reset();
     this.notes.reset();
     this.createSimulation();
@@ -1298,6 +1294,7 @@ class EvoApp {
       this.followInspected = false;
       this.hud.setFollowState(false);
       this.hud.reset?.();
+      this.score.reset();
       this.audio?.reset();
       this.notes.reset();
       this.renderer?.set_habitat_mode(this.habitatMode);
@@ -1430,6 +1427,16 @@ class EvoApp {
     this.showToast(this.paused ? "Paused" : "Resumed");
   }
 
+  /** Highlight a lineage, or stop highlighting it if it is already the only thing selected. */
+  toggleClade(cid) {
+    this.selectClade(cid === this.highlightedClade() ? 0 : cid);
+  }
+
+  /** The lineage the tank is dimmed around, or 0. A selection that is fading out no longer counts. */
+  highlightedClade() {
+    return this.clearingInspection || !this.simulation ? 0 : this.simulation.get_highlighted_clade();
+  }
+
   selectClade(cid) {
     if (!this.simulation) return;
     if (!cid) {
@@ -1438,6 +1445,8 @@ class EvoApp {
     }
     this.clearInspectionSeq++;
     this.clearingInspection = false;
+    // Looking at another lineage closes the inspector; its creature has not died.
+    this.hud?.suppressNextDeathNotice?.();
     this.simulation.set_highlighted_clade(cid);
     this.renderer?.set_focus_active?.(true);
     this.refreshHud(true);
@@ -1585,7 +1594,7 @@ class EvoApp {
 
     try {
       if (!this.audio) {
-        this.audio = new AudioEngine();
+        this.audio = new AudioEngine(this.score);
         this.audio.setVolume(this.volume);
         this.audio.setHabitat(this.habitatMode);
         this.audioStarted = true;
@@ -1775,10 +1784,10 @@ class EvoApp {
     }
     this.hud.update({
       payload,
-      highlightedClade: this.clearingInspection ? 0 : this.simulation.get_highlighted_clade(),
+      highlightedClade: this.highlightedClade(),
       inspected,
     });
-    const focus = this.clearingInspection ? 0 : this.simulation.get_highlighted_clade();
+    const focus = this.highlightedClade();
     this.audio?.setSolo(focus ? { cladeId: focus, singerId: inspected?.alive ? inspected.id : 0 } : null);
   }
 
@@ -1800,6 +1809,11 @@ class EvoApp {
         this.simulation.sing(id, strength);
         this.notes.pulse(cladeId, strength);
       }
+    }
+    // Lineages come and go fastest during a leap ahead, so listen on every frame of one.
+    if (this.burstActive || now - this.lastTuning >= 250) {
+      this.lastTuning = now;
+      this.score.learn(this.simulation.get_chorus());
     }
     this.simulation.fade_voices(dt);
     if (now - this.lastNarration >= 1000 && !this.paused && !this.burstActive) {
@@ -1892,7 +1906,7 @@ class EvoApp {
     this.syncUrlParams();
     try {
       await navigator.clipboard.writeText(window.location.href);
-      this.showToast("Seed URL copied");
+      this.showToast("Link copied. It starts this world from the beginning.");
     } catch {
       this.showToast(`Seed ${this.seed}`);
     }

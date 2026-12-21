@@ -54,6 +54,7 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/instruments.js      # How it sounds: synthesized voices
 ├── js/audio.js            # Scheduling, space, loudness, event cues
 ├── js/naturalist.js       # What is worth saying about the population (pure)
+├── js/traits.js           # Whether each new organ spreads or stays rare (pure)
 └── js/field-notes.js      # Opening line, notes, band chips, hover label
 scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
@@ -68,7 +69,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js` and `naturalist.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js` and `field-notes.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js` and `traits.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js` and `field-notes.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -119,16 +120,16 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 ## Audio Engine
 
-The engine starts muted, and `AudioEngine` is created on the first unmute. `app.js` polls `get_chorus()` (`9` floats per living organism: `id, clade_id, parent_clade, x, y, hue, voice_role, cell_count, neural_activity`) and `audio_features()` (`35` floats) every `160 ms`.
+The engine starts muted, and `AudioEngine` is created on the first unmute. The app owns the `Score` from the start and calls `learn(chorus)` four times a second, and every frame during `+25 Gen`, so inheritance is complete whenever sound begins. While sound is on, `app.js` polls `get_chorus()` (`9` floats per living organism: `id, clade_id, parent_clade, x, y, hue, voice_role, cell_count, neural_activity`) and `audio_features()` (`35` floats) every `160 ms`.
 
-- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder's motif is seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play, each on an instrument chosen by its dominant body type, with understudies when two clades share a role; at most one clade runs as a sequence. `MANNERS` stretches the motif per instrument, from an eighth note to a bar per step, and sets how often a part rests. Habitats set tempo (`54–72` bpm) and `bright`/`tense` harmonic fields of `[bass, pad voices, lineage notes]`; a field lasts two four-bar phrases, the foundation drops out in one phrase of four, and smoothed ecosystem tension switches sets with hysteresis at phrase boundaries. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
+- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder (parent `0`) gets a motif seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play. The cast is chosen every two phrases, or at the next phrase if a seat is empty, with a `0.12` share bonus for clades already playing; a clade keeps its seat, instrument and register for as long as it plays. Each plays an instrument chosen by its dominant body type, with understudies when two clades share a role; at most one clade runs as a sequence. `MANNERS` stretches the motif per instrument, from an eighth note to a bar per step, and sets how often a part rests. Habitats set tempo (`54–72` bpm) and `bright`/`tense` harmonic fields of `[bass, pad voices, lineage notes]`; a field lasts two four-bar phrases, the foundation drops out in one phrase of four, and smoothed ecosystem tension switches sets with hysteresis at phrase boundaries. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
 - **Instruments (`instruments.js`):** Tape flute, tape choir, sequencer, vibraphone, tape cello, and resonator for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
 - **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues.
 - **Space and loudness:** `7.5 s` dark synthesized hall, dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
 
 ## Field Notes
 
-`naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: first organs and partnerships, new and extinct lineages, dominance, outbreaks, predation, and generation milestones. Whatever a world contains when first observed counts as its starting state. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
+`naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: new organs and what became of them, first partnerships and courtships, spore rescues, new, returning and extinct lineages, dominance, outbreaks, crashes, and generation milestones. One-off events queue so that none is lost. `traits.js` announces a new organ as a mutation, then says that it spread (`25%` of creatures for `30 s`), stayed rare (under `5%` after `90 s`), or became rare again (under `10%`), using `eyed_share`, `predator_share` and `armored_share` from the payload. Whatever a world contains when first observed counts as its starting state. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
 
 ## Threading, Build & CI Gates
 

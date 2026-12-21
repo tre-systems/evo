@@ -13,7 +13,7 @@
 //! - [`CellType::Flagellum`] — ciliated thruster generating real force & torque
 //! - [`CellType::Eye`] — directional photoreceptor / chemosensor cone
 //! - [`CellType::Jaw`] — predatory mandible draining energy on cell contact
-//! - [`CellType::Armor`] — heavy chitin plate absorbing 82% of incoming bites
+//! - [`CellType::Armor`] — heavy chitin plate absorbing 80% of incoming bites
 
 use crate::brain::BrainGenome;
 use rand::Rng;
@@ -42,7 +42,7 @@ pub enum CellType {
     Eye = 3,
     /// Predatory mandible / piercing spike.
     Jaw = 4,
-    /// Chitinous armor plate (high mass, blocks 82% of bite damage).
+    /// Chitinous armor plate (high mass, blocks 80% of bite damage).
     Armor = 5,
 }
 

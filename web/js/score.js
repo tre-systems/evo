@@ -16,6 +16,10 @@ const BARS_PER_PHRASE = 4;
 const PHRASES_PER_FIELD = 2;
 // The foundation drops out and the pad recedes in one phrase of every four.
 const PHRASES_PER_BREATH = 4;
+// The cast changes only between phrases, and a seated lineage must be clearly outgrown to lose
+// its place, so a tune is heard long enough to be recognized.
+const PHRASES_PER_CAST = 2;
+const INCUMBENT_BONUS = 0.12;
 
 // A harmonic field is [bass, pad voices, notes the lineages may sing], all in MIDI. `bright` is
 // heard while the ecosystem photosynthesizes in peace, `tense` while hunters are common or the
@@ -197,7 +201,6 @@ export class Score {
   constructor(random = Math.random) {
     this.random = random;
     this.motifs = new Map();
-    this.cast = new Map();
     this.lineages = [];
     this.parts = [];
     this.featured = null;
@@ -222,7 +225,6 @@ export class Score {
   /** Forget every lineage, as when a new world is seeded. */
   reset() {
     this.motifs.clear();
-    this.cast.clear();
     this.lineages = [];
     this.parts = [];
     this.featured = null;
@@ -231,13 +233,21 @@ export class Score {
     this.restart();
   }
 
+  /** Founders have no parent (0) and compose afresh; everyone else varies what they inherit. */
   motifFor(clade, parent) {
     let motif = this.motifs.get(clade);
     if (!motif) {
-      motif = parent === clade ? createMotif(clade) : mutateMotif(this.motifFor(parent, parent), clade);
+      motif = !parent || parent === clade ? createMotif(clade) : mutateMotif(this.motifFor(parent, parent), clade);
       this.motifs.set(clade, motif);
     }
     return motif;
+  }
+
+  /** Learn each lineage's tune as it appears, so ancestry is known even if nobody is listening yet. */
+  learn(chorus) {
+    this.lineages = gatherLineages(chorus);
+    // Clade ids grow over time, so ascending order tunes parents before their daughters.
+    for (const l of [...this.lineages].sort((a, b) => a.id - b.id)) this.motifFor(l.id, l.parent);
   }
 
   /**
@@ -246,45 +256,42 @@ export class Score {
    * @param {{cladeId:number, singerId:number}|null} featured inspected creature, given the solo
    */
   listen(chorus, tension, featured = null) {
-    this.lineages = gatherLineages(chorus);
-    // Clade ids grow over time, so ascending order tunes parents before their daughters.
-    for (const l of [...this.lineages].sort((a, b) => a.id - b.id)) this.motifFor(l.id, l.parent);
+    this.learn(chorus);
     this.tension += (Math.max(0, Math.min(1, tension)) - this.tension) * 0.08;
+    const soloist = this.featured?.cladeId;
     this.featured = featured && this.lineages.some((l) => l.id === featured.cladeId) ? featured : null;
-    this.arrange();
+    this.refresh();
+    if (this.parts.length === 0 || this.featured?.cladeId !== soloist) this.arrange();
   }
 
-  /** Choose which lineages are heard. Existing parts keep their seat unless clearly outgrown. */
+  /** Bring the seated parts up to date. A lineage that has died out falls silent. */
+  refresh() {
+    const living = new Map(this.lineages.map((l) => [l.id, l]));
+    this.parts = this.parts
+      .filter((p) => living.has(p.id))
+      .map(({ id, seat, instrument, meanCells }) => ({ ...living.get(id), seat, instrument, meanCells }));
+  }
+
+  /** Choose which lineages are heard. A part that stays keeps its seat, instrument and register. */
   arrange() {
+    const seated = new Map(this.parts.map((p) => [p.id, p]));
     const rank = (l) =>
-      l.share + (this.parts.some((p) => p.id === l.id) ? 0.04 : 0) + (l.id === this.featured?.cladeId ? 9 : 0);
-    this.parts = [...this.lineages]
-      .sort((a, b) => rank(b) - rank(a))
-      .slice(0, MAX_PARTS)
-      .map((l, seat) => ({ ...l, seat }));
-    this.castInstruments();
+      l.share + (seated.has(l.id) ? INCUMBENT_BONUS : 0) + (l.id === this.featured?.cladeId ? 9 : 0);
+    const chosen = [...this.lineages].sort((a, b) => rank(b) - rank(a)).slice(0, MAX_PARTS);
+    const staying = chosen.filter((l) => seated.has(l.id)).map((l) => seated.get(l.id));
+    const freeSeats = Array.from({ length: MAX_PARTS }, (_, i) => i).filter((i) => !staying.some((p) => p.seat === i));
+    const taken = new Set(staying.map((p) => p.instrument));
+    this.parts = chosen.map((l) => {
+      if (seated.has(l.id)) return seated.get(l.id);
+      const instrument = this.castInstrument(l.role, taken);
+      taken.add(instrument);
+      return { ...l, seat: freeSeats.shift(), instrument };
+    });
   }
 
-  /** Give each part an instrument by role; a part keeps its instrument while it keeps its seat. */
-  castInstruments() {
-    const taken = new Set();
-    const cast = new Map();
-    for (const { id } of this.parts) {
-      const current = this.cast.get(id);
-      if (current === undefined) continue;
-      cast.set(id, current);
-      taken.add(current);
-    }
-    for (const part of this.parts) {
-      if (!cast.has(part.id)) {
-        const options = [part.role, ...UNDERSTUDIES[part.role]];
-        const choice = options.find((i) => !taken.has(i)) ?? part.role;
-        cast.set(part.id, choice);
-        taken.add(choice);
-      }
-      part.instrument = cast.get(part.id);
-    }
-    this.cast = cast;
+  /** A lineage plays its role's own instrument, or an understudy's if that is taken. */
+  castInstrument(role, taken) {
+    return [role, ...UNDERSTUDIES[role]].find((i) => !taken.has(i)) ?? role;
   }
 
   /** What is sounding, for display. */
@@ -314,6 +321,7 @@ export class Score {
   /** Breathe the pad and foundation again, moving to a new field when one is due. */
   nextPhrase(phrase) {
     this.phrase = phrase;
+    if (phrase % PHRASES_PER_CAST === 0 || this.parts.length < MAX_PARTS) this.arrange();
     const before = this.mode;
     if (this.tension > 0.52) this.mode = "tense";
     else if (this.tension < 0.38) this.mode = "bright";

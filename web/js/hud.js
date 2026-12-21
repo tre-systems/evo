@@ -18,11 +18,11 @@ const NEURON_INFO = {
     "Ahead — forward scent concentration straight ahead",
     "Prey — bearing toward smaller vulnerable organisms",
     "Threat — bearing toward larger jawed predators",
-    "Kin — bearing toward nearby same-clade relatives",
+    "Kin — how crowded it is with members of the same clade",
     "Rock — repulsion signal from reef walls & obstacles",
     "Light — ambient solar irradiance at organism depth",
     "Energy — internal metabolic reserve fraction",
-    "Plume — proximity to warm hydrothermal mineral vent",
+    "Plume — which side the scent of wounded creatures comes from",
     "CPG — rhythmic central pattern generator oscillator",
   ],
   1: Array.from({ length: 6 }, (_, i) => `Hidden H${i + 1} — recurrent CTRNN memory interneuron`),
@@ -757,7 +757,7 @@ export class EvolutionHud {
           }
           if (typeof payload.symbiont_pairs === "number" && payload.symbiont_pairs > 0) {
             chips.push(
-              `<span class="metric-chip" title="Active cross-species mutualistic symbiont pairs">sym <b>${payload.symbiont_pairs}</b></span>`,
+              `<span class="metric-chip" title="Pairs from different lineages sharing energy">sym <b>${payload.symbiont_pairs}</b></span>`,
             );
           }
           if (typeof payload.active_matings === "number" && payload.active_matings > 0) {
@@ -800,7 +800,7 @@ export class EvolutionHud {
             this.organPills.innerHTML = mixItems
               .map(
                 ([m, pct]) =>
-                  `<span class="organ-dot" title="${m.label}: ${pct}% of living cells"><i style="background:${m.color}" aria-hidden="true"></i>${m.short} <strong>${pct}%</strong></span>`,
+                  `<span class="organ-dot" title="${m.label}: ${pct}% of organ cells, not counting cores"><i style="background:${m.color}" aria-hidden="true"></i>${m.short} <strong>${pct}%</strong></span>`,
               )
               .join("");
           }
@@ -837,7 +837,7 @@ export class EvolutionHud {
       ...f,
       isLive: false,
       label: idx === 0 ? "Gen 0" : `Gen ${f.generation}`,
-      tooltip: `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id} (born G${f.generation}) · tox ${Math.round((f.toxin || 0) * 100)}% / cam ${Math.round((f.camouflage || 0) * 100)}%`,
+      tooltip: `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id} (Gen ${f.generation}) · tox ${Math.round((f.toxin || 0) * 100)}% / cam ${Math.round((f.camouflage || 0) * 100)}%`,
     }));
     if (
       live &&
@@ -848,8 +848,8 @@ export class EvolutionHud {
       list.push({
         ...live,
         isLive: true,
-        label: `Dom · born G${live.generation}`,
-        tooltip: `Current dominant lineage: ${live.role} · ${live.cell_count} cells · Clade #${live.clade_id} (originated Gen ${live.generation})`,
+        label: `Now · Gen ${live.generation}`,
+        tooltip: `Current dominant lineage: ${live.role} · ${live.cell_count} cells · Clade #${live.clade_id} (Gen ${live.generation})`,
       });
     }
 

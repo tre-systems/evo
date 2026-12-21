@@ -44,6 +44,22 @@ test("inheritance follows the clade tree the simulation reports", () => {
   assert.deepEqual(score.motifs.get(9), mutateMotif(score.motifs.get(7), 9));
 });
 
+test("founders share no ancestor, so their tunes are unrelated", () => {
+  const score = new Score(seededRandom(1));
+  score.learn(chorusOf(singer(1, 1, 0), singer(2, 2, 0), singer(3, 3, 0), singer(4, 8, 2)));
+  for (const founder of [1, 2, 3]) assert.deepEqual(score.motifs.get(founder), createMotif(founder));
+  assert.deepEqual(score.motifs.get(8), mutateMotif(createMotif(2), 8));
+});
+
+test("ancestry learned while muted survives the ancestor's extinction", () => {
+  const score = new Score(seededRandom(1));
+  score.learn(chorusOf(singer(1, 1, 0)));
+  score.learn(chorusOf(singer(2, 4, 1)));
+  score.learn(chorusOf(singer(3, 9, 4)));
+  score.listen(chorusOf(singer(3, 9, 4)), 0);
+  assert.deepEqual(score.motifs.get(9), mutateMotif(mutateMotif(createMotif(1), 4), 9));
+});
+
 test("a daughter that outnumbers its parent still inherits when sound starts late", () => {
   const score = new Score(seededRandom(1));
   score.listen(chorusOf(singer(1, 9, 7), singer(2, 9, 7), singer(3, 7, 7)), 0);
@@ -127,6 +143,46 @@ test("lineages that live alike still play different instruments, and keep them",
   assert.equal(before.get(1), 4, "the largest hunting lineage gets the cello");
   score.listen(pack([12, 18, 10, 8]), 1);
   for (const p of score.ensemble()) assert.equal(p.instrument, before.get(p.cladeId));
+});
+
+const tank = (sizes) =>
+  chorusOf(...sizes.flatMap((n, c) => Array.from({ length: n }, (_, i) => singer(c * 50 + i + 1, c + 1, 0, c % 6))));
+
+test("lineages that trade places in size keep their seats and never interrupt a tune", () => {
+  const score = new Score(seededRandom(2));
+  score.listen(tank([12, 11, 10, 9, 8]), 0);
+  score.advance();
+  const seats = () => new Map(score.parts.map((p) => [p.id, p.seat]));
+  const before = seats();
+  for (let i = 0; i < 400; i++) {
+    score.listen(tank(i % 2 ? [9, 12, 10, 11, 10] : [12, 9, 11, 10, 10]), 0);
+    score.advance();
+  }
+  assert.deepEqual([...seats()].sort(), [...before].sort());
+});
+
+test("the cast changes only at a phrase, one seat at a time", () => {
+  const score = new Score(seededRandom(2));
+  score.listen(tank([12, 11, 10, 9]), 0);
+  for (let i = 0; i < 8; i++) score.advance();
+  const before = new Map(score.parts.map((p) => [p.id, p.seat]));
+  const outgrown = tank([12, 11, 10, 2, 30]);
+  score.listen(outgrown, 0);
+  assert.ok(score.parts.some((p) => p.id === 4), "an outgrown lineage finishes its phrase");
+  for (let i = 0; i < 64; i++) {
+    score.advance();
+    score.listen(outgrown, 0);
+  }
+  const after = new Map(score.parts.map((p) => [p.id, p.seat]));
+  assert.equal(after.get(5), before.get(4), "the newcomer takes the empty seat");
+  for (const id of [1, 2, 3]) assert.equal(after.get(id), before.get(id));
+});
+
+test("a lineage that dies out falls silent at once", () => {
+  const score = new Score(seededRandom(2));
+  score.listen(tank([12, 11, 10, 9]), 0);
+  score.listen(tank([12, 11, 10]), 0);
+  assert.deepEqual(score.parts.map((p) => p.id).sort(), [1, 2, 3]);
 });
 
 test("an empty or malformed chorus is silent, not fatal", () => {

@@ -354,6 +354,7 @@ impl Simulation {
                 0,
             ));
             self.add_effect(x, y, 28.0, 0.0, 30, 3.0, hue);
+            self.rescued_spores = self.rescued_spores.saturating_add(1);
         }
     }
 
