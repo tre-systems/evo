@@ -25,7 +25,7 @@ assert.equal(biology.headers.get("x-content-type-options"), "nosniff");
 assert.match(biology.headers.get("cache-control") ?? "", /must-revalidate/);
 
 const sound = await check("/sound", 200);
-assert.match(await sound.text(), /A Score That Evolves With Life/);
+assert.match(await sound.text(), /Every Family Has a Tune/);
 assert.equal(sound.headers.get("x-content-type-options"), "nosniff");
 assert.match(sound.headers.get("cache-control") ?? "", /must-revalidate/);
 

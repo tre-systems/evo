@@ -1,5 +1,6 @@
 use crate::simulation::{
-    FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT, FLOATS_PER_ROCK,
+    FLOATS_PER_BODY, FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT,
+    FLOATS_PER_ROCK,
 };
 use crate::web::postprocess::{PostProcess, HDR_FORMAT};
 use bytemuck::{Pod, Zeroable};
@@ -27,7 +28,7 @@ struct CellInstance {
     highlight: f32,       // offset 56 -> @location(10)
     ancestor_flag: f32,   // offset 60 -> @location(11)
     extra: [f32; 4],      // offset 64 -> @location(12) (age_frac, org_seed, squash, damage/debris)
-    traits: [f32; 4],     // offset 80 -> @location(13) (toxin, camouflage, toxin_resist, 0.0)
+    traits: [f32; 4], // offset 80 -> @location(13) (toxin, camouflage, toxin_resist, voice_glow)
     ecology: [f32; 4], // offset 96 -> @location(14) (infection, mating_display, territory, symbiosis)
 }
 
@@ -39,6 +40,13 @@ struct BondInstance {
     prev_endpoints: [f32; 4], // offset 0  -> @location(0) (prev_x0, prev_y0, prev_x1, prev_y1)
     curr_endpoints: [f32; 4], // offset 16 -> @location(1) (x0, y0, x1, y1)
     color_meta: [f32; 4],     // offset 32 -> @location(2) (r, g, b, width_highlight)
+}
+
+/// One organism membrane. Cell indices address the cell buffer, bound as read-only storage.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct BodyInstance {
+    range: [f32; 4], // first_cell, cell_count, org_seed, voice_glow
 }
 
 #[repr(C)]
@@ -85,6 +93,7 @@ const _: () = {
     assert!(std::mem::offset_of!(BondInstance, curr_endpoints) == 16);
     assert!(std::mem::offset_of!(BondInstance, color_meta) == 32);
 
+    assert!(std::mem::size_of::<BodyInstance>() == FLOATS_PER_BODY * 4);
     assert!(std::mem::size_of::<RockInstance>() == FLOATS_PER_ROCK * 4);
     assert!(std::mem::size_of::<NutrientInstance>() == FLOATS_PER_NUTRIENT * 4);
     assert!(std::mem::size_of::<EffectInstance>() == FLOATS_PER_EFFECT * 4);
@@ -109,7 +118,7 @@ struct SimulationUniforms {
     prev_color_mode: f32,      // offset 112
     color_blend: f32, // offset 116 (0..1 smooth crossfade from prev_color_mode -> color_mode)
     focus_fade: f32,  // offset 120 (0..1 smooth reticle & clade dimming fade-in)
-    _pad_u: f32,      // offset 124
+    px_world: f32,    // offset 124 (world units per screen pixel)
 }
 
 const _: () = {
@@ -119,7 +128,19 @@ const _: () = {
     assert!(std::mem::offset_of!(SimulationUniforms, prev_color_mode) == 112);
     assert!(std::mem::offset_of!(SimulationUniforms, color_blend) == 116);
     assert!(std::mem::offset_of!(SimulationUniforms, focus_fade) == 120);
+    assert!(std::mem::offset_of!(SimulationUniforms, px_world) == 124);
 };
+
+/// Per-organism membrane passes. `None` on adapters without storage buffers, where
+/// creatures still render as organs joined by nerve cords.
+struct BodyRenderer {
+    membrane_pipeline: wgpu::RenderPipeline,
+    gloss_pipeline: wgpu::RenderPipeline,
+    cells_layout: wgpu::BindGroupLayout,
+    cells_bind_group: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    capacity: u32,
+}
 
 #[wasm_bindgen]
 pub struct WebGpuRenderer {
@@ -136,6 +157,7 @@ pub struct WebGpuRenderer {
     bond_pipeline: wgpu::RenderPipeline,
     cell_pipeline: wgpu::RenderPipeline,
     effect_pipeline: wgpu::RenderPipeline,
+    bodies: Option<BodyRenderer>,
     cell_buffer: wgpu::Buffer,
     bond_buffer: wgpu::Buffer,
     rock_buffer: wgpu::Buffer,
@@ -275,7 +297,7 @@ impl WebGpuRenderer {
             prev_color_mode: 0.0,
             color_blend: 1.0,
             focus_fade: 1.0,
-            _pad_u: 0.0,
+            px_world: 1.0,
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -438,11 +460,12 @@ impl WebGpuRenderer {
         let make_pipeline = |label: &str,
                              vs: &str,
                              fs: &str,
+                             layout: &wgpu::PipelineLayout,
                              buffers: &[wgpu::VertexBufferLayout<'_>],
                              blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&pipeline_layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -467,12 +490,19 @@ impl WebGpuRenderer {
             })
         };
 
-        let backdrop_pipeline =
-            make_pipeline("Backdrop Pipeline", "backdrop_vs", "backdrop_fs", &[], None);
+        let backdrop_pipeline = make_pipeline(
+            "Backdrop Pipeline",
+            "backdrop_vs",
+            "backdrop_fs",
+            &pipeline_layout,
+            &[],
+            None,
+        );
         let rock_pipeline = make_pipeline(
             "Rock Pipeline",
             "rock_vs",
             "rock_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<RockInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -480,12 +510,19 @@ impl WebGpuRenderer {
             }],
             premul_blend,
         );
-        let mote_pipeline =
-            make_pipeline("Mote Pipeline", "mote_vs", "mote_fs", &[], additive_blend);
+        let mote_pipeline = make_pipeline(
+            "Mote Pipeline",
+            "mote_vs",
+            "mote_fs",
+            &pipeline_layout,
+            &[],
+            additive_blend,
+        );
         let nutrient_pipeline = make_pipeline(
             "Nutrient Pipeline",
             "nutrient_vs",
             "nutrient_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<NutrientInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -497,6 +534,7 @@ impl WebGpuRenderer {
             "Wake Pipeline",
             "wake_vs",
             "wake_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<CellInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -508,6 +546,7 @@ impl WebGpuRenderer {
             "Bond Pipeline",
             "bond_vs",
             "bond_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<BondInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -519,6 +558,7 @@ impl WebGpuRenderer {
             "Cell Pipeline",
             "cell_vs",
             "cell_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<CellInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -530,6 +570,7 @@ impl WebGpuRenderer {
             "Effect Pipeline",
             "effect_vs",
             "effect_fs",
+            &pipeline_layout,
             &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<EffectInstance>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -544,10 +585,12 @@ impl WebGpuRenderer {
         let nutrient_capacity = 512u32;
         let effect_capacity = 512u32;
 
+        let has_storage = device.limits().max_storage_buffers_per_shader_stage > 0;
+        let cell_usage = instance_usage(has_storage);
         let cell_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Cell Buffer"),
             contents: bytemuck::cast_slice(&vec![CellInstance::zeroed(); cell_capacity as usize]),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: cell_usage,
         });
         let bond_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Bond Buffer"),
@@ -576,6 +619,48 @@ impl WebGpuRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
+        let bodies = has_storage.then(|| {
+            let cells_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Body Cells Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Body Pipeline Layout"),
+                bind_group_layouts: &[Some(&bind_group_layout), Some(&cells_layout)],
+                immediate_size: 0,
+            });
+            let instances = [wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<BodyInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &vec4_attr,
+            }];
+            let pipeline =
+                |label, fs| make_pipeline(label, "body_vs", fs, &layout, &instances, premul_blend);
+            let capacity = 512u32;
+            BodyRenderer {
+                membrane_pipeline: pipeline("Body Membrane Pipeline", "body_fs"),
+                gloss_pipeline: pipeline("Body Gloss Pipeline", "body_gloss_fs"),
+                cells_bind_group: bind_cells(&device, &cells_layout, &cell_buffer),
+                cells_layout,
+                buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Body Buffer"),
+                    size: capacity as u64 * std::mem::size_of::<BodyInstance>() as u64,
+                    usage: instance_usage(false),
+                    mapped_at_creation: false,
+                }),
+                capacity,
+            }
+        });
+
         let postprocess = PostProcess::new(&device, surface_format, (width, height));
 
         Ok(WebGpuRenderer {
@@ -592,6 +677,7 @@ impl WebGpuRenderer {
             bond_pipeline,
             cell_pipeline,
             effect_pipeline,
+            bodies,
             cell_buffer,
             bond_buffer,
             rock_buffer,
@@ -720,6 +806,8 @@ impl WebGpuRenderer {
         &mut self,
         cells_ptr: *const f32,
         cell_count: u32,
+        bodies_ptr: *const f32,
+        body_count: u32,
         bonds_ptr: *const f32,
         bond_count: u32,
         rocks_ptr: *const f32,
@@ -789,11 +877,13 @@ impl WebGpuRenderer {
             prev_color_mode: self.prev_color_mode,
             color_blend: self.color_blend,
             focus_fade: self.focus_fade,
-            _pad_u: 0.0,
+            px_world: world_size
+                / (camera_zoom * aspect.min(1.0) * self.config.height.max(1) as f32).max(1.0),
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 
+        let old_cell_capacity = self.cell_capacity;
         upload_slice::<CellInstance>(
             &self.device,
             &self.queue,
@@ -803,7 +893,25 @@ impl WebGpuRenderer {
             cells_ptr,
             cell_count,
             FLOATS_PER_CELL as u32,
+            instance_usage(self.bodies.is_some()),
         );
+        if let Some(bodies) = &mut self.bodies {
+            if self.cell_capacity != old_cell_capacity {
+                bodies.cells_bind_group =
+                    bind_cells(&self.device, &bodies.cells_layout, &self.cell_buffer);
+            }
+            upload_slice::<BodyInstance>(
+                &self.device,
+                &self.queue,
+                &mut bodies.buffer,
+                &mut bodies.capacity,
+                "Body Buffer",
+                bodies_ptr,
+                body_count,
+                FLOATS_PER_BODY as u32,
+                instance_usage(false),
+            );
+        }
         upload_slice::<BondInstance>(
             &self.device,
             &self.queue,
@@ -813,6 +921,7 @@ impl WebGpuRenderer {
             bonds_ptr,
             bond_count,
             FLOATS_PER_BOND as u32,
+            instance_usage(false),
         );
         // Cache static rock buffer contents to skip redundant queue uploads every frame.
         if rock_count > 0 && !rocks_ptr.is_null() {
@@ -829,6 +938,7 @@ impl WebGpuRenderer {
                     rocks_ptr,
                     rock_count,
                     FLOATS_PER_ROCK as u32,
+                    instance_usage(false),
                 );
                 self.rock_cache.clear();
                 self.rock_cache.extend_from_slice(raw_bytes);
@@ -843,6 +953,7 @@ impl WebGpuRenderer {
             nutrients_ptr,
             nutrient_count,
             FLOATS_PER_NUTRIENT as u32,
+            instance_usage(false),
         );
         upload_slice::<EffectInstance>(
             &self.device,
@@ -853,6 +964,7 @@ impl WebGpuRenderer {
             effects_ptr,
             effect_count,
             FLOATS_PER_EFFECT as u32,
+            instance_usage(false),
         );
 
         let mut reconfigure_after_present = false;
@@ -958,21 +1070,35 @@ impl WebGpuRenderer {
                 pass.set_bind_group(0, &self.bind_group, &[]);
             }
 
-            // 6) Translucent cytoplasmic membrane bridges connecting multi-cell bodies.
+            // 6) Translucent bodies: one fused membrane per organism.
+            let bodies = self.bodies.as_ref().filter(|_| body_count > 0);
+            if let Some(b) = bodies {
+                pass.set_bind_group(1, &b.cells_bind_group, &[]);
+                pass.set_pipeline(&b.membrane_pipeline);
+                pass.set_vertex_buffer(0, b.buffer.slice(..));
+                pass.draw(0..6, 0..body_count);
+            }
+
+            // 7) Nerve cords, then organs (Core / Photo / Flagellum / Eye / Jaw / Armor).
             if bond_count > 0 {
                 pass.set_pipeline(&self.bond_pipeline);
                 pass.set_vertex_buffer(0, self.bond_buffer.slice(..));
                 pass.draw(0..6, 0..bond_count);
             }
-
-            // 7) High-res organ-specific cells (Core / Photo / Flagellum / Eye / Jaw / Armor).
             if cell_count > 0 {
                 pass.set_pipeline(&self.cell_pipeline);
                 pass.set_vertex_buffer(0, self.cell_buffer.slice(..));
                 pass.draw(0..6, 0..cell_count);
             }
 
-            // 8) Microscopic biological events (lysis sprays, feeding siphons, mitosis tethers, armor deflections, speciation halos).
+            // 8) Wet sheen over the organs, seating them inside the body.
+            if let Some(b) = bodies {
+                pass.set_pipeline(&b.gloss_pipeline);
+                pass.set_vertex_buffer(0, b.buffer.slice(..));
+                pass.draw(0..6, 0..body_count);
+            }
+
+            // 9) Microscopic biological events (lysis sprays, feeding siphons, mitosis tethers, armor deflections, speciation halos).
             if effect_count > 0 {
                 pass.set_pipeline(&self.effect_pipeline);
                 pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
@@ -991,6 +1117,31 @@ impl WebGpuRenderer {
     }
 }
 
+/// Usage flags for a per-frame instance buffer, optionally also readable as storage.
+fn instance_usage(storage: bool) -> wgpu::BufferUsages {
+    let base = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+    if storage {
+        base | wgpu::BufferUsages::STORAGE
+    } else {
+        base
+    }
+}
+
+fn bind_cells(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    cells: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Body Cells Bind Group"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: cells.as_entire_binding(),
+        }],
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn upload_slice<T: Pod>(
     device: &wgpu::Device,
@@ -1001,6 +1152,7 @@ fn upload_slice<T: Pod>(
     ptr: *const f32,
     count: u32,
     floats_per_item: u32,
+    usage: wgpu::BufferUsages,
 ) {
     if count == 0 || ptr.is_null() {
         return;
@@ -1010,7 +1162,7 @@ fn upload_slice<T: Pod>(
         *buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: new_cap as u64 * std::mem::size_of::<T>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage,
             mapped_at_creation: false,
         });
         *capacity = new_cap;

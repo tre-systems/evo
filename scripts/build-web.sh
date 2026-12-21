@@ -62,6 +62,12 @@ cp -r pkg web/pkg
 echo "🔄 Updating cache-busting versions in web/..."
 patch_file "s|from \"\.\./pkg/evo\.js?v=[^\"]*\"|from \"../pkg/evo.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./audio\.js?v=[^\"]*\"|from \"./audio.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./field-notes\.js?v=[^\"]*\"|from \"./field-notes.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./naturalist\.js?v=[^\"]*\"|from \"./naturalist.js?v=$CACHE_VERSION\"|g" web/js/field-notes.js
+patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/field-notes.js
+patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/audio.js
+patch_file "s|from \"\./instruments\.js?v=[^\"]*\"|from \"./instruments.js?v=$CACHE_VERSION\"|g" web/js/audio.js
+patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/instruments.js
 patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html

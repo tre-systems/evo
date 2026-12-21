@@ -127,8 +127,8 @@ fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
         / max(wc + w0 + w1 + w2 + w3, 1e-4);
 
     let y = luma(c);
-    let threshold = 0.88;
-    let knee = 0.52;
+    let threshold = 0.60;
+    let knee = 0.42;
     let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
     return vec4<f32>(c * clamp(contrib, 0.0, 1.75), 1.0);
@@ -211,9 +211,9 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     v = pow(v, vec3<f32>(2.2));
     // Toe-safe Punchy power & saturation in linear space so deep abyss shadows stay velvety.
     let lum = luma(v);
-    let punch = mix(v, pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.08)), smoothstep(0.03, 0.25, lum));
+    let punch = mix(v, pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.16)), smoothstep(0.03, 0.25, lum));
     let p_lum = luma(punch);
-    v = max(vec3<f32>(p_lum) + (punch - vec3<f32>(p_lum)) * 1.22, vec3<f32>(0.0));
+    v = max(vec3<f32>(p_lum) + (punch - vec3<f32>(p_lum)) * 1.26, vec3<f32>(0.0));
     return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -237,23 +237,29 @@ fn ign(pixel: vec2<f32>) -> f32 {
 
 @fragment
 fn composite(in: VsOut) -> @location(0) vec4<f32> {
-    let scene = textureSample(src, samp, in.uv).rgb;
+    // A breath of lateral colour separation toward the corners, as through real glass.
+    let lens = (in.uv - 0.5) * dot(in.uv - 0.5, in.uv - 0.5) * 0.0018;
+    let scene = vec3<f32>(
+        textureSample(src, samp, in.uv + lens).r,
+        textureSample(src, samp, in.uv).g,
+        textureSample(src, samp, in.uv - lens).b,
+    );
     let b_half = textureSample(bloom_half, samp, in.uv).rgb;
     let b_quarter = textureSample(bloom_quarter, samp, in.uv).rgb;
     let b_eighth = textureSample(bloom_eighth, samp, in.uv).rgb;
 
     // 3-tier blurred multi-scale bloom: velvety inner halo + mid-glow + wide airy atmosphere.
     let bloom = b_half * 0.34 + b_quarter * 0.42 + b_eighth * 0.24;
-    var hdr = scene + bloom * (post.a.x * 0.62);
+    var hdr = scene + bloom * (post.a.x * 0.92);
 
     // Gentle deep-water vignette.
     let centered = in.uv * 2.0 - 1.0;
-    let vig = 1.0 - 0.14 * dot(centered, centered);
-    hdr *= max(vig, 0.76);
+    let vig = 1.0 - 0.20 * dot(centered, centered);
+    hdr *= max(vig, 0.66);
 
     // Subtle local light metering so rich blooms stay jewel-like without clipping.
     let surrounds = luma(b_eighth);
-    let exposure = post.a.z * mix(1.08, 0.90, smoothstep(0.12, 2.2, surrounds));
+    let exposure = post.a.z * mix(1.26, 0.98, smoothstep(0.12, 2.2, surrounds));
     var col = agx_tonemap(hdr * exposure);
 
     // Subtle monochrome optical micro-grain (~0.35%) for dark-field film tactility

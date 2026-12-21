@@ -16,6 +16,7 @@
     "deploy": "npm run build && wrangler pages deploy web --project-name evo",
     "diagrams": "node scripts/render-diagrams.mjs",
     "check:diagrams": "node scripts/check-diagrams.mjs",
+    "test:web": "node --test scripts/test-score.mjs scripts/test-naturalist.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "setup": "./scripts/setup.sh",
     "prepare": "husky"

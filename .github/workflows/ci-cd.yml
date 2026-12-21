@@ -47,6 +47,9 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      - name: Test score and field notes
+        run: npm run test:web
+
       - name: Check docs
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 

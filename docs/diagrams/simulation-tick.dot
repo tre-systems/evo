@@ -109,7 +109,7 @@ digraph SimulationTick {
   }
 
   // ---- Outcome ----
-  WORLD [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>State committed (bit-exact)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">sync_render_buffers() packs 20f cells &amp; 12f bonds</FONT></TD></TR></TABLE>>, fillcolor="#d8f5de:#effcf2", color="#15803d", penwidth=3.0];
+  WORLD [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>State committed (bit-exact)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">sync_render_buffers() packs 28f cells, 4f bodies &amp; 12f bonds</FONT></TD></TR></TABLE>>, fillcolor="#d8f5de:#effcf2", color="#15803d", penwidth=3.0];
 
   // ---- Cluster Edges ----
   T0 -> R1 [lhead=cluster_read, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">tick</FONT></TD></TR></TABLE>>];

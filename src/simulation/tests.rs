@@ -1573,3 +1573,70 @@ fn test_v1_snapshot_backcompat() {
     assert_eq!(restored.organism_count(), sim.organism_count());
     assert!((restored.organisms()[0].genome.lifespan_gene - 1.0).abs() < 1e-6);
 }
+
+#[test]
+fn test_viewer_state_never_changes_the_simulation() {
+    let cfg = SimulationConfig::browser_default;
+    let mut quiet = Simulation::new_with_config_seeded(800.0, cfg(), 12345);
+    let mut sung = Simulation::new_with_config_seeded(800.0, cfg(), 12345);
+    for _ in 0..160 {
+        quiet.update();
+        sung.update();
+        let singers = sung.chorus();
+        assert_eq!(singers.len() % FLOATS_PER_SINGER, 0);
+        sung.sing(singers[0] as u32, 0.9);
+        sung.fade_voices(0.016);
+        let (x, y) = (singers[3], singers[4]);
+        assert!(sung.peek_at(x, y, 20.0).is_some());
+    }
+    assert_eq!(
+        quiet.export_snapshot_json().unwrap(),
+        sung.export_snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn test_voice_glow_lights_only_living_creatures_and_fades() {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 7);
+    let id = sim.organisms()[0].id;
+    sim.sing(id, 0.8);
+    sim.sing(u32::MAX, 1.0);
+    sim.sing(id, f32::NAN);
+    let lit = |s: &Simulation| {
+        s.build_render_geometry()
+            .0
+            .iter()
+            .filter(|c| c.voice_glow > 0.0)
+            .count()
+    };
+    assert_eq!(lit(&sim), sim.organisms()[0].body.cells.len());
+    sim.fade_voices(5.0);
+    assert_eq!(lit(&sim), 0);
+}
+
+#[test]
+fn test_body_instances_tile_the_organism_cells() {
+    let mut sim =
+        Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 202607);
+    for _ in 0..900 {
+        sim.update();
+    }
+    let (mut cells, mut bonds, mut bodies) = (Vec::new(), Vec::new(), Vec::new());
+    sim.write_render_geometry_into(&mut cells, &mut bonds);
+    sim.write_bodies_into(&mut bodies);
+    let mut next = 0usize;
+    for body in bodies.chunks_exact(FLOATS_PER_BODY) {
+        let (first, count) = (body[0] as usize, body[1] as usize);
+        assert_eq!(first, next, "bodies must cover cells contiguously");
+        assert!((1..=16).contains(&count));
+        for ci in first..first + count {
+            let cell = &cells[ci * FLOATS_PER_CELL..];
+            assert_eq!(cell[17], body[2], "cell belongs to another organism");
+        }
+        next += count;
+    }
+    // Only detached debris may follow the last body.
+    for cell in cells[next * FLOATS_PER_CELL..].chunks_exact(FLOATS_PER_CELL) {
+        assert!(cell[19] > 1.0);
+    }
+}

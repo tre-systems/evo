@@ -1,19 +1,13 @@
-// Evo v2 — Dark-Field Bioluminescent Microscopy & Evo-Devo WebGPU Shaders.
+// Evo — living-microscope scene shaders.
 //
-// Renders:
-//   1. Seamless world-space aquatic habitat (volumetric sunlit shafts, dual-phase
-//      curl-warped optical caustics, abyss attenuation, live hydrothermal vent plumes)
-//   2. Physical sculpted basalt reef outcrops with world-scale layered strata,
-//      3-tap finite-difference normals, biofilm ledges, and soft cast floor shadows
-//   3. Parallax marine snow motes
-//   4. Discrete drifting organic nutrient droplets (plankton / mineral vents / carrion)
-//   5. Fluid wake ribbons behind beating flagella (drawn into half-res trail target)
-//   6. Interpolated cytoplasmic membrane bridges with wet ectoplasm sheaths
-//   7. Organ-specific cellular micro-anatomy with oblique DIC relief, linear HDR
-//      pigments, premultiplied alpha, elastic squash, pan-organ senescence cues,
-//      dark eye sockets, articulated chitin jaws, and rupture/debris rendering
-//   8. Organic microscopic events (lysis sprays, feeding siphons, mitotic tethers,
-//      chitin deflections, thin iridescent speciation ripples)
+// Draw order:
+//   1. Side-lit water: depth gradient, god rays, caustics, parallax ridges and kelp, vents
+//   2. Marine snow, reef rocks with glowing polyps, drifting food
+//   3. Half-res swimming wakes
+//   4. Bodies: each organism is ONE translucent membrane, a smooth-min distance field
+//      over its cells, so a creature always reads as a single animal
+//   5. Nerve cords and organs inside the body, then the wet sheen on top
+//   6. Transient events (bites, lysis, courtship, speciation ripples)
 
 struct SimulationUniforms {
     world_size: f32,
@@ -32,11 +26,25 @@ struct SimulationUniforms {
     prev_color_mode: f32, // byte 112
     color_blend: f32,     // byte 116 (0..1 smooth lens blend)
     focus_fade: f32,      // byte 120 (0..1 smooth selection reticle/dim fade)
-    _pad_u: f32,          // byte 124
+    px_world: f32,        // byte 124 (world units per screen pixel, for crisp antialiasing)
 };
 
 @group(0) @binding(0)
 var<uniform> uniforms: SimulationUniforms;
+
+// One organism cell, viewed through the same bytes as the 28-float `CellInput` vertex ABI.
+struct CellData {
+    pos: vec4<f32>,     // prev_pos, curr_pos
+    geo: vec4<f32>,     // radius, linear rgb
+    organ: vec4<f32>,   // cell_type, world_angle, health, neural_activity
+    life: vec4<f32>,    // phase_drive, birth_progress, highlight, ancestor_flag
+    extra: vec4<f32>,   // age_frac, org_seed, squash, damage/debris
+    traits: vec4<f32>,  // toxin, camouflage, toxin_resist, voice_glow
+    ecology: vec4<f32>, // infection, mating_display, territory, symbiosis
+};
+
+@group(1) @binding(0)
+var<storage, read> body_cells: array<CellData>;
 
 fn aspect_scale() -> vec2<f32> {
     let a = max(uniforms.aspect, 0.001);
@@ -125,23 +133,38 @@ fn backdrop_vs(@builtin(vertex_index) vi: u32) -> BackdropOut {
     return out;
 }
 
-// Dual-phase curl-warped refractive wave interference for natural aquatic caustic sheets.
-// Eliminates uniform Voronoi Y-junction cobwebs while cutting backdrop fragment cost.
-fn optical_caustics(wp: vec2<f32>, phase_a: f32, phase_b: f32, t: f32) -> f32 {
-    let a1 = sin(dot(wp, vec2<f32>(6.4, 2.3)) + phase_a + t * 0.48);
-    let a2 = sin(dot(wp, vec2<f32>(-3.8, 6.1)) - phase_b * 0.85 - t * 0.39 + 1.3);
-    let a3 = sin(dot(wp, vec2<f32>(2.7, -5.8)) + phase_a * 0.65 + t * 0.31 + 2.9);
-    let cusp_a = 1.0 - abs(a1 + a2 * 0.85 + a3 * 0.55) * 0.42;
+// Iterated wave-interference caustics: thin, crisp light filaments that never tile visibly.
+fn caustics(uv: vec2<f32>, t: f32) -> f32 {
+    let p = uv * 6.2831853 - 250.0;
+    var i = p;
+    var c = 1.0;
+    for (var n = 0; n < 4; n++) {
+        let tt = t * (1.0 - 3.5 / f32(n + 1));
+        i = p + vec2<f32>(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+        c += 1.0 / max(length(vec2<f32>(
+            p.x * 0.005 / (sin(i.x + tt) + 1.0e-4),
+            p.y * 0.005 / (cos(i.y + tt) + 1.0e-4),
+        )), 1.0e-4);
+    }
+    c = 1.17 - pow(c / 4.0, 1.4);
+    return clamp(pow(abs(c), 8.0), 0.0, 1.0);
+}
 
-    let q = wp * 1.55 + vec2<f32>(a2 * 0.17, a1 * 0.17);
-    let b1 = sin(dot(q, vec2<f32>(5.1, -4.2)) + phase_b - t * 0.45 + 0.7);
-    let b2 = sin(dot(q, vec2<f32>(3.6, 5.7)) - phase_a * 0.75 + t * 0.36 + 4.1);
-    let cusp_b = 1.0 - abs(b1 + b2 * 0.90) * 0.52;
-
-    // Asymmetric ridge sharpness: slender shimmering crests over broad velvety troughs.
-    let ridge_a = pow(clamp(cusp_a, 0.0, 1.0), 5.2);
-    let ridge_b = pow(clamp(cusp_b, 0.0, 1.0), 6.2) * 0.72;
-    return clamp(ridge_a * 0.74 + ridge_b * 0.60 + ridge_a * ridge_b * 0.85, 0.0, 1.0);
+// Ambient light reaching a world point: 1 = sunlit shallows, 0 = lightless deep.
+fn habitat_light(wx: f32, wy: f32) -> f32 {
+    let dim = 1.0 - uniforms.shock_dim * 0.78;
+    let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
+    if (uniforms.habitat_mode < 0.5) {
+        return pow(1.0 - depth * 0.94, 1.7) * dim;
+    }
+    if (uniforms.habitat_mode < 1.5) {
+        return smoothstep(0.55, -0.95, wx + wy * 0.18) * dim;
+    }
+    if (uniforms.habitat_mode < 2.5) {
+        let pool = 0.5 + 0.5 * cos(wx * 2.0 + uniforms.time * 0.048) * cos(wy * 2.0 - uniforms.time * 0.038);
+        return (0.26 + 0.50 * pool) * (1.0 - depth * 0.35) * dim;
+    }
+    return pow(1.0 - depth * 0.78, 1.35) * dim;
 }
 
 // Returns vec2(translucent_billows, shimmering_amber_wisps) rising from a live vent origin.
@@ -177,145 +200,136 @@ fn thermal_plume(wx: f32, wy: f32, origin: vec2<f32>, t: f32, seed: f32) -> vec2
     return vec2<f32>(smoke, ember);
 }
 
+struct WaterPalette {
+    deep: vec3<f32>,
+    mid: vec3<f32>,
+    lit: vec3<f32>,
+    ray: vec3<f32>,
+    ridge: vec3<f32>,
+}
+
+fn water_palette() -> WaterPalette {
+    if (uniforms.habitat_mode < 0.5) { // Tidal Pool: emerald shallows over an indigo floor
+        return WaterPalette(
+            vec3<f32>(0.0016, 0.0040, 0.0165), vec3<f32>(0.0030, 0.0300, 0.0560),
+            vec3<f32>(0.0140, 0.1180, 0.1360), vec3<f32>(0.090, 0.330, 0.300), vec3<f32>(0.0010, 0.0060, 0.0140));
+    }
+    if (uniforms.habitat_mode < 1.5) { // Abyssal Gradient: sunlit west, violet-black east
+        return WaterPalette(
+            vec3<f32>(0.0022, 0.0022, 0.0150), vec3<f32>(0.0040, 0.0170, 0.0600),
+            vec3<f32>(0.0100, 0.0900, 0.1300), vec3<f32>(0.080, 0.280, 0.330), vec3<f32>(0.0012, 0.0024, 0.0110));
+    }
+    if (uniforms.habitat_mode < 2.5) { // Open Pelagic: clear blue water without a floor
+        return WaterPalette(
+            vec3<f32>(0.0014, 0.0065, 0.0280), vec3<f32>(0.0040, 0.0330, 0.0880),
+            vec3<f32>(0.0200, 0.1350, 0.2300), vec3<f32>(0.090, 0.260, 0.360), vec3<f32>(0.0));
+    }
+    return WaterPalette( // Primordial Soup: warm amber broth
+        vec3<f32>(0.0100, 0.0035, 0.0085), vec3<f32>(0.0360, 0.0170, 0.0165),
+        vec3<f32>(0.1350, 0.0780, 0.0260), vec3<f32>(0.360, 0.220, 0.070), vec3<f32>(0.0060, 0.0040, 0.0040));
+}
+
+fn water_color(pal: WaterPalette, light: f32) -> vec3<f32> {
+    return mix(mix(pal.deep, pal.mid, smoothstep(0.0, 0.42, light)), pal.lit, smoothstep(0.30, 1.0, light));
+}
+
+// Distant seabed ridge with swaying kelp. Returns coverage of one parallax layer.
+fn ridge_layer(ndc: vec2<f32>, ascale: vec2<f32>, par: f32, base_y: f32, seed: f32, t: f32) -> f32 {
+    let zoom = pow(uniforms.camera_zoom, par) * pow(1.56, 1.0 - par);
+    let x = ndc.x / (zoom * ascale.x) - uniforms.camera_x * par;
+    let y = -(ndc.y / (zoom * ascale.y) - uniforms.camera_y * par);
+    let hill = vnoise(vec2<f32>(x * 1.7 + seed, seed)) * 0.30 + vnoise(vec2<f32>(x * 6.3 - seed, seed * 2.0)) * 0.055;
+    let top = base_y - hill;
+    let soft = 0.010 + (1.0 - par) * 0.030;
+    var cover = smoothstep(-soft, soft, y - top);
+    if (uniforms.habitat_mode > 0.5 && uniforms.habitat_mode < 1.5) {
+        return cover;
+    }
+    let cells = 11.0;
+    let id = floor(x * cells);
+    let h1 = hash21(vec2<f32>(id + 3.1, seed));
+    let h2 = hash21(vec2<f32>(id + 9.7, seed * 1.7));
+    if (h1 > 0.36) {
+        let reach = 0.10 + 0.30 * h2;
+        let rise = clamp((top + 0.03 - y) / reach, 0.0, 1.0);
+        let sway = sin(rise * 3.4 - t * (0.35 + h1 * 0.25) + h2 * 6.28) * 0.030 * rise;
+        let cx = (id + 0.5 + (h2 - 0.5) * 0.3) / cells;
+        let leaf = 0.55 + 0.45 * sin(rise * reach * 95.0 + h1 * 6.0);
+        let width = (0.0030 + 0.0095 * leaf) * (1.0 - rise * 0.85);
+        let in_reach = step(y, top + 0.03) * step(top + 0.03 - reach, y);
+        cover = max(cover, smoothstep(width + soft * 0.45, width * 0.4, abs(x - cx - sway)) * in_reach);
+    }
+    return cover;
+}
+
 @fragment
 fn backdrop_fs(in: BackdropOut) -> @location(0) vec4<f32> {
     let ascale = aspect_scale();
     let w = in.ndc / (uniforms.camera_zoom * ascale) - vec2<f32>(uniforms.camera_x, uniforms.camera_y);
     let wx = w.x;
-    let wy = -w.y; // -1 = top sunlit surface, +1 = bottom benthic floor
+    let wy = -w.y; // -1 = sunlit surface, +1 = benthic floor
     let t = uniforms.time;
-    let p_base = vec2<f32>(wx, wy);
+    let pal = water_palette();
 
-    // Two decorrelated fbm2 warp axes producing incompressible-feeling optical refraction.
-    let wx_n = fbm2(p_base * 1.9 + vec2<f32>(t * 0.026, -t * 0.019));
-    let wy_n = fbm2(p_base * 2.1 + vec2<f32>(-t * 0.021, t * 0.024) + vec2<f32>(5.3, 9.7));
-    let wp = p_base + vec2<f32>(wy_n - 0.5, -(wx_n - 0.5)) * 0.22;
+    // Slow large-scale turbidity keeps the gradient from ever looking computed.
+    let drift = fbm2(vec2<f32>(wx * 1.3 + t * 0.018, wy * 1.6 - t * 0.012)) - 0.5;
+    let light = clamp(habitat_light(wx, wy) + drift * 0.16 * habitat_light(wx, wy), 0.0, 1.0);
+    var col = water_color(pal, light);
 
-    let caustic_filaments = optical_caustics(wp, wx_n * 3.1, wy_n * 3.1, t);
-    let rip_raw = clamp(fbm2(wp * 3.1 + vec2<f32>(0.0, t * 0.020)), 0.0, 1.0);
-    let ambient_ripple = rip_raw * rip_raw * 0.30;
+    // God rays fan out from one sun, so every shaft agrees on where the surface is.
+    let west = step(0.5, uniforms.habitat_mode) * step(uniforms.habitat_mode, 1.5);
+    let sun = mix(vec2<f32>(-0.55, -2.5), vec2<f32>(-2.6, -1.5), west);
+    let to_sun = vec2<f32>(wx, wy) - sun;
+    let ang = atan2(to_sun.x, to_sun.y);
+    let shaft = vnoise(vec2<f32>(ang * 15.0 + t * 0.050, t * 0.045))
+        * vnoise(vec2<f32>(ang * 37.0 - t * 0.085, 7.0 + t * 0.06));
+    let rays = smoothstep(0.16, 0.66, shaft) * pow(light, 1.25);
+    col += pal.ray * rays * 0.34;
 
-    // Volumetric descending sunlight shafts gently bent by water motion.
-    let shaft_warp = (wx_n - 0.5) * 1.1 + (wy_n - 0.5) * 0.6;
-    let shaft_a = 0.5 + 0.5 * sin(wx * 4.5 + wy * 1.10 + shaft_warp + t * 0.16);
-    let shaft_b = 0.5 + 0.5 * sin(wx * 8.2 + wy * 1.70 - shaft_warp * 0.7 - t * 0.12 + 1.6);
-    let shaft_c = 0.5 + 0.5 * sin(wx * 12.8 + wy * 2.3 + t * 0.09 + 3.1);
-    let sun_rays = pow(max(shaft_a * 0.50 + shaft_b * 0.32 + shaft_c * 0.18, 0.0), 2.1)
-        * smoothstep(1.05, -0.85, wy);
-    let sun_dim = 1.0 - uniforms.shock_dim * 0.76;
+    // Fine caustic lace, only where sunlight reaches.
+    let warp = vec2<f32>(drift, -drift) * 0.10;
+    let lace = caustics((vec2<f32>(wx, wy * 1.35) + warp) * 1.05, t * 0.34 + 21.0);
+    col += pal.ray * lace * smoothstep(0.24, 0.95, light) * 0.22;
 
-    var base_col = vec3<f32>(0.004, 0.011, 0.026);
-    var caustic_tint = vec3<f32>(0.022, 0.072, 0.098);
-    var shaft_tint = vec3<f32>(0.024, 0.088, 0.102);
-    var plume_smoke_col = vec3<f32>(0.024, 0.036, 0.046);
-    var plume_ember_col = vec3<f32>(0.076, 0.038, 0.016);
-    var vent_floor_col = vec3<f32>(0.056, 0.026, 0.010);
-    var sun_light = 0.0;
-
-    if (uniforms.habitat_mode < 0.5) {
-        // 0 = TidalPool: cerulean-emerald sunlit shallows fading to velvety midnight-indigo floor.
-        let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
-        sun_light = pow(clamp(1.0 - depth * 0.96, 0.0, 1.0), 1.38) * sun_dim;
-        base_col = mix(
-            vec3<f32>(0.003, 0.008, 0.022),
-            vec3<f32>(0.011, 0.056, 0.082),
-            sun_light,
-        );
-        caustic_tint = mix(
-            vec3<f32>(0.014, 0.034, 0.068),
-            vec3<f32>(0.050, 0.168, 0.166),
-            sun_light,
-        );
-        shaft_tint = vec3<f32>(0.026, 0.095, 0.112);
-        plume_smoke_col = vec3<f32>(0.028, 0.042, 0.048);
-        plume_ember_col = vec3<f32>(0.082, 0.042, 0.018);
-    } else if (uniforms.habitat_mode < 1.5) {
-        // 1 = AbyssalGradient: sunlit teal left shallows vs deep sapphire-indigo right abyss.
-        let leftness = smoothstep(0.28, -0.32, wx);
-        sun_light = leftness * sun_dim;
-        base_col = mix(
-            vec3<f32>(0.003, 0.007, 0.028),
-            vec3<f32>(0.011, 0.055, 0.072),
-            sun_light,
-        );
-        caustic_tint = mix(
-            vec3<f32>(0.012, 0.028, 0.072),
-            vec3<f32>(0.044, 0.146, 0.138),
-            sun_light,
-        );
-        shaft_tint = vec3<f32>(0.022, 0.082, 0.090);
-        plume_smoke_col = vec3<f32>(0.026, 0.034, 0.050);
-        plume_ember_col = vec3<f32>(0.086, 0.040, 0.016);
-    } else if (uniforms.habitat_mode < 2.5) {
-        // 2 = OpenPelagic: vast cyan-slate pelagic water with drifting sunlit caustic pools.
-        let pool = 0.5 + 0.5 * cos(wx * 2.0 + t * 0.048) * cos(wy * 2.0 - t * 0.038);
-        sun_light = (0.24 + 0.68 * pool) * sun_dim;
-        base_col = mix(
-            vec3<f32>(0.004, 0.013, 0.032),
-            vec3<f32>(0.012, 0.054, 0.084),
-            sun_light,
-        );
-        caustic_tint = vec3<f32>(0.032, 0.112, 0.138);
-        shaft_tint = vec3<f32>(0.024, 0.082, 0.112);
-        plume_smoke_col = vec3<f32>(0.022, 0.042, 0.052);
-        plume_ember_col = vec3<f32>(0.074, 0.038, 0.018);
-    } else {
-        // 3 = PrimordialSoup: rich warm amber-teal murky organic broth.
-        let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
-        sun_light = pow(clamp(1.0 - depth * 0.74, 0.0, 1.0), 1.18) * sun_dim;
-        base_col = mix(
-            vec3<f32>(0.010, 0.014, 0.018),
-            vec3<f32>(0.034, 0.062, 0.044),
-            sun_light,
-        );
-        caustic_tint = vec3<f32>(0.078, 0.118, 0.072);
-        shaft_tint = vec3<f32>(0.064, 0.088, 0.046);
-        plume_smoke_col = vec3<f32>(0.040, 0.038, 0.024);
-        plume_ember_col = vec3<f32>(0.078, 0.048, 0.018);
-        vent_floor_col = vec3<f32>(0.050, 0.032, 0.012);
+    // Parallax seabed: far ridges fade into the water, near ridges fall to silhouette.
+    if (uniforms.habitat_mode < 1.5 || uniforms.habitat_mode > 2.5) {
+        let far = ridge_layer(in.ndc, ascale, 0.35, 0.72, 2.7, t);
+        let mid = ridge_layer(in.ndc, ascale, 0.58, 0.82, 8.3, t);
+        let near = ridge_layer(in.ndc, ascale, 0.82, 0.92, 17.9, t);
+        col = mix(col, mix(col, pal.ridge, 0.34), far);
+        col = mix(col, mix(col, pal.ridge, 0.56), mid);
+        col = mix(col, mix(col, pal.ridge, 0.80), near);
     }
 
-    // Drive luminous rising hydrothermal plumes directly from live uniforms.vents across ALL habitats.
+    // Hydrothermal vents: a tight ember glow at the mouth and a shimmering column above it.
     let half_ws = max(uniforms.world_size * 0.5, 1.0);
-    var plume_smoke = 0.0;
-    var plume_ember = 0.0;
-    var vent_glow = 0.0;
+    var smoke = 0.0;
+    var ember = 0.0;
+    var mouth = 0.0;
     for (var i = 0; i < 4; i++) {
         let v = uniforms.vents[i];
         if (v.z > 0.01) {
             let origin = v.xy / half_ws;
             let strength = clamp(v.z, 0.0, 2.0);
-            let p_data = thermal_plume(wx, wy, origin, t, v.w);
-            plume_smoke += p_data.x * strength;
-            plume_ember += p_data.y * strength;
-            let vd = vec2<f32>((wx - origin.x) * 1.1, (wy - origin.y) * 1.8);
-            vent_glow += exp(-dot(vd, vd) * 15.0) * strength;
+            let plume = thermal_plume(wx, wy, origin, t, v.w);
+            smoke += plume.x * strength;
+            ember += plume.y * strength;
+            let vd = vec2<f32>((wx - origin.x) * 1.4, (wy - origin.y) * 1.9);
+            mouth += exp(-dot(vd, vd) * 26.0) * strength * (0.90 + 0.10 * sin(t * 1.7 + v.w * 6.28));
         }
     }
+    col += vec3<f32>(0.020, 0.026, 0.034) * min(smoke, 1.2) * 0.55;
+    col += vec3<f32>(0.300, 0.085, 0.018) * min(ember, 1.1) * 0.62;
+    col += vec3<f32>(0.190, 0.045, 0.012) * min(mouth, 1.3) * 0.55;
 
-    // Attenuate caustic filaments sharply into deep abyss so floors stay velvety dark.
-    let abyss_atten = smoothstep(0.05, 0.90, sun_light);
-    base_col += shaft_tint * sun_rays * sun_light * 0.86;
-    base_col += vent_floor_col * min(vent_glow, 1.15) * 0.65;
-
-    // Ecological shock tinting.
-    if (uniforms.shock_dim > 0.001) {
-        base_col = mix(base_col, vec3<f32>(0.004, 0.009, 0.026), uniforms.shock_dim * 0.55);
-    }
     if (uniforms.shock_mutagen > 0.001) {
-        let pulse = 0.65 + 0.35 * sin(t * 2.3 + length(p_base) * 4.5);
-        caustic_tint += vec3<f32>(0.088, 0.024, 0.142) * uniforms.shock_mutagen * pulse;
+        let pulse = 0.65 + 0.35 * sin(t * 2.3 + length(vec2<f32>(wx, wy)) * 4.5);
+        col += vec3<f32>(0.060, 0.012, 0.105) * uniforms.shock_mutagen * pulse * (0.35 + lace + rays);
     }
 
-    // Soft rounded dark-water perimeter vignette (no hard rectangular world border).
-    let radial = length(p_base * 0.90);
-    let outer_falloff = smoothstep(1.52, 0.58, radial);
-    let water = base_col
-        + caustic_tint * (caustic_filaments * 0.56 + ambient_ripple * 0.32) * abyss_atten
-        + plume_smoke_col * min(plume_smoke, 1.20) * 0.72
-        + plume_ember_col * min(plume_ember, 0.95) * 0.68;
-    let col = water * (0.58 + 0.42 * outer_falloff);
-    return vec4<f32>(col, 1.0);
+    // Water simply gets darker beyond the pool; there is no visible world edge.
+    let edge = smoothstep(1.75, 0.70, length(vec2<f32>(wx * 0.86, wy * 0.90)));
+    return vec4<f32>(col * (0.34 + 0.66 * edge), 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -353,102 +367,126 @@ fn rock_vs(inst: RockInput, @builtin(vertex_index) vi: u32) -> RockOut {
     return out;
 }
 
-// World-scale directional layered columnar/sedimentary basalt strata.
-// Returns vec2(height, facets) where facets encodes fracture/crevice AO.
-fn rock_height(p: vec2<f32>, world_p: vec2<f32>, seed: f32) -> vec2<f32> {
-    let tilt = 0.22 + (fract(seed * 3.17) - 0.5) * 0.42;
-    let ct = cos(tilt);
-    let st = sin(tilt);
-    let sp = vec2<f32>(world_p.x * ct - world_p.y * st, world_p.x * st + world_p.y * ct);
-
-    let shift = vec2<f32>(seed * 1.9, seed * 3.1);
-    let warp = fbm2(sp * 5.8 + shift) - 0.5;
-    let strata_wave = 0.5 + 0.5 * sin((sp.y * 19.0 + warp * 4.8) * 3.14159265);
-    let terrace = smoothstep(0.16, 0.84, strata_wave);
-
-    let crag_n = fbm2(sp * 11.5 + shift * 1.7 + vec2<f32>(warp * 2.0, -warp * 1.5));
-    let ridge = 1.0 - abs(crag_n * 2.0 - 1.0);
-
-    // Subtle vertical columnar jointing fissures breaking across horizontal bedding planes.
-    let joint_n = abs(fbm2(vec2<f32>(sp.x * 16.0 + warp * 2.2, sp.y * 4.8) + shift * 2.1) * 2.0 - 1.0);
-    let crack_ao = smoothstep(0.03, 0.24, joint_n);
-
-    let dome = max(0.0, 1.0 - dot(p, p) * 0.68);
-    let height = dome * 0.56 + terrace * 0.20 + ridge * 0.16 + crack_ao * 0.10;
-    let facets = clamp(crack_ao * (0.48 + 0.52 * terrace), 0.0, 1.0);
-    return vec2<f32>(height, facets);
+// Nearest Voronoi facet: xy = random facet tilt, z = distance to the facet border.
+fn rock_facet(p: vec2<f32>, seed: f32) -> vec3<f32> {
+    let base = floor(p);
+    let f = p - base;
+    var d1 = 8.0;
+    var d2 = 8.0;
+    var tilt = vec2<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y));
+            let id = base + o + seed * 17.0;
+            let h = vec2<f32>(hash21(id), hash21(id + 31.7));
+            let d = length(o + h - f);
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                tilt = vec2<f32>(hash21(id + 5.3), hash21(id + 11.9)) - 0.5;
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    return vec3<f32>(tilt, d2 - d1);
 }
 
 @fragment
 fn rock_fs(in: RockOut) -> @location(0) vec4<f32> {
-    let p = in.uv;
+    let p = in.uv; // +y is up
     let plen = max(length(p), 1e-4);
     let dir = p / plen;
+    let t = uniforms.time;
 
-    // Distinct ridged-noise boulder silhouettes with subtle eccentricity (no lookalike pentagons).
-    let sil_ridge = 1.0 - abs(fbm2(dir * 2.1 + vec2<f32>(in.seed * 5.3, -in.seed * 3.7)) * 2.0 - 1.0);
-    let sil_fine = fbm2(dir * 4.4 + vec2<f32>(-in.seed * 2.9, in.seed * 6.1)) - 0.5;
-    let wobble = clamp((sil_ridge - 0.54) * 0.20 + sil_fine * 0.09, -0.11, 0.13);
-    let ecc = vec2<f32>(1.0 + 0.06 * sin(in.seed * 4.7), 1.0 - 0.06 * sin(in.seed * 4.7));
-    let r = length(p * ecc) + wobble;
+    let bulge = fbm2(dir * 1.7 + vec2<f32>(in.seed * 5.3, -in.seed * 3.7)) - 0.5;
+    let chip = fbm2(dir * 6.5 + vec2<f32>(-in.seed * 2.9, in.seed * 6.1)) - 0.5;
+    let r = plen * (1.0 + 0.10 * p.y / plen * step(0.0, p.y)) - bulge * 0.34 - chip * 0.10 + 0.02;
 
-    // Soft cast floor shadow shifted slightly down-right beneath the outcrop.
-    let shadow_p = p - vec2<f32>(0.09, -0.17);
-    let shadow_r = length(shadow_p * ecc) + wobble * 0.65;
-    if (r > 1.10 && shadow_r > 1.14) {
-        discard;
+    let warp = fbm2(p * 2.1 + in.seed * 3.0) - 0.5;
+    let big = rock_facet(p * 2.1 + warp * 0.8, in.seed);
+    let small = rock_facet(p * 5.6 - warp * 1.1, in.seed + 3.3);
+    let grain = fbm2(p * 13.0 + in.seed * 9.0);
+
+    // Boulder dome, broken into chiselled planes.
+    let dome = sqrt(max(1.0 - min(r * r, 1.0), 0.0));
+    var n = vec3<f32>(dir * min(r, 1.0) * 0.95, dome + 0.16);
+    n += vec3<f32>(big.xy * 0.62 + small.xy * 0.34 + (grain - 0.5) * 0.24, 0.0);
+    n = normalize(n);
+
+    let light = habitat_light(in.world_p.x, in.world_p.y);
+    let pal = water_palette();
+    let sun = normalize(vec3<f32>(-0.38, 0.80, 0.46));
+    let key = max(dot(n, sun), 0.0);
+    let sky = 0.5 + 0.5 * n.y;
+    let lace = caustics(vec2<f32>(in.world_p.x, in.world_p.y * 1.35) * 0.95, t * 0.34 + 21.0);
+    let crack = smoothstep(0.0, 0.13, big.z) * (0.62 + 0.38 * smoothstep(0.0, 0.16, small.z));
+
+    var stone = mix(vec3<f32>(0.050, 0.058, 0.074), vec3<f32>(0.118, 0.104, 0.096), fbm2(p * 1.5 + in.seed * 7.0));
+    stone *= 0.62 + 0.62 * grain;
+    let algae = smoothstep(0.18, 0.72, n.y + (fbm2(p * 5.0 + in.seed) - 0.5) * 1.1);
+    stone = mix(stone, vec3<f32>(0.030, 0.098, 0.056), algae * 0.62 * smoothstep(0.05, 0.45, light));
+
+    let sun_col = pal.ray * 5.2 + 0.25;
+    var col = stone * (sun_col * key * (0.16 + 1.25 * light) + pal.lit * sky * 1.7 + pal.mid * 1.2 + 0.05);
+    col += stone * sun_col * lace * key * light * 2.4;
+    col *= 0.52 + 0.48 * crack;
+    // Water-coloured light wraps the silhouette, separating rock from backdrop.
+    col += pal.ray * pow(clamp(r, 0.0, 1.0), 6.0) * max(dir.y * 0.7 + 0.42, 0.0) * (0.05 + 0.26 * light);
+
+    // Vents paint the undersides of nearby rocks.
+    let half_ws = max(uniforms.world_size * 0.5, 1.0);
+    for (var i = 0; i < 4; i++) {
+        let v = uniforms.vents[i];
+        if (v.z > 0.01) {
+            let to_v = v.xy / half_ws - in.world_p;
+            let d2 = dot(to_v, to_v);
+            let facing = max(dot(n, normalize(vec3<f32>(to_v.x, -to_v.y, 0.12))), 0.0);
+            col += stone * vec3<f32>(1.5, 0.40, 0.09) * facing * facing * exp(-d2 * 16.0) * min(v.z, 1.5);
+        }
     }
 
-    // 3-tap forward finite differences (50% cheaper than 5-tap central differences).
-    let eps = 0.030;
-    let hc_f = rock_height(p, in.world_p, in.seed);
-    let h_x = rock_height(p + vec2<f32>(eps, 0.0), in.world_p + vec2<f32>(in.wp_eps, 0.0), in.seed).x;
-    let h_y = rock_height(p + vec2<f32>(0.0, eps), in.world_p + vec2<f32>(0.0, -in.wp_eps), in.seed).x;
-    let hx = (h_x - hc_f.x) * 2.0;
-    let hy = (h_y - hc_f.x) * 2.0;
-    let normal = normalize(vec3<f32>(-hx * 5.6, -hy * 5.6, 1.0));
+    let aa = max(uniforms.px_world * 1.5 / max(in.wp_eps / 0.030 * half_ws, 1.0), 0.006);
+    let mask = smoothstep(1.0 + aa, 1.0 - aa, r);
 
-    let rock_mask = smoothstep(1.01, 0.90, r);
-    let crevice_ao = hc_f.y;
-    let grain = fbm2(in.world_p * 26.0 + vec2<f32>(in.seed * 3.1, in.seed * 5.9));
+    // Bioluminescent polyps rooted along upper ledges, swaying together in the current.
+    let around = atan2(p.x, p.y);
+    let slots = 34.0;
+    let slot = floor(around / 6.2831853 * slots);
+    let ph = hash21(vec2<f32>(slot + 2.3, in.seed * 41.0));
+    let pk = hash21(vec2<f32>(slot + 7.9, in.seed * 23.0));
+    var polyp = vec3<f32>(0.0);
+    var polyp_a = 0.0;
+    let upward = smoothstep(0.05, 0.55, cos(around));
+    if (ph > 0.34 && upward > 0.0) {
+        let tall = (0.09 + 0.21 * pk) * upward;
+        let centre = (slot + 0.5) / slots * 6.2831853;
+        let root_dir = vec2<f32>(sin(centre), cos(centre));
+        let root = (0.93 + (fbm2(root_dir * 1.7 + vec2<f32>(in.seed * 5.3, -in.seed * 3.7)) - 0.5) * 0.34)
+            / (1.0 + 0.10 * max(root_dir.y, 0.0));
+        let up = clamp((plen - root) / tall, 0.0, 1.35);
+        let sway = sin(t * 0.8 + slot * 0.35 + in.seed * 9.0) * 0.035 * up * up;
+        let off = abs(around - centre - sway) * plen;
+        let stalk = smoothstep(0.017, 0.006, off) * step(plen, root + tall) * step(root - 0.03, plen);
+        let tip_d = length(vec2<f32>(off, plen - root - tall));
+        let breathe = 0.65 + 0.35 * sin(t * 1.1 + ph * 20.0);
+        let tip = smoothstep(0.034, 0.010, tip_d);
+        let halo = exp(-tip_d * tip_d * 520.0) * breathe;
+        let hue = select(vec3<f32>(0.95, 0.22, 0.50), vec3<f32>(0.10, 0.85, 0.80), fract(in.seed * 7.7 + pk * 0.35) > 0.5);
+        polyp = hue * (stalk * 0.10 + tip * (0.55 + 0.75 * breathe) + halo * 0.30);
+        polyp_a = max(stalk * 0.75, tip * 0.9);
+    }
 
-    // Top-left euphotic light + subtle bottom warm hydrothermal catchlight.
-    let sun_dir = normalize(vec3<f32>(-0.28, 0.86, 0.42));
-    let vent_dir = normalize(vec3<f32>(0.16, -0.92, 0.34));
-    let ndl = max(0.0, dot(normal, sun_dir));
-    let vent_ndl = max(0.0, dot(normal, vent_dir));
-    let rim_up = smoothstep(0.64, 0.96, r) * max(0.0, dot(dir, normalize(vec2<f32>(-0.25, 0.95))));
-    let rim_down = smoothstep(0.66, 0.96, r) * max(0.0, dot(dir, normalize(vec2<f32>(0.12, -0.98))));
-    let caustic_shimmer = 0.55 + 0.45 * sin(in.world_p.x * 16.0 + in.world_p.y * 7.0 + uniforms.time * 0.85 + in.seed);
-    // Matte wet volcanic basalt sheen (restrained low-power broad lobe, no plastic gloss).
-    let rough_spec = pow(max(0.0, dot(reflect(-sun_dir, normal), vec3<f32>(0.0, 0.0, 1.0))), 5.5);
+    // Contact shadow falls away from the sun.
+    let shade_r = length(p - vec2<f32>(0.07, -0.15));
+    let shadow = smoothstep(1.24, 0.80, shade_r) * 0.50 * (1.0 - mask);
 
-    let basalt_dark = vec3<f32>(0.008, 0.013, 0.024);
-    let basalt_mid = vec3<f32>(0.027, 0.041, 0.060);
-    var col = mix(basalt_dark, basalt_mid, clamp(hc_f.x * 0.62 + grain * 0.36, 0.0, 1.0) * (0.34 + 0.66 * ndl));
-    col *= 0.44 + 0.56 * crevice_ao;
-
-    // Subtle olive-emerald biofilm/moss crust on sunlit upward-facing ledges.
-    let sun_fade = 1.0 - uniforms.shock_dim * 0.65;
-    let moss_n = fbm2(in.world_p * 18.0 + vec2<f32>(in.seed * 2.3, 4.1));
-    let ledge = smoothstep(0.10, 0.60, normal.y) * smoothstep(-0.22, 0.52, p.y)
-        * smoothstep(0.38, 0.72, moss_n);
-    let moss_col = vec3<f32>(0.022, 0.064, 0.040) * (0.42 + 0.58 * ndl) * sun_fade;
-    col = mix(col, moss_col, ledge * 0.62);
-
-    // Sunlit cyan caustic ridge catchlight + understated rough stone sheen.
-    let rim_col = vec3<f32>(0.088, 0.30, 0.35) * sun_fade;
-    col += rim_col * (rim_up * (0.58 + 0.46 * caustic_shimmer) + rough_spec * 0.075);
-    // Warm mineral bottom rim catchlight from hydrothermal vents.
-    col += vec3<f32>(0.155, 0.072, 0.026) * (rim_down * 0.60 + vent_ndl * smoothstep(0.55, 0.95, r) * 0.22);
-
-    // Premultiplied alpha: dark contact AO skirt + soft cast floor shadow beneath rock.
-    let ao_halo = smoothstep(1.08, 0.90, r) * (1.0 - rock_mask);
-    let cast_shadow = smoothstep(1.12, 0.66, shadow_r) * (1.0 - rock_mask);
-    let shadow_a = clamp(ao_halo * 0.36 + cast_shadow * 0.42, 0.0, 0.60);
-    let rock_a = rock_mask * 0.97;
-    let alpha = clamp(rock_a + shadow_a * (1.0 - rock_a), 0.0, 0.98);
-    return vec4<f32>(col * rock_a, alpha);
+    let rock_rgb = col * mask * (1.0 - polyp_a) + polyp;
+    let alpha = clamp(mask + polyp_a * (1.0 - mask) + shadow * (1.0 - mask), 0.0, 1.0);
+    if (alpha < 0.003 && dot(polyp, vec3<f32>(1.0)) < 0.001) {
+        discard;
+    }
+    return vec4<f32>(rock_rgb, alpha);
 }
 
 // ---------------------------------------------------------------------------
@@ -477,12 +515,14 @@ fn mote_vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> 
         * (0.65 + 0.35 * depth) * uniforms.camera_zoom * ascale;
     let wrapped = fract(p * 0.5 + 0.5) * 2.0 - 1.0;
     let edge_fade = smoothstep(1.02, 0.78, abs(wrapped.x)) * smoothstep(1.02, 0.78, abs(wrapped.y));
-    let sz = (0.0022 + 0.0036 * depth) * clamp(uniforms.camera_zoom * 0.5 + 0.5, 0.7, 1.8);
+    // One mote in nine drifts close to the lens and falls out of focus.
+    let near = step(0.89, hash21(vec2<f32>(id * 3.31 + 5.7, 29.3)));
+    let sz = mix(0.0020 + 0.0034 * depth, 0.012 + 0.020 * h1, near) * clamp(uniforms.camera_zoom * 0.5 + 0.5, 0.7, 1.8);
     let q = QUAD_VERTICES[vi];
     out.pos = vec4<f32>(wrapped + q * sz * ascale, 0.0, 1.0);
     out.uv = q;
-    out.alpha = (0.07 + 0.14 * depth) * (0.65 + 0.35 * sin(t * 0.9 + id * 2.3)) * edge_fade;
-    out.tint = h1;
+    out.alpha = mix(0.10 + 0.20 * depth, 0.014, near) * (0.65 + 0.35 * sin(t * 0.9 + id * 2.3)) * edge_fade;
+    out.tint = h1 + near * 2.0;
     return out;
 }
 
@@ -492,11 +532,12 @@ fn mote_fs(in: MoteOut) -> @location(0) vec4<f32> {
     if (d > 1.0) {
         discard;
     }
-    let glow = exp(-d * d * 4.5);
+    let disc = smoothstep(1.0, 0.82, d) * (0.55 + 0.45 * smoothstep(0.55, 0.95, d));
+    let glow = select(exp(-d * d * 4.5), disc, in.tint > 1.5);
     let col = mix(
-        srgb_to_linear(vec3<f32>(0.24, 0.70, 0.86)),
-        srgb_to_linear(vec3<f32>(0.46, 0.88, 0.76)),
-        in.tint,
+        srgb_to_linear(vec3<f32>(0.40, 0.78, 0.90)),
+        srgb_to_linear(vec3<f32>(0.70, 0.94, 0.84)),
+        fract(in.tint),
     );
     return vec4<f32>(col * glow * in.alpha, glow * in.alpha);
 }
@@ -544,13 +585,11 @@ fn nutrient_fs(in: NutrientOut) -> @location(0) vec4<f32> {
     if (raw_r >= 1.0) {
         discard;
     }
-    // Delicate organic shape wobble so drifting droplets read as living micro-orbs.
+    // Faint surface-tension shimmer on an otherwise round droplet.
     let ang = atan2(in.uv.y, in.uv.x);
-    let wobble = 0.06 * sin(ang * 3.0 + uniforms.time * 1.6 + in.seed * 19.0)
-        + 0.035 * cos(ang * 5.0 - uniforms.time * 1.15 + in.seed * 31.0);
-    let r = max(0.0, raw_r * (1.0 + wobble));
+    let r = raw_r * (1.0 + 0.030 * sin(ang * 3.0 + uniforms.time * 1.6 + in.seed * 19.0));
     let pulse = 0.88 + 0.12 * sin(uniforms.time * 2.6 + in.seed * 19.0);
-    let core = smoothstep(0.42, 0.07, r);
+    let core = smoothstep(0.34, 0.05, r);
     let edge_env = max(1.0 - raw_r, 0.0);
     let halo = exp(-r * r * 6.8) * edge_env * (1.4 - 0.4 * edge_env);
     let halo_var = 0.72 + 0.42 * in.intensity;
@@ -603,7 +642,7 @@ struct CellInput {
     @location(10) highlight: f32,
     @location(11) ancestor_flag: f32,
     @location(12) extra: vec4<f32>,      // (age_frac, org_seed, squash, damage/debris)
-    @location(13) traits: vec4<f32>,     // (toxin, camouflage, toxin_resist, 0.0)
+    @location(13) traits: vec4<f32>,     // (toxin, camouflage, toxin_resist, voice_glow)
     @location(14) ecology: vec4<f32>,    // (infection, mating_display, territory, symbiosis)
 }
 
@@ -635,11 +674,11 @@ fn resolve_cell_color_mode(mode: f32, lineage_rgb: vec3<f32>, cell_type: f32, he
     if (mode > 1.5) {
         // 2 = Live CTRNN neural activity lens
         let act = clamp(neural, 0.0, 1.0);
-        return mix(
-            srgb_to_linear(vec3<f32>(0.10, 0.28, 0.56)),
-            srgb_to_linear(vec3<f32>(1.00, 0.88, 0.34)),
-            act,
-        );
+        // Three stops, so mid activity stays vivid instead of passing through grey.
+        let calm = srgb_to_linear(vec3<f32>(0.12, 0.34, 0.92));
+        let busy = srgb_to_linear(vec3<f32>(0.92, 0.26, 0.72));
+        let blaze = srgb_to_linear(vec3<f32>(1.00, 0.90, 0.36));
+        return mix(mix(calm, busy, smoothstep(0.05, 0.50, act)), blaze, smoothstep(0.50, 0.95, act));
     }
     if (mode > 0.5) {
         // 1 = Pure phylogenetic lineage colour (already linear RGB)
@@ -687,11 +726,8 @@ fn wake_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> WakeOut {
     let dir = select(vec2<f32>(cos(inst.world_angle), sin(inst.world_angle)), delta / max(spd, 1e-4), spd > 0.03);
     let perp = vec2<f32>(-dir.y, dir.x);
 
-    let b_prog = clamp(inst.birth_progress, 0.0, 1.0);
-    let b_ease = smoothstep(0.0, 0.85, b_prog);
-    let b_swell = 0.055 * sin(b_prog * 3.14159265) * smoothstep(0.20, 0.85, b_prog);
-    let birth_scale = clamp(mix(0.18, 1.0, b_ease) + b_swell, 0.12, 1.08);
-    let birth_alpha = smoothstep(0.0, 0.32, b_prog);
+    let birth_scale = birth_growth(inst.birth_progress);
+    let birth_alpha = smoothstep(0.0, 0.32, inst.birth_progress);
     let r_world = inst.radius * uniforms.creature_scale * birth_scale;
     let tail_len = r_world * (0.9 + wake_strength * 2.2 + is_flag * 1.1);
     let tail_w = r_world * (0.55 + is_flag * 0.22);
@@ -708,7 +744,7 @@ fn wake_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> WakeOut {
     out.pos = vec4<f32>(sc, 0.0, 1.0);
     out.uv = q;
     out.color = resolve_cell_color(inst.color, ctype, inst.health, inst.neural_activity);
-    out.alpha = wake_strength * (0.12 + 0.14 * is_flag) * hi_mul * birth_alpha * stealth_wake;
+    out.alpha = wake_strength * (0.050 + 0.085 * is_flag) * hi_mul * birth_alpha * stealth_wake;
     return out;
 }
 
@@ -717,7 +753,7 @@ fn wake_fs(in: WakeOut) -> @location(0) vec4<f32> {
     let x = in.uv.x;
     let y = in.uv.y;
     let taper = clamp((x + 1.0) * 0.5, 0.0, 1.0);
-    let profile = exp(-y * y * (3.2 + 3.5 * (1.0 - taper))) * taper * (1.0 - taper * 0.35);
+    let profile = exp(-y * y * (3.2 + 3.5 * (1.0 - taper))) * taper * (1.0 - taper * 0.35) * smoothstep(1.0, 0.55, x);
     let a = profile * in.alpha;
     if (a < 0.002) {
         discard;
@@ -726,7 +762,260 @@ fn wake_fs(in: WakeOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Interpolated Cytoplasmic Cell Bridges (Locked 12-float / 48-byte ABI)
+// 7. Living Bodies: one smooth-min membrane per organism over its cells
+// ---------------------------------------------------------------------------
+
+const MAX_BODY_CELLS: u32 = 24u;
+
+struct BodyInput {
+    @location(0) range: vec4<f32>, // first_cell, cell_count, org_seed, voice_glow
+}
+
+struct BodyOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec2<f32>,
+    @location(1) @interpolate(flat) range: vec2<u32>,
+    @location(2) @interpolate(flat) misc: vec4<f32>,    // org_seed, voice_glow, mean radius, alpha fade
+    @location(3) @interpolate(flat) core: vec4<f32>,    // core x, core y, heading, highlight
+    @location(4) @interpolate(flat) tint: vec4<f32>,    // membrane colour, health
+    @location(5) @interpolate(flat) traits: vec4<f32>,  // toxin, visible camouflage, birth, ancestor
+    @location(6) @interpolate(flat) ecology: vec4<f32>, // infection, mating, territory, symbiosis
+}
+
+struct BodyField {
+    dist: f32,       // signed distance to the membrane in world units (< 0 inside)
+    grad: vec2<f32>, // outward direction
+    wound: f32,      // damage of the nearest tissue
+}
+
+fn birth_growth(birth: f32) -> f32 {
+    let b = clamp(birth, 0.0, 1.0);
+    let swell = 0.055 * sin(b * 3.14159265) * smoothstep(0.20, 0.85, b);
+    return clamp(mix(0.18, 1.0, smoothstep(0.0, 0.85, b)) + swell, 0.12, 1.08);
+}
+
+fn body_cell_disc(c: CellData) -> vec3<f32> {
+    let p = mix(c.pos.xy, c.pos.zw, uniforms.interpolation_factor);
+    return vec3<f32>(p, c.geo.x * uniforms.creature_scale * birth_growth(c.life.y));
+}
+
+@vertex
+fn body_vs(inst: BodyInput, @builtin(vertex_index) vi: u32) -> BodyOut {
+    var out: BodyOut;
+    let first = u32(inst.range.x + 0.5);
+    let count = min(u32(inst.range.y + 0.5), MAX_BODY_CELLS);
+    let head = body_cells[first];
+
+    var lo = vec2<f32>(1.0e9);
+    var hi = vec2<f32>(-1.0e9);
+    var rad = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let d = body_cell_disc(body_cells[first + i]);
+        lo = min(lo, d.xy - d.z);
+        hi = max(hi, d.xy + d.z);
+        rad += d.z;
+    }
+    rad = rad / f32(max(count, 1u));
+    let glow = clamp(inst.range.w, 0.0, 1.0);
+    let marked = head.life.z > 0.35 || head.life.w > 0.5;
+    let pad = rad * (1.15 + 1.9 * glow + select(0.0, 1.0, marked));
+    let world = mix(lo - pad, hi + pad, QUAD_VERTICES[vi] * 0.5 + 0.5);
+
+    let ff = smoothstep(0.0, 1.0, clamp(uniforms.focus_fade, 0.0, 1.0));
+    let dim = select(1.0, mix(1.0, 0.16, ff), head.life.z < -0.2);
+    let toxin = clamp(head.traits.x, 0.0, 1.0);
+
+    out.pos = vec4<f32>(world_to_screen(world, aspect_scale()), 0.0, 1.0);
+    out.world = world;
+    out.range = vec2<u32>(first, count);
+    out.misc = vec4<f32>(inst.range.z, glow, rad, dim * smoothstep(0.0, 0.32, head.life.y));
+    out.core = vec4<f32>(body_cell_disc(head).xy, head.organ.y, head.life.z);
+    out.tint = vec4<f32>(
+        resolve_cell_color(head.geo.yzw, 0.0, head.organ.z, head.organ.w),
+        clamp(head.organ.z, 0.15, 1.0),
+    );
+    out.traits = vec4<f32>(
+        toxin,
+        clamp(head.traits.y, 0.0, 1.0) * (1.0 - toxin * 0.55),
+        clamp(head.life.y, 0.0, 1.0),
+        head.life.w,
+    );
+    out.ecology = head.ecology;
+    return out;
+}
+
+// Exponential smooth-min over every cell disc fuses the body into one gel outline.
+fn body_field(world: vec2<f32>, range: vec2<u32>, rad: f32, seed: f32) -> BodyField {
+    let k = rad * 0.36;
+    var sum = 0.0;
+    var grad = vec2<f32>(0.0);
+    var wound = 0.0;
+    for (var i = 0u; i < range.y; i++) {
+        let c = body_cells[range.x + i];
+        let disc = body_cell_disc(c);
+        let v = world - disc.xy;
+        let l = max(length(v), 1.0e-3);
+        let w = exp(clamp(-(l - disc.z * 1.06) / k, -40.0, 12.0));
+        sum += w;
+        grad += v / l * w;
+        wound += clamp(c.extra.w, 0.0, 1.0) * w;
+    }
+    sum = max(sum, 1.0e-18);
+    // Slow breathing plus a tiny travelling ripple keeps the skin alive at rest.
+    let breathe = sin(uniforms.time * 1.25 + seed * 40.0) * 0.028
+        + sin(dot(world, vec2<f32>(0.31, 0.23)) + uniforms.time * 1.9 + seed * 17.0) * 0.022;
+    var f: BodyField;
+    f.dist = -k * log(sum) - rad * breathe;
+    f.grad = grad / sum;
+    f.wound = wound / sum;
+    return f;
+}
+
+fn body_normal(f: BodyField, rad: f32) -> vec4<f32> {
+    let h = clamp(-f.dist / (rad * 1.05), 0.0, 1.0);
+    let slope = 1.0 - h;
+    let z = sqrt(max(1.0 - slope * slope, 0.0));
+    return vec4<f32>(normalize(vec3<f32>(f.grad * slope, z + 0.12)), slope);
+}
+
+fn anatomy_weight() -> f32 {
+    return 1.0 - smoothstep(0.05, 0.85, abs(uniforms.color_mode)) * 0.72;
+}
+
+// Thin-film interference colour for wet membranes.
+fn thin_film(x: f32) -> vec3<f32> {
+    return 0.5 + 0.5 * cos(6.2831853 * (x + vec3<f32>(0.00, 0.33, 0.67)));
+}
+
+@fragment
+fn body_fs(in: BodyOut) -> @location(0) vec4<f32> {
+    let seed = in.misc.x;
+    let voice = in.misc.y;
+    let rad = in.misc.z;
+    let f = body_field(in.world, in.range, rad, seed);
+    let reach = rad * (1.1 + 1.8 * voice + select(0.0, 1.0, in.core.w > 0.35 || in.traits.w > 0.5));
+    if (f.dist > reach) {
+        discard;
+    }
+
+    let aa = max(uniforms.px_world * 0.85, rad * 0.012);
+    let inside = smoothstep(aa, -aa, f.dist);
+    let n = body_normal(f, rad);
+    let fresnel = pow(n.w, 2.6);
+    let tint = in.tint.rgb;
+    let vigour = 0.62 + 0.46 * in.tint.w;
+    let anat = anatomy_weight();
+    let half_ws = max(uniforms.world_size * 0.5, 1.0);
+    let light = habitat_light(in.world.x / half_ws, in.world.y / half_ws);
+
+    // Body-space coordinates keep cytoplasm and markings attached as the creature turns.
+    let ca = cos(in.core.z);
+    let sa = sin(in.core.z);
+    let rel = (in.world - in.core.xy) / rad;
+    let local = vec2<f32>(rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca);
+    let cyto = fbm2(local * 1.7 + vec2<f32>(seed * 31.0 + uniforms.time * 0.10, seed * 17.0 - uniforms.time * 0.07));
+    let grain = smoothstep(0.60, 0.80, vnoise(local * 6.0 + seed * 53.0));
+
+    // Translucent gel: water shows through the middle, colour gathers toward the rim,
+    // sunlight enters from above and warms the far side like a backlit jelly.
+    let through = clamp(dot(n.xy, vec2<f32>(0.25, 0.97)), 0.0, 1.0);
+    let top = clamp(dot(n.xy, vec2<f32>(-0.25, -0.97)), 0.0, 1.0);
+    var gel = tint * (0.10 + 0.15 * cyto + 0.05 * grain);
+    gel += tint * fresnel * (0.42 + 0.50 * top + 0.35 * through * light);
+    gel += tint * through * light * 0.16;
+    gel += mix(tint, thin_film(n.w * 1.1 + cyto * 0.5 + seed), 0.30) * fresnel * 0.16;
+    var a = mix(0.40, 0.76, fresnel) + 0.10 * cyto;
+    gel *= vigour;
+
+    // Venom: warning spots seated just under the skin.
+    let toxin = smoothstep(0.16, 0.92, in.traits.x) * anat;
+    if (toxin > 0.01) {
+        let spots = smoothstep(0.62, 0.76, vnoise(local * 3.1 + seed * 71.0)) * smoothstep(0.15, 0.55, n.w);
+        let tox = mix(vec3<f32>(0.42, 1.00, 0.02), vec3<f32>(0.90, 0.05, 0.75), step(0.5, fract(seed * 13.7)));
+        gel += tox * spots * toxin * (0.52 + 0.14 * sin(uniforms.time * 2.6 + seed * 12.0));
+    }
+    // Infection: sour turbid blooms spreading through the cytoplasm.
+    let infection = clamp(in.ecology.x, 0.0, 1.0);
+    if (infection > 0.04) {
+        let bloom = smoothstep(0.48, 0.74, fbm2(local * 2.4 + vec2<f32>(seed * 7.0, uniforms.time * 0.06)));
+        gel = mix(gel, vec3<f32>(0.22, 0.24, 0.05), infection * (0.24 + 0.50 * bloom));
+        a = mix(a, 0.86, infection * bloom * 0.7);
+    }
+    // Wounds bruise the surrounding tissue.
+    gel = mix(gel, vec3<f32>(0.42, 0.05, 0.05), clamp(f.wound, 0.0, 1.0) * 0.42);
+
+    // Social states read as a coloured rim: courtship rose, territory amber, symbiosis teal.
+    let rim_line = exp(-pow(f.dist / (rad * 0.16), 2.0));
+    let social = vec3<f32>(1.00, 0.36, 0.60) * smoothstep(0.14, 0.7, in.ecology.y)
+        + vec3<f32>(1.00, 0.40, 0.08) * smoothstep(0.15, 0.8, in.ecology.z) * 0.7
+        + vec3<f32>(0.10, 0.90, 0.68) * smoothstep(0.12, 0.7, in.ecology.w) * 0.8;
+    gel += social * rim_line * 0.36 * anat;
+
+    // Singing creatures light up from within while their note sounds.
+    gel += tint * voice * (0.42 + 0.95 * fresnel);
+
+    // Camouflage thins the body toward clear glass.
+    let camo = smoothstep(0.12, 0.95, in.traits.y) * anat * select(1.0, 0.25, in.core.w > 0.35);
+    a *= 1.0 - camo * 0.62;
+    gel *= 1.0 - camo * 0.66;
+
+    // Outer light: soft aura, a fringe of beating cilia, and the voice halo.
+    let out_d = max(f.dist, 0.0) / rad;
+    let around = atan2(local.y, local.x);
+    let cilia = smoothstep(0.30, 0.95, sin(around * 46.0 + sin(uniforms.time * 3.0 + around * 5.0) * 0.8))
+        * smoothstep(0.20, 0.0, out_d);
+    var outer = tint * (exp(-out_d * 4.2) * 0.075 + cilia * 0.11) * vigour * (1.0 - camo);
+    outer += tint * voice * exp(-out_d * 1.9) * 0.46;
+    // Newborns emerge inside a fading pearl of light.
+    outer += mix(tint, vec3<f32>(1.0), 0.5) * (1.0 - in.traits.z) * exp(-out_d * 3.4) * 0.30;
+
+    // Selection outline follows the body; kin get a quieter one, ancestors a dashed gold one.
+    let ff = smoothstep(0.0, 1.0, clamp(uniforms.focus_fade, 0.0, 1.0));
+    let line_w = max(uniforms.px_world * 0.9, rad * 0.045);
+    if (in.core.w > 0.75) {
+        let line = smoothstep(line_w * 1.6, line_w * 0.4, abs(f.dist - rad * mix(1.05, 0.58, ff)));
+        let march = 0.55 + 0.45 * smoothstep(-0.2, 0.2, sin(around * 12.0 - uniforms.time * 1.6));
+        outer += vec3<f32>(0.80, 0.96, 1.0) * line * march * ff * 1.1;
+    } else if (in.core.w > 0.35) {
+        outer += mix(tint, vec3<f32>(1.0), 0.35) * smoothstep(line_w * 1.4, line_w * 0.3, abs(f.dist - rad * 0.42)) * ff * 0.55;
+    }
+    if (in.traits.w > 0.5) {
+        let dash = smoothstep(-0.1, 0.1, sin(around * 14.0 + uniforms.time * 0.9));
+        outer += vec3<f32>(1.0, 0.80, 0.42) * smoothstep(line_w * 1.6, line_w * 0.4, abs(f.dist - rad * 0.72)) * dash * 0.7;
+    }
+
+    let fade = in.misc.w;
+    let alpha = clamp(a, 0.0, 0.94) * inside;
+    return vec4<f32>((gel * inside + outer * (1.0 - inside)) * fade, alpha * fade);
+}
+
+// Wet sheen drawn over the organs so they sit inside the body rather than on it.
+@fragment
+fn body_gloss_fs(in: BodyOut) -> @location(0) vec4<f32> {
+    let rad = in.misc.z;
+    let f = body_field(in.world, in.range, rad, in.misc.x);
+    let aa = max(uniforms.px_world * 0.85, rad * 0.012);
+    let inside = smoothstep(aa, -aa, f.dist);
+    if (inside < 0.004) {
+        discard;
+    }
+    let n = body_normal(f, rad);
+    let half_ws = max(uniforms.world_size * 0.5, 1.0);
+    let light = habitat_light(in.world.x / half_ws, in.world.y / half_ws);
+    let half_v = normalize(vec3<f32>(-0.30, -0.72, 0.82));
+    let ndh = max(dot(n.xyz, half_v), 0.0);
+    let window = pow(ndh, 70.0) * 0.55 + pow(ndh, 14.0) * 0.075;
+    let film = thin_film(n.w * 1.3 + in.misc.x * 3.0 + uniforms.time * 0.02);
+    let edge = pow(n.w, 5.0);
+    let camo = smoothstep(0.12, 0.95, in.traits.y) * anatomy_weight();
+    var gloss = mix(vec3<f32>(0.80, 0.95, 1.0), in.tint.rgb, 0.25) * window * (0.35 + 0.75 * light);
+    gloss += mix(in.tint.rgb, film, 0.38) * edge * (0.20 + 0.25 * max(-n.y, 0.0));
+    gloss *= (1.0 - camo * 0.55) * (1.0 - clamp(in.ecology.x, 0.0, 1.0) * 0.5) * (0.6 + 0.4 * in.tint.w);
+    return vec4<f32>(gloss * inside * in.misc.w, 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Nerve Cords (Locked 12-float / 48-byte bond ABI)
 // ---------------------------------------------------------------------------
 
 struct BondInput {
@@ -740,13 +1029,13 @@ struct BondOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec3<f32>,
     @location(2) alpha: f32,
+    @location(3) @interpolate(flat) phase: f32,
 }
 
 @vertex
 fn bond_vs(inst: BondInput, @builtin(vertex_index) vi: u32) -> BondOut {
     var out: BondOut;
     let q = QUAD_VERTICES[vi];
-    let ascale = aspect_scale();
 
     // Smoothly interpolate bond endpoints between physics steps to prevent snapping.
     let raw_prev0 = inst.prev_endpoints.xy;
@@ -759,7 +1048,6 @@ fn bond_vs(inst: BondInput, @builtin(vertex_index) vi: u32) -> BondOut {
     let p0 = mix(prev0, curr0, uniforms.interpolation_factor);
     let p1 = mix(prev1, curr1, uniforms.interpolation_factor);
 
-    let mid = (p0 + p1) * 0.5;
     let d = p1 - p0;
     let len = max(length(d), 0.1);
     let dir = d / len;
@@ -776,51 +1064,31 @@ fn bond_vs(inst: BondInput, @builtin(vertex_index) vi: u32) -> BondOut {
         hi_mul = mix(1.0, 0.18, ff);
     }
 
-    // Wide wet gelatinous collar flares hug both cells; smoothly thicken budding bridges from 0.
-    let half_w = max(raw_w, 0.0) * uniforms.creature_scale * 1.58;
-    let world_p = mid + dir * (q.x * len * 0.70) + perp * (q.y * half_w);
-    out.pos = vec4<f32>(world_to_screen(world_p, ascale), 0.0, 1.0);
+    let half_w = max(raw_w, 0.0) * uniforms.creature_scale * 0.62;
+    let world_p = (p0 + p1) * 0.5 + dir * (q.x * len * 0.5) + perp * (q.y * half_w);
+    out.pos = vec4<f32>(world_to_screen(world_p, aspect_scale()), 0.0, 1.0);
     out.uv = q;
     out.color = inst.color_meta.xyz; // already linear RGB
-    out.alpha = hi_mul;
+    out.alpha = hi_mul * clamp(raw_w, 0.0, 1.0);
+    out.phase = hash21(inst.color_meta.xy * 7.0 + raw_w);
     return out;
 }
 
 @fragment
 fn bond_fs(in: BondOut) -> @location(0) vec4<f32> {
-    // Organic hourglass waist with translucent outer cytoplasmic sheath & smooth collars.
-    let ax = abs(in.uv.x);
-    let flare = smoothstep(0.0, 0.95, ax);
-    let sheath_pinch = 0.56 + 0.44 * flare * flare;
-    let core_pinch = 0.42 + 0.58 * flare * flare;
-    let sy = abs(in.uv.y) / sheath_pinch;
-    if (sy > 1.0) {
-        discard;
-    }
-    let cy = abs(in.uv.y) / core_pinch;
-
-    let end_fade = smoothstep(1.0, 0.72, ax);
-    let sheath = smoothstep(1.0, 0.10, sy) * (0.78 + 0.22 * flare) * end_fade;
-    let body = smoothstep(1.0, 0.16, cy) * (0.86 + 0.14 * flare) * end_fade;
-    let pell_d = (cy - 0.82) * 5.8;
-    let pellicle = exp(-pell_d * pell_d) * end_fade * 0.36;
-    let nerve = exp(-cy * cy * 18.0) * end_fade * 0.24;
-
-    let white = vec3<f32>(0.94, 0.99, 1.00);
-    let raw_alpha = clamp(sheath * 0.30 + body * 0.44 + pellicle * 0.28, 0.0, 0.86);
-    let alpha = raw_alpha * min(in.alpha, 1.0);
-    if (alpha < 0.004) {
-        discard;
-    }
-    let boost = select(1.0, 1.18, in.alpha > 1.05);
-    let col = (in.color * (0.20 * sheath + 0.36 * body + 0.40 * pellicle)
-        + mix(in.color, white, 0.46) * (pellicle * 0.22 + nerve)) * boost;
-    // Output premultiplied RGB proportional to coverage & highlight fade.
-    return vec4<f32>(col * min(in.alpha, 1.0), alpha);
+    // A luminous thread with one signal travelling outward from the core.
+    let along = in.uv.x * 0.5 + 0.5;
+    let y = in.uv.y + sin(along * 9.0 + in.phase * 6.28) * 0.18;
+    let ends = smoothstep(1.0, 0.7, abs(in.uv.x));
+    let cord = exp(-y * y * 16.0) * ends;
+    let signal_x = fract(uniforms.time * 0.55 + in.phase) * 1.5 - 0.25;
+    let signal = exp(-pow((along - signal_x) * 7.0, 2.0)) * exp(-y * y * 7.0) * ends;
+    let col = mix(in.color, vec3<f32>(0.85, 0.97, 1.0), 0.35);
+    return vec4<f32>(col * (cord * 0.20 + signal * 0.34) * in.alpha, cord * 0.10 * min(in.alpha, 1.0));
 }
 
 // ---------------------------------------------------------------------------
-// 8. Dark-Field Microscopy Cellular Organelles (Core / Photo / Flagellum / Eye / Jaw / Armor)
+// 9. Organs (Core / Photo / Flagellum / Eye / Jaw / Armor), drawn inside the membrane
 // ---------------------------------------------------------------------------
 
 struct CellOut {
@@ -831,8 +1099,8 @@ struct CellOut {
     @location(3) organ_b: vec4<f32>, // phase_drive, birth_progress, highlight, ancestor_flag
     @location(4) extra: vec4<f32>,   // age_frac, org_seed, squash, damage/debris
     @location(5) dic_dir: vec2<f32>, // screen-consistent oblique DIC light vector in local UV space
-    @location(6) traits: vec4<f32>,  // toxin, camouflage, toxin_resist, 0.0
-    @location(7) ecology: vec4<f32>, // infection, mating_display, territory, symbiosis
+    @location(6) traits: vec4<f32>,  // toxin, camouflage, toxin_resist, voice_glow
+    @location(7) @interpolate(flat) scale: f32, // world units per local unit
 }
 
 @vertex
@@ -846,27 +1114,16 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
     let hi = inst.highlight;
     let birth = clamp(inst.birth_progress, 0.0, 1.0);
 
-    // Smooth organic cytokinesis emergence from 0.18x with subtle elastic swell as cell inflates.
-    let b_ease = smoothstep(0.0, 0.85, birth);
-    let b_swell = 0.055 * sin(birth * 3.14159265) * smoothstep(0.20, 0.85, birth);
-    let birth_scale = clamp(mix(0.18, 1.0, b_ease) + b_swell, 0.12, 1.08);
+    let birth_scale = birth_growth(birth);
 
-    // Trim quad padding slightly to reduce overdraw while keeping tails/cones/newborn rings unclipped.
-    var pad = 1.28;
+    // Quad padding per organ: only what protrudes through the membrane needs extra room.
+    var pad = 1.20;
     if (ctype > 1.5 && ctype < 2.5) {
-        pad = 2.90; // beating sinusoidal flagellum whip-tail under elastic squash
+        pad = 4.20; // beating flagellum
     } else if (ctype > 2.5 && ctype < 3.5 && hi > 0.35) {
-        pad = 3.85; // illuminated photoreceptor sight cone when inspected
+        pad = 3.85; // sight cone of an inspected eye
     } else if (ctype > 3.5 && ctype < 4.5) {
-        pad = 1.92; // protruding articulated jaw mandibles under elastic squash
-    } else if (hi > 0.75 || inst.ancestor_flag > 0.5) {
-        pad = 2.35; // rotating optical reticle or Gen-0 ancestor halo
-    } else if (hi > 0.35) {
-        pad = 1.64; // clade member halo
-    } else if (birth < 0.98) {
-        pad = 1.56; // newborn mitosis pellicle gleam (covers b_r + width across Core/Photo/Armor)
-    } else if (inst.traits.x > 0.25 || inst.ecology.x > 0.20 || inst.ecology.y > 0.28 || inst.ecology.z > 0.25 || inst.ecology.w > 0.25) {
-        pad = 1.54; // aposematic venom, spore biofilm, courtship glow, territory or symbiosis ring
+        pad = 2.20; // mandibles
     }
 
     let r_world = inst.radius * uniforms.creature_scale * birth_scale * pad;
@@ -891,7 +1148,7 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
     out.extra = inst.extra;
     out.dic_dir = dic_dir;
     out.traits = inst.traits;
-    out.ecology = inst.ecology;
+    out.scale = r_world / pad;
     return out;
 }
 
@@ -904,7 +1161,6 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let phase_drive = in.organ_b.x;
     let birth = clamp(in.organ_b.y, 0.0, 1.0);
     let hi = in.organ_b.z;
-    let is_ancestor = in.organ_b.w;
 
     let age = clamp(in.extra.x, 0.0, 1.0);
     let old = smoothstep(0.58, 1.0, age);
@@ -948,304 +1204,187 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let white = vec3<f32>(0.96, 0.99, 1.00);
     let lum_aged = lum * (1.0 - old * 0.08);
 
-    // Subtle oblique DIC phase-contrast relief across the curved cell dome.
-    let dic = dot(p, in.dic_dir) * smoothstep(1.08, 0.12, r);
-    let dic_mod = 1.0 + dic * 0.22;
+    // Every organ is shaded as a small solid lit from above through the gel.
+    let ball_z = sqrt(max(1.0 - min(r * r, 1.0), 0.0));
+    let lamp = clamp(dot(p, in.dic_dir) * 0.55 + ball_z * 0.72, 0.0, 1.2);
+    let px = uniforms.px_world / max(in.scale, 1.0e-3); // one screen pixel in local units
+    let t = uniforms.time;
 
     var rgb = vec3<f32>(0.0);
     var alpha = 0.0;
 
     if (ctype < 0.5) {
-        // 0: CORE SOMA — translucent cytoplasm, drifting vacuoles/ER noise, soft membrane & pulsing nucleus
-        let body = smoothstep(1.04, 0.85, r);
-        let mem_w = mix(0.22, 0.29, old);
-        let membrane = smoothstep(mem_w, 0.0, abs(r - 0.91));
-        let fresnel = pow(clamp(r, 0.0, 1.0), 2.4) * body;
-        let pulse = 0.86 + 0.14 * sin(uniforms.time * 3.4 + phase_drive * 6.28318 + seed * 4.1);
-        let nuc_off = vec2<f32>(cos(seed * 6.28318), sin(seed * 6.28318)) * 0.08;
-        let nuc_r = length(p - nuc_off);
-        let nucleus = smoothstep(0.46 * pulse, 0.08, nuc_r);
-        let nucleolus = smoothstep(0.17, 0.03, nuc_r);
-
-        // Organic drifting endoplasmic reticulum noise + translucent vacuoles.
-        let er = fbm2(p * 3.3 + vec2<f32>(seed * 11.3 + uniforms.time * 0.22, seed * 7.1 - uniforms.time * 0.17));
-        let v1_ang = seed * 6.28318 + uniforms.time * 0.18;
-        let v2_ang = seed * 11.9 - uniforms.time * 0.14 + 2.2;
-        let v1_c = vec2<f32>(cos(v1_ang), sin(v1_ang)) * 0.46;
-        let v2_c = vec2<f32>(cos(v2_ang), sin(v2_ang)) * 0.50;
-        let vac1 = smoothstep(0.23, 0.08, length(p - v1_c));
-        let vac2 = smoothstep(0.18, 0.06, length(p - v2_c));
-        let vacuoles = clamp(vac1 + vac2 * 0.85, 0.0, 1.0);
-
-        let inner = (col * (0.28 + 0.26 * er - 0.08 * vacuoles)
-            + mix(col, white, 0.40) * vacuoles * 0.15
-            + mix(col, white, 0.48) * nucleus * 0.56
-            + white * nucleolus * 0.44) * dic_mod;
-        let dic_rim = max(0.0, dot(p / max(r, 0.001), in.dic_dir)) * 0.30;
-        let rim = mix(col, white, 0.36) * (membrane * (0.50 + dic_rim) + fresnel * 0.34);
-        rgb = (inner * body + rim) * lum_aged;
-        alpha = clamp(body * 0.87 + membrane * 0.28, 0.0, 0.96);
-
-        // Newborn mitosis soft translucent pellicle glow
-        if (birth < 0.98) {
-            let b_r = 1.0 + (1.0 - birth) * 0.32;
-            let b_ring = smoothstep(0.16, 0.0, abs(raw_r - b_r)) * (1.0 - birth);
-            let b_d = raw_r - 0.96;
-            let b_glow = exp(-b_d * b_d * 14.0) * (1.0 - birth) * 0.35;
-            rgb += mix(col, white, 0.62) * (b_ring * 1.15 + b_glow);
-            alpha = max(alpha, clamp(b_ring * 0.78 + b_glow * 0.65, 0.0, 0.95));
+        // 0: CORE — a glowing nucleus whose brightness is the creature's live neural activity.
+        let think = 0.35 + 0.65 * smoothstep(0.05, 0.75, neural);
+        let beat = 0.92 + 0.08 * sin(t * 2.1 + seed * 25.0);
+        let off = vec2<f32>(cos(seed * 6.28318), sin(seed * 6.28318)) * 0.07;
+        let nr = length(p - off) / (0.56 * beat);
+        let shell = smoothstep(1.0 + px * 2.0, 0.90, nr);
+        let chromatin = fbm2((p - off) * 5.2 + vec2<f32>(seed * 11.0 + t * 0.10, seed * 7.0));
+        let kernel = smoothstep(0.46, 0.10, length(p - off * 2.2 - vec2<f32>(0.10, 0.04)) / 0.62);
+        let nuc_col = mix(col, white, 0.10);
+        rgb = nuc_col * shell * (0.16 + 0.34 * chromatin) * (0.45 + 0.75 * lamp);
+        rgb += nuc_col * pow(clamp(nr, 0.0, 1.0), 5.0) * shell * 0.32;
+        rgb += mix(col, white, 0.60) * kernel * (0.35 + 1.75 * think);
+        rgb += col * exp(-nr * nr * 1.5) * think * 0.34;
+        alpha = shell * 0.52 + kernel * 0.30;
+        for (var i = 0; i < 3; i++) {
+            let a0 = seed * 40.0 + f32(i) * 2.1 + t * (0.10 + 0.04 * f32(i));
+            let vd = length(p - vec2<f32>(cos(a0), sin(a0)) * 0.72) / (0.10 + 0.035 * f32(i));
+            rgb += mix(col, white, 0.55) * smoothstep(1.0, 0.75, vd) * (0.05 + 0.20 * smoothstep(0.4, 1.0, vd));
         }
-
-        // Gen-0 Reintroduced Ancestor dashed pale-gold marker ring
-        if (is_ancestor > 0.5) {
-            let ang = atan2(raw_p.y, raw_p.x);
-            let dash = step(0.0, sin(ang * 8.0 + uniforms.time * 1.5));
-            let ring = smoothstep(0.11, 0.0, abs(raw_r - 1.44)) * dash;
-            rgb += srgb_to_linear(vec3<f32>(1.0, 0.94, 0.72)) * ring * 1.05;
-            alpha = max(alpha, ring * 0.90);
-        }
-
-        // Inspected specimen optical microscope reticle
-        if (hi > 0.75) {
-            let ang = atan2(raw_p.y, raw_p.x) + uniforms.time * 0.65;
-            let ticks = step(0.35, abs(sin(ang * 2.0)));
-            let reticle = smoothstep(0.10, 0.0, abs(raw_r - mix(1.42, 1.88, ff))) * ticks;
-            let glow_ring = smoothstep(0.26, 0.0, abs(raw_r - 1.48)) * 0.32;
-            rgb += vec3<f32>(0.88, 0.97, 1.0) * (reticle * 1.25 + glow_ring) * ff;
-            alpha = max(alpha, clamp((reticle * 0.95 + glow_ring) * ff, 0.0, 1.0));
-        } else if (hi > 0.35) {
-            let halo = smoothstep(0.24, 0.0, abs(raw_r - 1.32)) * 0.50 * ff;
-            rgb += mix(col, white, 0.45) * halo;
-            alpha = max(alpha, halo * 0.80);
-        }
+        rgb *= lum_aged;
     } else if (ctype < 1.5) {
-        // 1: CHLOROPLAST (Photo) — lush emerald translucent disc + subtle organic thylakoids
-        let body = smoothstep(1.04, 0.84, r);
-        let mem_w = mix(0.20, 0.26, old);
-        let membrane = smoothstep(mem_w, 0.0, abs(r - 0.91));
-        let ang = atan2(p.y, p.x) + seed * 6.28318;
-        let lobe_count = floor(5.0 + fract(seed * 3.7) * 3.0);
-        let petals = 0.5 + 0.5 * cos(ang * lobe_count);
-        let thylakoid = smoothstep(0.19, 0.0, abs(r - 0.50 - 0.08 * petals));
-        let core_spot = smoothstep(0.34, 0.05, r) * body;
-        let stroma = fbm2(p * 4.1 + vec2<f32>(seed * 6.3, -seed * 4.7));
-        let emerald = srgb_to_linear(vec3<f32>(0.22, 1.00, 0.62));
-
-        rgb = (col * (0.34 + 0.18 * stroma + 0.20 * core_spot) * body * dic_mod
-            + mix(col, emerald, 0.46) * (thylakoid * 0.46 * body + membrane * (0.44 + 0.18 * dic_mod))
-            + white * core_spot * 0.22) * lum_aged;
-        alpha = clamp(body * 0.86 + membrane * 0.26, 0.0, 0.95);
+        // 1: CHLOROPLASTS — a slowly cycling cluster of leaf-green grains with bright grana.
+        let green = mix(srgb_to_linear(vec3<f32>(0.24, 0.96, 0.34)), srgb_to_linear(vec3<f32>(0.74, 0.96, 0.22)), fract(seed * 5.3));
+        let leaf = mix(green, col, 0.24 + 0.60 * (1.0 - anat_weight));
+        for (var i = 0; i < 7; i++) {
+            let fi = f32(i);
+            let ring = select(0.56, 0.0, i == 0);
+            let a0 = fi * 1.0472 + seed * 6.28 + t * 0.07;
+            let c0 = vec2<f32>(cos(a0), sin(a0)) * ring;
+            let tilt = a0 * 1.7 + fi;
+            let v = p - c0;
+            let e = vec2<f32>(v.x * cos(tilt) + v.y * sin(tilt), -v.x * sin(tilt) + v.y * cos(tilt)) / vec2<f32>(0.31, 0.225);
+            let ed = length(e);
+            let grain = smoothstep(1.0 + px * 4.0, 0.86, ed);
+            let dome = sqrt(max(1.0 - min(ed * ed, 1.0), 0.0));
+            let grana = 0.72 + 0.28 * sin(e.x * 9.0 + fi);
+            let g_rgb = leaf * (0.16 + 0.52 * dome * grana + 0.24 * lamp) + mix(leaf, white, 0.4) * pow(dome, 9.0) * 0.18;
+            rgb = mix(rgb, g_rgb, grain);
+            alpha = max(alpha, grain * 0.88);
+        }
+        rgb += leaf * exp(-r * r * 2.2) * 0.07;
+        rgb *= lum_aged;
     } else if (ctype < 2.5) {
-        // 2: FLAGELLUM — muscular basal bulb + live undulating sinusoidal whip-tail along +x
-        let bulb = smoothstep(0.95, 0.72, r);
-        let bulb_rim = smoothstep(0.18, 0.0, abs(r - 0.82));
-
-        let tail_t = clamp((p.x - 0.30) / 2.26, 0.0, 1.0);
-        let wave_freq = 7.5 + phase_drive * 5.0;
-        let wave_amp = (0.14 + 0.40 * tail_t) * (0.45 + 0.85 * phase_drive);
-        let wave_y = sin(tail_t * wave_freq - uniforms.time * (8.5 + phase_drive * 6.0) + seed * 6.28318) * wave_amp;
-        let tail_dist = abs(p.y - wave_y);
-        let tail_width = mix(0.28, 0.045, tail_t);
-        let in_tail = step(0.25, p.x) * step(p.x, 2.58);
-        let whip = smoothstep(tail_width, tail_width * 0.22, tail_dist) * in_tail * (1.0 - tail_t * 0.35);
-        let fin_glow = exp(-tail_dist * tail_dist / max(tail_width * tail_width * 2.4, 0.008))
-            * in_tail * (1.0 - tail_t * 0.4) * 0.40;
-
-        let aqua = mix(col, srgb_to_linear(vec3<f32>(0.42, 0.94, 1.00)), 0.42);
-        rgb = (col * 0.42 * bulb * dic_mod
-            + mix(col, white, 0.38) * bulb_rim * 0.62
-            + mix(aqua, white, 0.38) * whip * 1.10
-            + aqua * fin_glow) * lum_aged;
-        alpha = clamp(max(bulb * 0.84 + bulb_rim * 0.22, whip * 0.92 + fin_glow * 0.58), 0.0, 0.96);
+        // 2: FLAGELLUM — a basal motor and one long smooth tapering whip.
+        let motor = smoothstep(0.52 + px * 2.0, 0.44, r);
+        let tail_t = clamp((p.x - 0.20) / 3.75, 0.0, 1.0);
+        let env = smoothstep(0.0, 0.35, tail_t) * (0.22 + 0.42 * tail_t);
+        let wave_arg = tail_t * 9.5 - t * 7.5 + seed * 40.0;
+        let amp = env * (0.55 + 0.75 * phase_drive);
+        let slope = cos(wave_arg) * amp * 9.5 / 3.75;
+        let td = abs(p.y - sin(wave_arg) * amp) / sqrt(1.0 + slope * slope);
+        let width = mix(0.155, 0.022, pow(tail_t, 0.75));
+        let span = smoothstep(0.10, 0.30, p.x) * smoothstep(3.95, 3.55, p.x);
+        let soft = max(px * 0.9, width * 0.30);
+        // Below one pixel wide the tail fades instead of breaking into dashes.
+        let cover = clamp(width / max(px * 0.8, 1.0e-4), 0.25, 1.0);
+        let whip = smoothstep(width + soft, width - soft * 0.5, td) * span * cover;
+        let haze = exp(-pow(td / (width * 2.6 + px), 2.0)) * span * (1.0 - tail_t);
+        let silk = mix(mix(col, srgb_to_linear(vec3<f32>(0.42, 0.94, 1.00)), 0.38 * anat_weight), white, 0.26);
+        rgb = silk * (whip * (0.42 + 0.22 * phase_drive) + haze * 0.075);
+        rgb += mix(silk, col, 0.6) * motor * (0.10 + 0.26 * lamp) + white * smoothstep(0.24, 0.10, r) * 0.28 * (0.4 + phase_drive);
+        rgb *= lum_aged;
+        alpha = clamp(max(whip * 0.80, motor * 0.70) + haze * 0.05, 0.0, 0.92);
     } else if (ctype < 3.5) {
-        // 3: EYE (Photoreceptor) — dark inner socket ring + golden iris + deep soulful pupil + cornea glint
-        let body = smoothstep(1.02, 0.84, r);
-        let rim = smoothstep(0.18, 0.0, abs(r - 0.90));
-        let iris_scale = 0.92 + fract(seed * 7.3) * 0.16;
-        let pupil_d = length(p - vec2<f32>(0.34, 0.0));
-        let socket = smoothstep(0.76 * iris_scale, 0.44 * iris_scale, pupil_d) * body;
-        let iris = smoothstep(0.60 * iris_scale, 0.38 * iris_scale, pupil_d) * body;
-        let pupil = smoothstep(0.32 * iris_scale, 0.17 * iris_scale, pupil_d) * body;
-        let socket_ring = smoothstep(0.13 * iris_scale, 0.0, abs(pupil_d - 0.58 * iris_scale)) * body;
-        let glint = smoothstep(0.15, 0.025, length(p - vec2<f32>(0.45, 0.15))) * body;
-
-        let gold = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.86, 0.32)), 0.52);
-        var cell_rgb = (col * 0.36 * body * dic_mod + gold * (iris * 0.90 + rim * 0.68))
-            * (1.0 - socket * 0.30 - socket_ring * 0.42);
-        cell_rgb = cell_rgb * (1.0 - pupil * 0.94) + white * glint * 1.28;
-        var cell_a = clamp(body * 0.92 + rim * 0.24, 0.0, 0.98);
+        // 3: EYE — a wet eyeball looking along its own axis, which now and then blinks.
+        let er = r / 0.86;
+        let ball = smoothstep(1.0 + px * 2.0, 0.93, er);
+        let gaze = vec2<f32>(0.26 + 0.05 * sin(t * 0.7 + seed * 30.0), 0.07 * sin(t * 0.9 + seed * 50.0));
+        let id = length(p - gaze);
+        let ia = atan2(p.y - gaze.y, p.x - gaze.x);
+        let iris = smoothstep(0.50 + px * 1.5, 0.45, id);
+        let fibres = 0.72 + 0.28 * sin(ia * 17.0 + seed * 20.0) * smoothstep(0.18, 0.45, id);
+        let pupil_r = 0.235 - 0.055 * neural;
+        let pupil = smoothstep(pupil_r + px * 1.5, pupil_r - 0.03, id);
+        let gold = mix(srgb_to_linear(vec3<f32>(1.00, 0.72, 0.18)), srgb_to_linear(vec3<f32>(0.36, 0.95, 0.80)), step(0.62, fract(seed * 7.3)));
+        let sclera = mix(vec3<f32>(0.62, 0.70, 0.72), col, 0.26) * (0.22 + 0.72 * lamp);
+        var eye = mix(sclera, mix(gold, col, 0.16) * fibres * (0.45 + 0.70 * lamp), iris);
+        eye = mix(eye, eye * 0.35, smoothstep(0.42, 0.50, id) * iris);
+        eye = mix(eye, vec3<f32>(0.004, 0.006, 0.012), pupil);
+        eye *= 0.55 + 0.45 * smoothstep(1.0, 0.70, er);
+        let glint = smoothstep(0.125, 0.06, length(p - gaze - in.dic_dir * 0.21));
+        let glint2 = smoothstep(0.06, 0.02, length(p - gaze + in.dic_dir * 0.17));
+        eye += vec3<f32>(1.0) * (glint * 1.25 + glint2 * 0.35);
+        // A lid sweeps across every few seconds, at a different moment for each creature.
+        let blink_t = fract(t * 0.17 + seed * 9.0) * 5.9;
+        let lid = smoothstep(0.0, 0.09, blink_t) * smoothstep(0.26, 0.13, blink_t);
+        let lid_mask = smoothstep(0.90 - lid * 0.96, 0.96 - lid * 0.96, abs(p.y));
+        eye = mix(eye, col * (0.18 + 0.46 * lamp), lid_mask * step(0.001, lid));
+        rgb = eye * ball * lum_aged;
+        alpha = ball * 0.97;
 
         if (hi > 0.35 && raw_p.x > 0.35) {
             let cone_t = clamp((raw_p.x - 0.35) / 3.35, 0.0, 1.0);
             let cone_half = 0.22 + cone_t * 1.42;
-            let cone_mask = smoothstep(cone_half, cone_half * 0.35, abs(raw_p.y)) * (1.0 - cone_t);
-            let beam = cone_mask * (0.20 + 0.18 * neural);
-            cell_rgb += srgb_to_linear(vec3<f32>(1.0, 0.90, 0.45)) * beam;
-            cell_a = max(cell_a, beam * 0.72);
+            let cone_mask = smoothstep(cone_half, cone_half * 0.35, abs(raw_p.y)) * pow(1.0 - cone_t, 1.6);
+            let beam = cone_mask * (0.12 + 0.12 * neural) * ff * (1.0 - ball);
+            rgb += srgb_to_linear(vec3<f32>(1.0, 0.90, 0.45)) * beam;
+            alpha = max(alpha, beam * 0.12);
         }
-
-        rgb = cell_rgb * lum_aged;
-        alpha = cell_a;
     } else if (ctype < 4.5) {
-        // 4: JAW (Predatory Mandible) — solid dark chitin pincers with bevelled cutting edges
-        let base_bulb = smoothstep(0.92, 0.72, r);
-        let base_rim = smoothstep(0.18, 0.0, abs(r - 0.80));
-        let hinge_ao = smoothstep(0.55, 0.16, length(p - vec2<f32>(0.42, 0.0))) * base_bulb;
-
-        let bite_clamp = clamp(phase_drive, 0.0, 1.0);
-        let idle_snap = 0.06 * sin(uniforms.time * 6.5 + neural * 4.0 + seed * 6.28318);
-        let clamp_close = bite_clamp * 0.42;
-        let px = p.x - 0.28;
-        let py = abs(p.y);
-        let t_jaw = clamp(px / 1.40, 0.0, 1.0);
-        let arch = max(0.06, (0.58 - idle_snap - clamp_close) * sin(t_jaw * 2.55) + 0.08 * (1.0 - t_jaw));
-        let fang_w = mix(0.30, 0.055, t_jaw);
-        let in_fang = step(0.0, px) * step(px, 1.44);
-        let d_fang = abs(py - arch);
-        let fang_body = smoothstep(fang_w, fang_w * 0.62, d_fang) * in_fang;
-        let fang_core = smoothstep(fang_w * 0.72, fang_w * 0.15, d_fang) * in_fang;
-        // Sharp bright inner cutting edge (facing centerline py < arch) & outer rim glint.
-        let inner_blade = smoothstep(fang_w * 0.34, 0.0, abs((arch - py) - fang_w * 0.56)) * in_fang;
-        let outer_ridge = smoothstep(fang_w * 0.30, 0.0, abs((py - arch) - fang_w * 0.56)) * in_fang;
-
-        let crimson = mix(col, srgb_to_linear(vec3<f32>(0.96, 0.26, 0.30)), 0.56);
-        let dark_chitin = mix(crimson, srgb_to_linear(vec3<f32>(0.09, 0.022, 0.042)), 0.74);
-        let tip_hot = mix(crimson, srgb_to_linear(vec3<f32>(1.00, 0.90, 0.74)), t_jaw * 0.72 + bite_clamp * 0.34);
-        let mandible_rgb = mix(crimson * 0.72, dark_chitin, fang_core * 0.85) * fang_body
-            + tip_hot * (inner_blade * (1.15 + bite_clamp * 0.45) + outer_ridge * 0.42);
-        let base_rgb = crimson * (0.44 + bite_clamp * 0.30) * base_bulb * dic_mod * (1.0 - hinge_ao * 0.48)
-            + mix(crimson, white, 0.32) * base_rim * 0.64;
-
-        rgb = (base_rgb + mandible_rgb * (0.85 + 0.30 * bite_clamp)) * lum_aged;
-        alpha = clamp(max(base_bulb * 0.88 + base_rim * 0.20, fang_body * 0.98 + inner_blade * 0.35), 0.0, 0.98);
+        // 4: JAW — two solid curved mandibles that gape and snap shut on a bite.
+        let bite = clamp(phase_drive, 0.0, 1.0);
+        let gape = mix(0.34 + 0.09 * sin(t * 2.2 + seed * 30.0), -0.05, smoothstep(0.0, 0.6, bite));
+        let q = vec2<f32>(p.x - 0.12, abs(p.y));
+        let hinge = vec2<f32>(q.x * cos(gape) + q.y * sin(gape), -q.x * sin(gape) + q.y * cos(gape));
+        let jt = clamp(hinge.x / 1.72, 0.0, 1.0);
+        let spine = 0.10 + 0.50 * sin(jt * 3.0) * (1.0 - 0.32 * jt);
+        let half = 0.225 * pow(1.0 - jt, 0.62) + 0.012;
+        let across = (hinge.y - spine) / half;
+        let blade = smoothstep(1.0 + px / half, 1.0 - px / half - 0.06, abs(across))
+            * smoothstep(-0.06, 0.02, hinge.x) * smoothstep(1.74, 1.66, hinge.x);
+        let muscle = smoothstep(0.80 + px * 2.0, 0.62, r);
+        let blood = mix(srgb_to_linear(vec3<f32>(0.92, 0.16, 0.18)), col, 0.24 + 0.50 * (1.0 - anat_weight));
+        let ivory = srgb_to_linear(vec3<f32>(1.00, 0.88, 0.70));
+        let round = sqrt(max(1.0 - across * across, 0.0));
+        let enamel = mix(blood * 0.40, ivory, smoothstep(0.12, 0.80, jt)) * (0.16 + 0.72 * round);
+        let edge = smoothstep(-0.45, -0.95, across) * blade;
+        rgb = blood * muscle * (0.13 + 0.36 * lamp + 0.40 * bite) * (0.80 + 0.20 * sin(p.y * 24.0));
+        alpha = muscle * 0.82;
+        rgb = mix(rgb, enamel + ivory * edge * (0.24 + 0.7 * bite), blade);
+        alpha = max(alpha, blade * 0.98);
+        rgb *= lum_aged;
     } else {
-        // 5: ARMOR (Chitin Carapace) — cool slate-silver / teal iridescent hexagonal plate (toned-down inner ring)
-        let q = abs(p);
-        let hex_d = max(q.x * 0.866025 + q.y * 0.5, q.y) * 1.04;
-        let plate = smoothstep(1.02, 0.86, hex_d);
-        let bevel = smoothstep(0.18, 0.0, abs(hex_d - 0.86));
-        let inner_hex = smoothstep(0.12, 0.0, abs(hex_d - 0.48));
-        let irid = 0.5 + 0.5 * sin(p.x * 5.0 - p.y * 4.0 + uniforms.time * 1.2 + seed * 6.28318);
-        let slate_teal = mix(
-            srgb_to_linear(vec3<f32>(0.30, 0.54, 0.60)),
-            srgb_to_linear(vec3<f32>(0.64, 0.86, 0.86)),
-            irid,
-        );
-        let shell_col = mix(col, slate_teal, 0.54);
-
-        rgb = (shell_col * (0.42 + 0.22 * irid) * plate * dic_mod
-            + mix(shell_col, white, 0.50) * (bevel * 0.66 + inner_hex * 0.22)) * lum_aged;
-        alpha = clamp(plate * 0.92 + bevel * 0.22, 0.0, 0.98);
+        // 5: ARMOR — a domed carapace of overlapping scales with an oil-slick sheen.
+        let shell = smoothstep(0.98 + px * 2.0, 0.93, r);
+        let g = p * 3.1 + vec2<f32>(4.0, 0.0);
+        let row = floor(g.x);
+        let sv = vec2<f32>(fract(g.x), fract(g.y + 0.5 * (row - 2.0 * floor(row * 0.5))) - 0.5);
+        let scale_d = length(vec2<f32>(sv.x * 0.92, sv.y * 1.12));
+        let ridge = smoothstep(0.62, 0.90, scale_d);
+        let sheen = thin_film(dot(p, in.dic_dir) * 0.55 + seed + scale_d * 0.25 + t * 0.015);
+        let steel = mix(srgb_to_linear(vec3<f32>(0.46, 0.62, 0.70)), col, 0.34 + 0.5 * (1.0 - anat_weight));
+        rgb = steel * (0.10 + 0.62 * lamp) * (1.0 - 0.55 * ridge) + sheen * steel * 0.34 * lamp;
+        rgb += white * pow(clamp(lamp, 0.0, 1.0), 12.0) * 0.32;
+        rgb += mix(steel, white, 0.3) * smoothstep(0.80, 0.95, r) * shell * 0.16;
+        rgb *= shell * lum_aged;
+        alpha = shell * 0.93;
     }
 
-    // Subtle senescence cues across ALL organ types: aged rim thickening + gentle lipofuscin speckling.
-    if (old > 0.01) {
-        let gran_n = fbm2(p * 8.2 + vec2<f32>(seed * 19.7, seed * 13.1));
-        let granules = old * smoothstep(0.66, 0.86, gran_n) * smoothstep(1.0, 0.20, r);
-        let aged_rim = old * smoothstep(0.70, 0.94, r) * smoothstep(1.10, 0.96, r);
-        let lipofuscin = srgb_to_linear(vec3<f32>(0.84, 0.72, 0.52));
-        rgb += lipofuscin * (granules * 0.16 + aged_rim * 0.12) * lum_aged;
-        alpha = max(alpha, aged_rim * 0.18);
-    }
-
-    // Newborn soft pellicle sheen across non-Core organs too.
-    if (birth < 0.98 && ctype >= 0.5) {
-        let b_r = 1.0 + (1.0 - birth) * 0.26;
-        let b_ring = smoothstep(0.14, 0.0, abs(raw_r - b_r)) * (1.0 - birth) * 0.72;
-        rgb += mix(col, white, 0.58) * b_ring;
-        alpha = max(alpha, b_ring * 0.65);
-    }
-
-    // Coevolutionary physiology cues:
-    // - Venom resistance: subtle warm amber detox lattice inside Core & Jaw cells.
+    // Venom resistance: amber detox granules around the nucleus and jaw muscle.
     if (resist > 0.20 && (ctype < 0.5 || (ctype > 3.5 && ctype < 4.5))) {
-        let r_ang = atan2(p.y, p.x);
-        let detox = smoothstep(0.20, 0.85, resist) * anat_weight;
-        let lattice = smoothstep(0.09, 0.0, abs(r - 0.64))
-            * (0.45 + 0.55 * sin(r_ang * 6.0 - uniforms.time * 1.4 + seed * 8.0));
-        let amber = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.22));
-        rgb += amber * lattice * detox * 0.42 * lum_aged;
-        alpha = max(alpha, lattice * detox * 0.24);
+        let beads = smoothstep(0.55, 0.95, sin(atan2(p.y, p.x) * 7.0 - t * 0.5 + seed * 8.0))
+            * smoothstep(0.10, 0.03, abs(r - 0.80));
+        let detox = beads * smoothstep(0.20, 0.85, resist) * anat_weight;
+        rgb += srgb_to_linear(vec3<f32>(1.00, 0.68, 0.18)) * detox * 0.60;
+        alpha = max(alpha, detox * 0.6);
     }
-    // - Aposematic toxin: acid-chartreuse / electric-magenta warning ring & glowing venom vesicles.
-    if (toxin > 0.16 && !is_debris) {
-        let t_str = smoothstep(0.16, 0.92, toxin) * anat_weight;
-        let t_ang = atan2(p.y, p.x);
-        let t_pulse = 0.78 + 0.22 * sin(uniforms.time * 3.8 + seed * 12.6);
-        let tox_hue = 0.5 + 0.5 * sin(t_ang * 4.0 + seed * 10.0 - uniforms.time * 1.6);
-        let tox_col = mix(
-            srgb_to_linear(vec3<f32>(0.68, 1.00, 0.16)),
-            srgb_to_linear(vec3<f32>(0.96, 0.24, 0.88)),
-            tox_hue,
-        );
-        let warn_ring = smoothstep(0.12, 0.0, abs(r - 0.98)) * t_str * t_pulse;
-        let lobe = max(0.0, sin(t_ang * 8.0 + seed * 15.0));
-        let vesicle = pow(lobe, 5.0)
-            * smoothstep(0.22, 0.0, abs(r - (1.03 + 0.12 * t_str)))
-            * t_str * (0.65 + 0.35 * t_pulse);
-        rgb += tox_col * (warn_ring * 0.58 + vesicle * 0.92) * lum_aged;
-        alpha = max(alpha, clamp((warn_ring * 0.46 + vesicle * 0.72), 0.0, 0.96));
+    // Old age leaves amber lipofuscin specks among the organs.
+    if (old > 0.01) {
+        let specks = smoothstep(0.70, 0.86, vnoise(p * 7.5 + seed * 19.7)) * smoothstep(1.0, 0.6, r) * old;
+        rgb = mix(rgb, srgb_to_linear(vec3<f32>(0.62, 0.44, 0.22)) * 0.5, specks * 0.6);
+        alpha = max(alpha, specks * 0.5);
     }
-    // - Cryptic camouflage: cool countershaded chromatophore mottling & ghost translucency.
-    if (camo_vis > 0.12 && !is_debris) {
-        let c_str = smoothstep(0.12, 0.95, camo_vis) * anat_weight;
-        let mottle = fbm2(p * 4.8 + vec2<f32>(seed * 13.7, -seed * 9.3));
-        let dark_slate = srgb_to_linear(vec3<f32>(0.10, 0.22, 0.28));
-        let luma_c = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let muted = mix(vec3<f32>(luma_c * 0.85, luma_c * 0.96, luma_c * 1.02), dark_slate * 0.45, mottle * 0.65);
-        rgb = mix(rgb, muted, c_str * 0.68);
-        let ghost_rim = smoothstep(0.10, 0.0, abs(r - 0.90)) * c_str * 0.16;
-        rgb += srgb_to_linear(vec3<f32>(0.42, 0.74, 0.82)) * ghost_rim;
-        let stealth_alpha = mix(1.0, 0.34, c_str * (0.65 + 0.35 * (1.0 - step(0.75, hi))));
-        alpha *= stealth_alpha;
-        rgb *= mix(1.0, 0.56, c_str * (0.70 + 0.30 * (1.0 - step(0.75, hi))));
+    // Camouflage turns organs to glass along with the membrane.
+    let clear = smoothstep(0.12, 0.95, camo_vis) * anat_weight * select(1.0, 0.25, hi > 0.35) * select(1.0, 0.0, is_debris);
+    rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.21, 0.72, 0.07))), clear * 0.55) * (1.0 - clear * 0.58);
+    alpha *= 1.0 - clear * 0.60;
+    // Loose tissue has no membrane pass, so torn cells carry their own scrap of gel.
+    if (is_debris) {
+        let gel = smoothstep(1.04, 0.80, r);
+        rgb = rgb * 0.8 + col * gel * (0.10 + 0.30 * pow(clamp(r, 0.0, 1.0), 3.0));
+        alpha = max(alpha, gel * 0.55);
     }
-
-    let infection = clamp(in.ecology.x, 0.0, 1.0);
-    let mating = clamp(in.ecology.y, 0.0, 1.0);
-    let territory = clamp(in.ecology.z, 0.0, 1.0);
-    let symbiosis = clamp(in.ecology.w, 0.0, 1.0);
-
-    // Ecological state overlays:
-    // - Infection / parasitism: mottled olive-violet biofilm pustules & mild turbidity.
-    if (infection > 0.06 && !is_debris) {
-        let inf_n = fbm2(p * 5.2 + vec2<f32>(seed * 7.1 + uniforms.time * 0.4, -seed * 4.3));
-        let pustule = smoothstep(0.56, 0.84, inf_n) * smoothstep(1.06, 0.28, r) * infection;
-        let inf_col = mix(
-            srgb_to_linear(vec3<f32>(0.54, 0.72, 0.16)),
-            srgb_to_linear(vec3<f32>(0.62, 0.28, 0.72)),
-            sin(uniforms.time * 2.2 + seed * 9.0) * 0.5 + 0.5,
-        );
-        rgb = mix(rgb, rgb * 0.78 + inf_col * 0.45, infection * 0.40) + inf_col * pustule * 0.58 * lum_aged;
-        alpha = max(alpha, pustule * 0.52);
-    }
-    // - Bioluminescent courtship display: calm soft pearl-rose sheen hugging Core soma.
-    if (mating > 0.14 && ctype < 0.5 && !is_debris) {
-        let m_pulse = 0.86 + 0.14 * sin(uniforms.time * 1.4 + seed * 10.7);
-        let m_glow = smoothstep(0.20, 0.0, abs(r - 1.04)) * mating * m_pulse * anat_weight;
-        let pearl = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.86));
-        rgb += pearl * m_glow * 0.18 * lum_aged;
-        alpha = max(alpha, m_glow * 0.16);
-    }
-    // - Territorial threat posture: subtle warm amber edge tint on Core soma (no flashing ring).
-    if (territory > 0.15 && ctype < 0.5 && !is_debris) {
-        let t_glow = smoothstep(0.16, 0.0, abs(r - 1.04)) * territory * anat_weight;
-        let terr_col = srgb_to_linear(vec3<f32>(1.00, 0.60, 0.24));
-        rgb += terr_col * t_glow * 0.22 * lum_aged;
-        alpha = max(alpha, t_glow * 0.18);
-    }
-    // - Active mutualistic symbiosis: delicate steady teal membrane tint on Core soma.
-    if (symbiosis > 0.12 && ctype < 0.5 && !is_debris) {
-        let s_glow = smoothstep(0.18, 0.0, abs(r - 1.03)) * symbiosis * anat_weight;
-        let sym_col = srgb_to_linear(vec3<f32>(0.36, 0.94, 0.84));
-        rgb += sym_col * s_glow * 0.16 * lum_aged;
-        alpha = max(alpha, s_glow * 0.14);
-    }
+    // The voice of a singing creature carries through its organs.
+    rgb += rgb * clamp(in.traits.w, 0.0, 1.0) * 0.9;
 
     // Progressive rupture fissures & torn-open bilayer edges on wounded / dismembered cells.
     if (dmg > 0.02) {
         let wound_n = fbm2(p * 3.8 + vec2<f32>(seed * 9.1, seed * 4.7));
-        let fissure = smoothstep(0.11 * dmg + 0.02, 0.0, abs(wound_n - 0.50)) * smoothstep(1.02, 0.22, r);
+        let fissure = smoothstep(0.11 * dmg + 0.02, 0.0, abs(wound_n - 0.50)) * smoothstep(1.02, 0.22, r)
+            * select(1.0, 0.22, is_debris);
         let bruise = smoothstep(0.45, 0.85, wound_n) * dmg * 0.38;
         let hot_wound = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.55, 0.38)), 0.52);
         rgb = rgb * (1.0 - bruise) + hot_wound * fissure * (0.85 + 0.45 * dmg) * lum;
@@ -1254,16 +1393,16 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     if (is_debris) {
         // Progressively rip open a jagged chunk from the severed cell, then dissolve smoothly into the water.
         let tear_prog = smoothstep(1.0, 0.76, debris_fade);
-        let tear_n = fbm2(p * 2.9 + vec2<f32>(seed * 14.3, -seed * 6.9));
+        let tear_n = vnoise(p * 1.7 + vec2<f32>(seed * 14.3, -seed * 6.9));
         let tear_cut = p.x * 0.55 + (tear_n - 0.5) * 0.92;
         let dissolve_shift = (1.0 - debris_fade) * 0.95;
         let cut_mask = smoothstep(0.18 - dissolve_shift, 0.42 - dissolve_shift, -tear_cut);
         let keep_mask = mix(1.0, cut_mask, tear_prog);
         let rip_edge = smoothstep(0.11, 0.0, abs(-tear_cut - (0.30 - dissolve_shift))) * smoothstep(1.05, 0.15, r) * tear_prog;
-        let hot_lip = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.92, 0.78)), 0.58);
+        let hot_lip = mix(col, vec3<f32>(1.0, 0.72, 0.52), 0.30);
         let d_fade = smoothstep(0.0, 0.65, debris_fade);
-        let d_a = (alpha * keep_mask + rip_edge * 0.85) * d_fade;
-        rgb = (rgb * keep_mask * (0.72 + 0.28 * d_fade) + hot_lip * rip_edge * 1.15) * d_fade;
+        let d_a = (alpha * keep_mask * 0.72 + rip_edge * 0.24) * d_fade;
+        rgb = (rgb * keep_mask * (0.72 + 0.28 * d_fade) + hot_lip * rip_edge * 0.34) * d_fade;
         alpha = clamp(d_a, 0.0, 0.95);
     }
 
@@ -1275,7 +1414,7 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Organic Microscopic Events (Phagocytosis Siphon, Cytoplasmic Lysis Spray,
+// 10. Organic Microscopic Events (Phagocytosis Siphon, Cytoplasmic Lysis Spray,
 //    Membrane Rupture, Chitin Deflection, Mitotic Fission, Speciation Halo)
 // ---------------------------------------------------------------------------
 

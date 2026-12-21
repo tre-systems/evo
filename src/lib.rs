@@ -19,7 +19,8 @@ mod web;
 pub use wasm_bindgen_rayon::init_thread_pool;
 
 use simulation::{
-    FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT, FLOATS_PER_ROCK,
+    FLOATS_PER_BODY, FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT,
+    FLOATS_PER_ROCK,
 };
 
 /// Convert a JS `f64` seed cleanly into a `u64` (note: JS `Number` retains 53 bits of precision).
@@ -43,6 +44,7 @@ pub struct WebSimulation {
     simulation: simulation::Simulation,
     seed: u64,
     cell_buffer: Vec<f32>,
+    body_buffer: Vec<f32>,
     bond_buffer: Vec<f32>,
     rock_buffer: Vec<f32>,
     nutrient_buffer: Vec<f32>,
@@ -121,6 +123,7 @@ impl WebSimulation {
     pub fn sync_render_buffers(&mut self) {
         self.simulation
             .write_render_geometry_into(&mut self.cell_buffer, &mut self.bond_buffer);
+        self.simulation.write_bodies_into(&mut self.body_buffer);
         self.simulation.write_rocks_into(&mut self.rock_buffer);
         self.simulation
             .write_nutrients_into(&mut self.nutrient_buffer);
@@ -132,6 +135,13 @@ impl WebSimulation {
     }
     pub fn cell_count(&self) -> u32 {
         (self.cell_buffer.len() / FLOATS_PER_CELL) as u32
+    }
+
+    pub fn body_buffer_ptr(&self) -> *const f32 {
+        self.body_buffer.as_ptr()
+    }
+    pub fn body_count(&self) -> u32 {
+        (self.body_buffer.len() / FLOATS_PER_BODY) as u32
     }
 
     pub fn bond_buffer_ptr(&self) -> *const f32 {
@@ -239,6 +249,31 @@ impl WebSimulation {
         )
     }
 
+    /// JSON hover label for the creature under a world point (empty string when none).
+    pub fn peek_at(&self, x: f32, y: f32, max_radius: f32) -> String {
+        if !x.is_finite() || !y.is_finite() || !max_radius.is_finite() {
+            return String::new();
+        }
+        self.simulation
+            .peek_at(x, y, max_radius.max(0.0))
+            .and_then(|label| serde_json::to_string(&label).ok())
+            .unwrap_or_default()
+    }
+
+    /// Living creatures for the soundscape (9 floats each; see `Simulation::chorus`).
+    pub fn get_chorus(&self) -> Vec<f32> {
+        self.simulation.chorus()
+    }
+
+    /// Light a creature up while its note sounds (presentation only).
+    pub fn sing(&mut self, id: u32, strength: f32) {
+        self.simulation.sing(id, strength);
+    }
+
+    pub fn fade_voices(&mut self, dt: f32) {
+        self.simulation.fade_voices(dt);
+    }
+
     pub fn clear_inspection(&mut self) {
         self.simulation.clear_inspection();
     }
@@ -304,6 +339,7 @@ impl WebSimulation {
             simulation,
             seed,
             cell_buffer: Vec::with_capacity(28_800),
+            body_buffer: Vec::with_capacity(480),
             bond_buffer: Vec::with_capacity(12_000),
             rock_buffer: Vec::with_capacity(64),
             nutrient_buffer: Vec::with_capacity(1_600),
@@ -339,6 +375,7 @@ impl WebSimulation {
             simulation,
             seed,
             cell_buffer: Vec::with_capacity(28_800),
+            body_buffer: Vec::with_capacity(480),
             bond_buffer: Vec::with_capacity(12_000),
             rock_buffer: Vec::with_capacity(64),
             nutrient_buffer: Vec::with_capacity(1_600),

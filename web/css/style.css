@@ -199,6 +199,232 @@ body.ui-idle .ui-chrome:focus-within {
 /* -------------------------------------------------------------------------
    Minimalist Mouse-Reveal Bottom Command Dock
    ------------------------------------------------------------------------- */
+/* Field notes: narration set directly on the water, lower left. */
+.field-notes {
+  position: absolute;
+  left: max(28px, env(safe-area-inset-left));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  z-index: 10;
+  display: grid;
+  gap: 12px;
+  width: min(380px, calc(50vw - 330px));
+  min-width: 260px;
+  pointer-events: none;
+  color: var(--text);
+  text-shadow: 0 1px 14px rgba(3, 7, 17, 0.85), 0 0 3px rgba(3, 7, 17, 0.7);
+  transition: opacity 0.4s var(--spring-ease);
+}
+
+.field-notes[hidden],
+.field-band[hidden],
+.creature-label[hidden] {
+  display: none;
+}
+
+/* Open panels own the lower left; the notes step aside. */
+body:has(#fossil-drawer:not([hidden])) .field-notes,
+body:has(#controls:not(.collapsed):not([hidden])) .field-notes {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.field-intro {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.field-intro.is-gone {
+  position: absolute;
+  inset: auto 0 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0s 0.35s;
+}
+
+.field-title {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  color: var(--text);
+}
+
+.field-listen,
+.band-chip,
+.field-note {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-shadow: inherit;
+  background: none;
+  border: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.field-listen {
+  margin-top: 4px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #04211d;
+  text-shadow: none;
+  background: var(--accent);
+}
+
+.field-listen:hover {
+  background: #7aeed9;
+}
+
+.field-note {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 0.7s ease, transform 0.7s var(--spring-ease), visibility 0s 0.7s;
+}
+
+.field-note.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.7s ease 0.35s, transform 0.7s var(--spring-ease) 0.35s;
+}
+
+.field-note:disabled {
+  color: inherit;
+  pointer-events: none;
+}
+
+.field-note:not(:disabled):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.field-swatch {
+  display: none;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--note-hue);
+  box-shadow: 0 0 12px var(--note-hue);
+}
+
+.field-note.has-hue .field-swatch {
+  display: block;
+}
+
+.field-band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+@property --beat {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.band-chip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.band-chip:hover {
+  color: var(--text);
+}
+
+.band-chip::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--note-hue);
+  opacity: calc(0.45 + 0.55 * var(--beat));
+  scale: calc(1 + 0.9 * var(--beat));
+  box-shadow: 0 0 calc(16px * var(--beat)) var(--note-hue);
+}
+
+.creature-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 15;
+  display: grid;
+  gap: 1px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--glass-strong);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.creature-label strong {
+  font-weight: 600;
+  color: var(--note-hue);
+}
+
+.creature-label-head span {
+  color: var(--dim);
+}
+
+#simulation-canvas.is-over-creature {
+  cursor: pointer;
+}
+
+@media (max-width: 1099px) {
+  .field-notes {
+    bottom: calc(max(28px, env(safe-area-inset-bottom)) + 62px);
+    width: min(380px, calc(100vw - 40px));
+    left: max(20px, env(safe-area-inset-left));
+  }
+}
+
+@media (max-width: 520px) {
+  .field-title {
+    font-size: 19px;
+  }
+
+  .field-intro,
+  .field-note {
+    font-size: 14px;
+  }
+
+  body:has(#inspector-card:not([hidden])) .field-notes {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-note {
+    transform: none;
+  }
+
+  .band-chip::before {
+    scale: 1;
+  }
+}
+
 .dock {
   position: fixed;
   left: 50%;

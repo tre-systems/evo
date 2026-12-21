@@ -710,26 +710,18 @@
         </p>
         <p>
           On the GPU (<a href="https://github.com/tre-systems/evo/blob/main/src/shader.wgsl" target="_blank" rel="noopener noreferrer"><code>src/shader.wgsl</code></a>),
-          WebGPU renders <strong>8 scene draw pipelines</strong> into an <code>Rgba16Float</code> HDR target using
-          premultiplied alpha for opaque/translucent bodies and additive blending for glows and wakes: habitat backdrop
-          (volumetric light shafts, dual-phase curl-warped optical wave caustics attenuated in the abyss, live
-          <code>uniforms.vents[0..4]</code> hydrothermal plumes), 240 edge-faded parallax marine-snow motes, layered
-          basalt strata outcrops with 3-tap finite-difference normals and cast shadows, nutrient droplets with
-          spawn/expiry/phagocytic absorption envelopes (<code>ABSORB_TICKS = 12</code>), curl-advected half-res
-          world-reprojected fluid wakes, wet cytoplasmic membrane bridges, organ-specific cells with oblique DIC
-          phase-contrast relief (<code>28</code> floats / 112 bytes per cell including defense traits and live ecology overlays,
-          <code>12</code> floats / 48 bytes per bond,
-          linear RGB via exact sRGB EOTF), aposematic venom vesicles, cryptic countershading translucency, spore biofilm,
-          courtship/territory/symbiosis membrane tints, cytokinesis emergence (<code>0.18&times; &rarr; 1.0&times;</code>) and
-          budding organ regrowth (<code>cell_bud</code>), progressive debris tears, and 13 transient biological effects
-          (<code>kind 0..12</code>) including venom recoil mist, spore puffs, gossamer courtship strands,
-          and bidirectional symbiosis bridges.
+          each creature is drawn as one translucent body. The shader blends its cells with a smooth-minimum distance field,
+          so organs share a single membrane that bends and stretches as the animal swims. Inside it you can see working
+          parts: a nucleus that brightens with brain activity, nerve cords, chloroplasts, beating tails, eyes that blink,
+          mandibles, and armor scales. Body-wide states show on the membrane, including infection, venom, courtship,
+          territory, symbiosis, and birth. Around them are habitat-specific water, light shafts, caustics, faceted rocks,
+          hydrothermal plumes, drifting motes, fluid wakes, and 13 kinds of transient effect.
         </p>
         <p>
           A dedicated post-processing pass (<a href="https://github.com/tre-systems/evo/blob/main/src/post.wgsl" target="_blank" rel="noopener noreferrer"><code>src/post.wgsl</code></a>)
-          runs three-tier multi-scale bloom (Karis soft-knee threshold <code>0.88</code>, knee <code>0.52</code>,
+          runs three-tier multi-scale bloom (Karis soft-knee threshold <code>0.60</code>, knee <code>0.42</code>,
           half-res Gaussian blur, Jimenez tent downsamples), feeding shadow-preserving AgX Punchy filmic tone mapping
-          (<code>2.2</code> display decode, toe-safe <code>1.08</code> punch, <code>1.22</code> saturation), subtle
+          (<code>2.2</code> display decode, toe-safe <code>1.16</code> punch, <code>1.26</code> saturation), subtle
           optical micro-grain, and triangular IGN dithering, while lens switches, selection reticles, ecological shocks,
           and habitat resets crossfade smoothly rather than snapping.
         </p>

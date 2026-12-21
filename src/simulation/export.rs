@@ -1,4 +1,4 @@
-//! Zero-allocation GPU render buffer writers, audio telemetry (26 floats),
+//! Zero-allocation GPU render buffer writers, audio telemetry (35 floats),
 //! focus queries, specimen inspector export, and evolution payload export.
 
 use crate::genes::CellType;
@@ -24,7 +24,7 @@ const _: () = {
 };
 
 impl Simulation {
-    /// Write packed linear-light cell (20 floats) and bond (12 floats) GPU buffers
+    /// Write packed linear-light cell (28 floats) and bond (12 floats) GPU buffers
     /// directly into caller-owned slices with zero intermediate heap allocations.
     pub fn write_render_geometry_into(&self, cell_out: &mut Vec<f32>, bond_out: &mut Vec<f32>) {
         cell_out.clear();
@@ -45,6 +45,7 @@ impl Simulation {
             };
             let age_frac = (org.age as f32 / org.max_age.max(1) as f32).clamp(0.0, 1.0);
             let seed = org_seed(org.id);
+            let glow = self.voice_glow_of(org.id);
             let squash = org.squash.clamp(-1.0, 1.0);
             let drive =
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
@@ -128,7 +129,7 @@ impl Simulation {
                     org.genome.toxin,
                     org.genome.camouflage,
                     org.genome.toxin_resist,
-                    0.0,
+                    glow,
                     org.infection,
                     org.mating_display,
                     org.territory_intensity,
@@ -238,6 +239,7 @@ impl Simulation {
             };
             let age_frac = (org.age as f32 / org.max_age.max(1) as f32).clamp(0.0, 1.0);
             let seed = org_seed(org.id);
+            let glow = self.voice_glow_of(org.id);
             let squash = org.squash.clamp(-1.0, 1.0);
             let drive =
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
@@ -333,7 +335,7 @@ impl Simulation {
                     toxin: org.genome.toxin,
                     camouflage: org.genome.camouflage,
                     toxin_resist: org.genome.toxin_resist,
-                    _traits_pad: 0.0,
+                    voice_glow: glow,
                     infection: org.infection,
                     mating_display: org.mating_display,
                     territory_intensity: org.territory_intensity,
@@ -368,7 +370,7 @@ impl Simulation {
                 toxin: d.toxin,
                 camouflage: d.camouflage,
                 toxin_resist: 0.0,
-                _traits_pad: 0.0,
+                voice_glow: 0.0,
                 infection: d.infection,
                 mating_display: 0.0,
                 territory_intensity: 0.0,
@@ -610,7 +612,7 @@ impl Simulation {
         (o.x, o.y, (o.body.bounding_radius * 5.2).clamp(95.0, 210.0))
     }
 
-    /// 29-float evolutionary acoustic telemetry vector (backward compatible with `0..20` & `0..26`):
+    /// 35-float evolutionary acoustic telemetry vector (backward compatible with `0..20` & `0..26`):
     /// `[0]` pop, `[1]` mean_health, `[2..8]` 6 hue-sector shares,
     /// `[8]` swim_activity, `[9]` bite_intensity, `[10]` shannon_diversity,
     /// `[11]` avg_cells_norm, `[12]` photo_share, `[13]` flagellum_share,

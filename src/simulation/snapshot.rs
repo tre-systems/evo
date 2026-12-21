@@ -443,6 +443,7 @@ impl Simulation {
             mutagen_ticks: snap.mutagen_ticks,
             inspected_id: None,
             highlighted_clade: None,
+            voice_glow: Vec::new(),
             recent_bites: 0,
             recent_divisions: 0,
             recent_lysis: 0,

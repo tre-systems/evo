@@ -6,6 +6,7 @@ import init, {
   SimParam,
 } from "../pkg/evo.js?v=dev";
 import { AudioEngine } from "./audio.js?v=dev";
+import { FieldNotes } from "./field-notes.js?v=dev";
 import { EvolutionHud } from "./hud.js?v=dev";
 
 const WORLD_SIZE = 800.0;
@@ -153,6 +154,9 @@ class EvoApp {
     this.lastFrameTime = 0;
     this.startTime = performance.now();
     this.lastAudioUpdate = 0;
+    this.lastNarration = 0;
+    this.lastPeek = 0;
+    this.hoverPoint = null;
     this.lastHudUpdate = 0;
     this.lastShockUiUpdate = 0;
     this.renderLoopId = null;
@@ -230,10 +234,17 @@ class EvoApp {
       onSpecimenDied: () => {
         this.pointerOverChrome = false;
         this.setFollowInspected(false);
-        this.audio?.setInspectedPulse?.(false);
+        this.audio?.setSolo(null);
         this.restoreFocusIfInside(document.getElementById("inspector-card"));
         this.showToast("Specimen died");
         this.scheduleUiHide();
+      },
+    });
+
+    this.notes = new FieldNotes({
+      onSelectClade: (cid) => this.selectClade(cid),
+      onListen: () => {
+        if (!this.soundOn) this.toggleSound();
       },
     });
 
@@ -279,7 +290,7 @@ class EvoApp {
       this.applyVisualParams();
       this.renderer.set_habitat_mode(this.habitatMode);
       this.syncVents();
-      this.audio?.setHabitat?.(this.habitatMode);
+      this.audio?.setHabitat(this.habitatMode);
       this.syncSoundUi();
       this.armAudioAutostart();
       this.refreshHud(true);
@@ -292,6 +303,7 @@ class EvoApp {
           loading.hidden = true;
         }, 480);
       }
+      this.notes.begin();
       document.body.dataset.evoReady = "1";
     } catch (error) {
       console.error("Failed to initialize:", error);
@@ -522,7 +534,7 @@ class EvoApp {
     });
 
     document.addEventListener("visibilitychange", () => {
-      this.audio?.setSuspended?.(document.hidden);
+      this.audio?.setSuspended(document.hidden);
       if (!document.hidden) {
         this.lastFrameTime = performance.now();
         this.syncWakeLockOnVisible();
@@ -792,12 +804,29 @@ class EvoApp {
         e.preventDefault();
         this.revealUi();
         this.setAutoCamera(false, true);
+        const before = this.screenToWorld(e.clientX, e.clientY);
         const factor = Math.exp(-e.deltaY * 0.0012);
         this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
         this.cameraTarget.zoom = this.camera.zoom;
+        if (this.followInspected) return;
+        // Keep the point under the pointer fixed while zooming.
+        const after = this.screenToWorld(e.clientX, e.clientY);
+        const half = WORLD_SIZE * 0.5;
+        this.camera.x += (after.worldX - before.worldX) / half;
+        this.camera.y -= (after.worldY - before.worldY) / half;
+        this.cameraTarget.x = this.camera.x;
+        this.cameraTarget.y = this.camera.y;
       },
       { passive: false }
     );
+
+    const setHover = (e) => {
+      this.hoverPoint = e?.pointerType === "mouse" && e.buttons === 0 ? { x: e.clientX, y: e.clientY } : null;
+      this.refreshPeek();
+    };
+    this.canvas.addEventListener("pointermove", setHover, { passive: true });
+    this.canvas.addEventListener("pointerdown", () => setHover(null), { passive: true });
+    this.canvas.addEventListener("pointerleave", () => setHover(null), { passive: true });
 
     const pointers = new Map();
     let downX = 0;
@@ -1087,13 +1116,13 @@ class EvoApp {
     this.pointerOverChrome = false;
     this.hud.setFollowState(false);
     this.hud.reset?.();
-    this.audio?.reset?.();
-    this.audio?.setInspectedPulse?.(false);
+    this.audio?.reset();
+    this.notes.reset();
     this.createSimulation();
     this.applyHabitatSettings(this.habitatKey);
     this.renderer?.set_habitat_mode(this.habitatMode);
     this.syncVents();
-    this.audio?.setHabitat?.(this.habitatMode);
+    this.audio?.setHabitat(this.habitatMode);
     this.renderer?.reset_trails();
     this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
     this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
@@ -1269,11 +1298,11 @@ class EvoApp {
       this.followInspected = false;
       this.hud.setFollowState(false);
       this.hud.reset?.();
-      this.audio?.reset?.();
-      this.audio?.setInspectedPulse?.(false);
+      this.audio?.reset();
+      this.notes.reset();
       this.renderer?.set_habitat_mode(this.habitatMode);
       this.syncVents();
-      this.audio?.setHabitat?.(this.habitatMode);
+      this.audio?.setHabitat(this.habitatMode);
       this.renderer?.reset_trails();
       this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
       this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
@@ -1419,7 +1448,7 @@ class EvoApp {
     this.hud?.suppressNextDeathNotice?.();
     this.setFollowInspected(false);
     this.pointerOverChrome = false;
-    this.audio?.setInspectedPulse?.(false);
+    this.audio?.setSolo(null);
     this.renderer?.set_focus_active?.(false);
     if (this.reducedMotionQuery?.matches) {
       this.clearInspectionSeq++;
@@ -1542,12 +1571,13 @@ class EvoApp {
     const wantOn = !this.soundOn;
     if (!wantOn) {
       this.soundOn = false;
-      this.audio?.setInspectedPulse?.(false);
+      this.audio?.setSolo(null);
       if (this.audio) {
         try {
           await this.audio.setEnabled(false);
         } catch {}
       }
+      this.notes.showBand([]);
       this.syncSoundUi();
       this.showToast("Sound muted");
       return;
@@ -1557,7 +1587,7 @@ class EvoApp {
       if (!this.audio) {
         this.audio = new AudioEngine();
         this.audio.setVolume(this.volume);
-        this.audio.setHabitat?.(this.habitatMode);
+        this.audio.setHabitat(this.habitatMode);
         this.audioStarted = true;
       }
       // Flush accumulated simulation cues silently once before enabling sound
@@ -1614,6 +1644,8 @@ class EvoApp {
     this.renderer.render(
       this.simulation.cell_buffer_ptr(),
       this.simulation.cell_count(),
+      this.simulation.body_buffer_ptr(),
+      this.simulation.body_count(),
       this.simulation.bond_buffer_ptr(),
       this.simulation.bond_count(),
       this.simulation.rock_buffer_ptr(),
@@ -1646,7 +1678,7 @@ class EvoApp {
             cancelAnimationFrame(this.renderLoopId);
             this.renderLoopId = null;
           }
-          this.audio?.setSuspended?.(true);
+          this.audio?.setSuspended(true);
           this.showUnsupportedNotice({
             title: "Graphics context lost",
             body: "WebGPU reported that the graphics device was lost — often after a GPU reset, driver update, or sleep cycle.",
@@ -1698,24 +1730,14 @@ class EvoApp {
           this.refreshHud(false);
         }
 
-        if (this.audio && this.soundOn && now - this.lastAudioUpdate >= 160) {
-          this.lastAudioUpdate = now;
-          const halfWorld = WORLD_SIZE * 0.5;
-          this.audio.update(this.simulation.audio_features(), {
-            zoom: this.camera.zoom,
-            paused: this.paused,
-            rateScale: this.burstActive ? 6.0 : this.warp,
-            cameraX: -this.camera.x * halfWorld,
-            halfWorld,
-          });
-        }
+        this.updateNarration(now, dt);
       } catch (error) {
         this.fatalError = true;
         if (this.renderLoopId !== null) {
           cancelAnimationFrame(this.renderLoopId);
           this.renderLoopId = null;
         }
-        this.audio?.setSuspended?.(true);
+        this.audio?.setSuspended(true);
         console.error("Fatal simulation error:", error);
         const message =
           error instanceof Error
@@ -1756,24 +1778,55 @@ class EvoApp {
       highlightedClade: this.clearingInspection ? 0 : this.simulation.get_highlighted_clade(),
       inspected,
     });
-    if (this.audio) {
-      if (this.soundOn && inspected && inspected.alive) {
-        const outs = inspected.brain?.outputs || [];
-        const activity =
-          outs.length > 0
-            ? Math.min(1, outs.reduce((acc, v) => acc + Math.abs(v || 0), 0) / outs.length)
-            : 0.25;
-        const pos = this.simulation.get_selected_position();
-        const pan = pos && pos.length === 2 ? this.getAudioPan(pos[0]) : 0;
-        this.audio.setInspectedPulse?.(true, {
-          activity,
-          pan,
-          hue: inspected.hue ?? 0.5,
+    const focus = this.clearingInspection ? 0 : this.simulation.get_highlighted_clade();
+    this.audio?.setSolo(focus ? { cladeId: focus, singerId: inspected?.alive ? inspected.id : 0 } : null);
+  }
+
+  /** Keep the soundscape listening, light up singers, and narrate what changes. */
+  updateNarration(now, dt) {
+    if (this.audio && this.soundOn) {
+      if (now - this.lastAudioUpdate >= 160) {
+        this.lastAudioUpdate = now;
+        const halfWorld = WORLD_SIZE * 0.5;
+        this.audio.update(this.simulation.audio_features(), this.simulation.get_chorus(), {
+          zoom: this.camera.zoom,
+          paused: this.paused,
+          cameraX: -this.camera.x * halfWorld,
+          halfWorld,
         });
-      } else {
-        this.audio.setInspectedPulse?.(false);
+        this.notes.showBand(this.audio.ensemble());
+      }
+      for (const { id, cladeId, strength } of this.audio.takeSung()) {
+        this.simulation.sing(id, strength);
+        this.notes.pulse(cladeId, strength);
       }
     }
+    this.simulation.fade_voices(dt);
+    if (now - this.lastNarration >= 1000 && !this.paused && !this.burstActive) {
+      this.lastNarration = now;
+      let payload = null;
+      try {
+        payload = JSON.parse(this.simulation.get_evolution_json());
+      } catch {}
+      this.notes.observe(now, this.simulation.get_chorus(), payload, this.simulation.get_max_generation());
+    }
+    if (now - this.lastPeek >= 120) {
+      this.lastPeek = now;
+      this.refreshPeek();
+    }
+  }
+
+  /** Describe the creature under a resting mouse pointer. */
+  refreshPeek() {
+    const p = this.hoverPoint;
+    let peek = null;
+    if (p && !document.body.classList.contains("ui-idle") && !this.burstActive) {
+      const { worldX, worldY } = this.screenToWorld(p.x, p.y);
+      const raw = this.simulation.peek_at(worldX, worldY, 10 / Math.max(this.camera.zoom, 0.6));
+      if (raw) peek = JSON.parse(raw);
+    }
+    this.canvas.classList.toggle("is-over-creature", Boolean(peek));
+    this.notes.showLabel(peek, p?.x, p?.y);
   }
 
   updateCamera(now, dt = 1 / 60) {

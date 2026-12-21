@@ -122,6 +122,9 @@ async function checkPrimaryBoot(browser) {
       const idleAtBoot = await page.evaluate(() => document.body.classList.contains("ui-idle"));
       assert.equal(idleAtBoot, true, "UI must start hidden (ui-idle) before mouse movement");
 
+      const introVisible = await page.locator("#field-intro").isVisible();
+      assert.equal(introVisible, true, "opening line must greet the viewer while the chrome is hidden");
+
       // Moving the mouse reveals the bottom command dock cleanly.
       await page.mouse.move(640, 400);
       const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
@@ -282,6 +285,12 @@ async function checkPrimaryBoot(browser) {
     assert.equal(opticsState.opticsVisible, true, "Optics tab panel must become visible");
     assert.ok(opticsState.soundText.includes("Muted"), `Expected honest muted button label, got: ${opticsState.soundText}`);
     assert.equal(opticsState.volMuted, true, "Volume row must be visually dimmed while muted");
+
+    // Unmuting hands parts to living lineages; muting clears them.
+    await page.keyboard.press("m");
+    await page.waitForFunction(() => document.querySelectorAll(".band-chip").length > 0, null, { timeout: 15_000 });
+    await page.keyboard.press("m");
+    await page.waitForFunction(() => document.getElementById("field-band").hidden, null, { timeout: 5_000 });
 
     await page.locator("#tab-about").click();
     const aboutVisible = await page.locator("#panel-about").evaluate((el) => !el.hidden);

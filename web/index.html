@@ -76,6 +76,28 @@
         <!-- Subtle transient feedback toast (persistently mounted live region for screen readers) -->
         <div id="status-toast" class="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
+        <!-- Field notes: opening line, plain-language narration, and the lineages now playing -->
+        <section id="field-notes" class="field-notes" aria-label="Field notes" hidden>
+          <div id="field-intro" class="field-intro">
+            <p class="field-title">Nobody planned what evolves here.</p>
+            <p>
+              Each creature grows its body and brain from genes. Those that feed, survive and breed pass their genes
+              on, with small mistakes.
+            </p>
+            <button id="intro-listen" type="button" class="field-listen">Listen to them</button>
+          </div>
+          <div role="log" aria-live="polite">
+            <button id="field-note" type="button" class="field-note" disabled>
+              <span class="field-swatch" aria-hidden="true"></span><span id="field-note-text"></span>
+            </button>
+          </div>
+          <div id="field-band" class="field-band" role="group" aria-label="Lineages now playing" hidden></div>
+        </section>
+        <div id="creature-label" class="creature-label" aria-hidden="true" hidden>
+          <span class="creature-label-head"><strong id="creature-label-role"></strong> <span id="creature-label-gen"></span></span>
+          <span id="creature-label-doing"></span>
+        </div>
+
         <!-- Expandable Fossil Record + Muller Ribbon -->
         <aside id="fossil-drawer" class="fossil-drawer ui-chrome" aria-label="Fossil record and phylogeny" hidden>
           <div class="drawer-sheet-head fossil-head">
@@ -609,7 +631,7 @@
                   </a>
                   <a class="essay-link" href="/sound">
                     <span class="essay-title">Generative Sound</span>
-                    <span class="essay-desc">Dual-modal Lydian/Dorian synthesis driven by live ecology.</span>
+                    <span class="essay-desc">Every lineage has a tune, and daughters inherit it.</span>
                   </a>
                 </div>
 

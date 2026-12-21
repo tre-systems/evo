@@ -1,5 +1,6 @@
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+npm run test:web
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown

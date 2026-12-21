@@ -40,7 +40,8 @@ pub struct RenderCell {
     pub camouflage: f32,
     /// Heritable venom resistance (`0..1`).
     pub toxin_resist: f32,
-    pub _traits_pad: f32,
+    /// Presentation-only glow while the soundscape plays this creature (`0..1`).
+    pub voice_glow: f32,
     /// Live infection load (`0..1`).
     pub infection: f32,
     /// Live bioluminescent courtship display (`0..1`).

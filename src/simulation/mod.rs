@@ -14,6 +14,7 @@ mod reproduction;
 pub mod rng;
 mod sense_eval;
 pub mod snapshot;
+pub mod viewer;
 
 use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
 use crate::genes::Genome;
@@ -37,6 +38,7 @@ use physics::BiteEvent;
 pub use rng::FastRng;
 use rng::{mix_seed, DEFAULT_SEED};
 use sense_eval::{evaluate_organism, OrgSenseProxy, ParallelEval};
+pub use viewer::{CreatureLabel, VoiceRole, FLOATS_PER_BODY, FLOATS_PER_SINGER};
 
 const HISTORY_STRIDE: u32 = 24;
 const EFFECT_CAP: usize = 360;
@@ -82,6 +84,8 @@ pub struct Simulation {
     // Interactive inspection & clade highlighting
     inspected_id: Option<u32>,
     highlighted_clade: Option<u32>,
+    /// Presentation-only `(organism id, glow)` for creatures the soundscape is playing.
+    voice_glow: Vec<(u32, f32)>,
 
     // Audio event telemetry accumulated between audio polls
     recent_bites: u32,
@@ -234,6 +238,7 @@ impl Simulation {
             mutagen_ticks: 0,
             inspected_id: None,
             highlighted_clade: None,
+            voice_glow: Vec::new(),
             recent_bites: 0,
             recent_divisions: 0,
             recent_lysis: 0,
@@ -687,17 +692,7 @@ impl Simulation {
 
     /// Pick the nearest organism within `max_radius` of `(x, y)` for specimen inspection.
     pub fn inspect_at(&mut self, x: f32, y: f32, max_radius: f32) -> bool {
-        let mut best: Option<(u32, u32, f32)> = None;
-        for org in &self.organisms {
-            let dx = org.x - x;
-            let dy = org.y - y;
-            let d2 = dx * dx + dy * dy;
-            let hit = (org.body.bounding_radius * 1.45).max(max_radius);
-            if d2 <= hit * hit && best.map(|b| d2 < b.2).unwrap_or(true) {
-                best = Some((org.id, org.clade_id, d2));
-            }
-        }
-        if let Some((id, cid, _)) = best {
+        if let Some((id, cid)) = self.pick(x, y, max_radius).map(|o| (o.id, o.clade_id)) {
             self.inspected_id = Some(id);
             self.highlighted_clade = Some(cid);
             true

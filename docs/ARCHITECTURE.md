@@ -10,7 +10,7 @@
 |-------|--------|-------|
 | Language | Rust (edition 2021) | Plain `Vec<Organism>` storage — no external ECS crate |
 | Parallelism | `rayon` 1.8 | Parallel read-only sensory & CTRNN evaluation per tick |
-| Rendering | `wgpu` 29 (`BROWSER_WEBGPU`) | 8 instanced HDR scene pipelines → trails → 3-tier bloom → AgX Punchy |
+| Rendering | `wgpu` 29 (`BROWSER_WEBGPU`) | 10 HDR scene pipelines, one wake pipeline → trails → 3-tier bloom → AgX Punchy |
 | In-browser threads | `wasm-bindgen-rayon` 1.2 + `SharedArrayBuffer` | Requires COOP/COEP cross-origin isolation |
 | Toolchain | `nightly-2026-05-01` | Required for `-Z build-std=std,panic_abort` atomics |
 | Host | Cloudflare Pages | Static `web/` directory served with `_headers` |
@@ -36,18 +36,26 @@ src/
 │   ├── ecology.rs         # Aging & disease/immunity, courtship crossover, territory displays & symbiosis
 │   ├── reproduction.rs    # Strict energy-conserving mitosis, carrion reaping, rescue inflow, user actions
 │   ├── export.rs          # Zero-alloc GPU buffer writers, 35-float audio telemetry, specimen/evolution JSON
+│   ├── viewer.rs          # Read-only view for hover labels, the audio chorus, body outlines, and note glow
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
 │   ├── snapshot.rs        # Versioned lossless JSON snapshot export/restore (v2 + v1 backcompat, 8 MB cap)
-│   └── tests.rs           # 27 active tests + 2 #[ignore] soak tests
+│   └── tests.rs           # 30 active tests + 2 #[ignore] soak tests
 ├── web/
 │   ├── mod.rs             # wasm32-only module exports
-│   ├── webgpu.rs          # WebGpuRenderer: 8 scene pipelines, static rock cache, growable buffers
+│   ├── webgpu.rs          # WebGpuRenderer: scene pipelines, body membranes, static rock cache, growable buffers
 │   └── postprocess.rs     # Rgba16Float HDR targets, ping-pong wake trails, 3-tier bloom pyramid
-├── shader.wgsl            # Backdrop, rocks, motes, nutrients, wakes, bonds, DIC cells, 13 effect kinds
+├── shader.wgsl            # Water, rocks, motes, nutrients, wakes, membranes, nerve cords, organs, 13 effect kinds
 └── post.wgsl              # Reprojected trails, Karis bright-pass, Jimenez tent, Gaussian blur, AgX, IGN dither
 web/                       # Cloudflare Pages deploy root (index.html, biology.html, sound.html, css/, js/, sw.js, _headers)
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, render/check-diagrams.mjs
+├── js/app.js              # Boot, frame loop, input, Lab controls
+├── js/hud.js              # Specimen inspector, fossil record, Muller ribbon
+├── js/score.js            # What is played: lineage motifs, harmony, arrangement (pure)
+├── js/instruments.js      # How it sounds: synthesized voices
+├── js/audio.js            # Scheduling, space, loudness, event cues
+├── js/naturalist.js       # What is worth saying about the population (pure)
+└── js/field-notes.js      # Opening line, notes, band chips, hover label
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -56,9 +64,11 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 
 - **Flat domain storage (no `hecs` / no spatial grid).** Live organisms sit in `Simulation::organisms: Vec<Organism>` with default population cap `120` (`MAX_POPULATION_LIMIT = 1000`). Broadphase checks test bounding radii directly against a contiguous read-only `Vec<OrgSenseProxy>` snapshot — fast, simple, cache-friendly, and free of grid rebuild overhead or hash-map ordering nondeterminism.
 - **Read–Evaluate–Commit tick.** Sensory evaluation, eye ray-occlusion against basalt rocks, plume sampling, CTRNN stepping, flagellar force/torque math, and photosynthesis run in parallel via `self.organisms.par_iter().map(evaluate_organism).collect_into_vec(&mut self.evals_buf)`. Integration, nutrient intake, collisions/predation, deterministically shuffled mitosis, carrion reaping, and rescue inflow commit serially in canonical order.
-- **Zero steady-state scratch allocations.** `Simulation` owns reusable buffers (`proxies_buf`, `evals_buf`, `consumed_buf`, `bite_events_buf`, `repro_order_buf`, `newborns_buf`, `new_effects_buf`). `WebSimulation` owns reusable GPU export vectors (`cell_buffer`, `bond_buffer`, `rock_buffer`, `nutrient_buffer`, `effect_buffer`) filled in place by `sync_render_buffers()`.
+- **Zero steady-state scratch allocations.** `Simulation` owns reusable buffers (`proxies_buf`, `evals_buf`, `consumed_buf`, `bite_events_buf`, `repro_order_buf`, `newborns_buf`, `new_effects_buf`). `WebSimulation` owns reusable GPU export vectors (`cell_buffer`, `body_buffer`, `bond_buffer`, `rock_buffer`, `nutrient_buffer`, `effect_buffer`) filled in place by `sync_render_buffers()`.
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
+- **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
+- **Functional core, imperative shell (frontend).** `score.js` and `naturalist.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js` and `field-notes.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -83,8 +93,9 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 
 | Buffer | Stride | Layout |
 |--------|--------|--------|
-| `SimulationUniforms` | `128` B (`8 × vec4`) | World/camera/time/habitat/shock params (`0..48`), `vents[4]` (`48..112`), `prev_color_mode`, `color_blend`, `focus_fade`, `_pad_u` (`112..128`) |
-| `CellInstance` | `28` floats (`112 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)` (min with `cell_bud`), `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, damage/debris`), `traits(4)` (`toxin, camouflage, toxin_resist, 0.0`), `ecology(4)` (`infection, mating_display, territory, symbiosis`) |
+| `SimulationUniforms` | `128` B (`8 × vec4`) | World/camera/time/habitat/shock params (`0..48`), `vents[4]` (`48..112`), `prev_color_mode`, `color_blend`, `focus_fade`, `px_world` (world units per pixel) (`112..128`) |
+| `CellInstance` | `28` floats (`112 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)` (min with `cell_bud`), `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, damage/debris`), `traits(4)` (`toxin, camouflage, toxin_resist, voice_glow`), `ecology(4)` (`infection, mating_display, territory, symbiosis`) |
+| `BodyInstance` | `4` floats (`16 B`) | One per organism, from `write_bodies_into`; locates its run of cells so the membrane shader can read them from the cell buffer as storage |
 | `BondInstance` | `12` floats (`48 B`) | `prev_endpoints(4)`, `curr_endpoints(4)`, linear `rgb(3)`, `width_highlight(1)` (`±100` highlight tag; width scaled by birth/bud growth) |
 | `RockInstance` | `4` floats (`16 B`) | `x, y, radius, seed` (cached in `rock_cache`, cleared on habitat change) |
 | `NutrientInstance` | `4` floats (`16 B`) | `x, y, r_vis, kind + intensity` (`0`=plankton, `1`=mineral, `2`=carrion; scaled by `visual_envelope()`) |
@@ -93,23 +104,31 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 1. **Wake Trail Pass (half-res ping-pong):** `fade_trails` reprojects the previous wake buffer by camera delta with analytic divergence-free curl advection, 5-tap water diffusion, and decay; `wake_pipeline` draws additive flagellar wake ribbons.
-2. **Microscopy Scene Pass (8 draw pipelines):**
-   1. `backdrop_pipeline` — volumetric sunlit shafts, dual-phase curl-warped optical wave caustics attenuated in abyssal water, live `uniforms.vents[0..4]` thermal plumes & embers, smoothed shock tints
-   2. `mote_pipeline` — `240` edge-faded parallax marine-snow motes
-   3. `rock_pipeline` — world-scale layered basalt strata outcrops with 3-tap forward finite-difference normals, olive-emerald biofilm ledges, and cast floor shadows (premultiplied alpha)
-   4. `nutrient_pipeline` — additive drifting plankton, mineral, and carrion droplets with spawn/expiry/absorption envelopes
+2. **Scene Pass (in draw order):**
+   1. `backdrop_pipeline` — habitat water palettes, light shafts, caustics, parallax ridges and kelp, live `uniforms.vents[0..4]` plumes, smoothed shock tints
+   2. `mote_pipeline` — `240` parallax marine-snow motes, with soft out-of-focus discs
+   3. `rock_pipeline` — faceted boulders lit by the habitat's light direction, with algae on lit faces and bioluminescent polyps (premultiplied alpha)
+   4. `nutrient_pipeline` — additive plankton, mineral, and carrion droplets with spawn/expiry/absorption envelopes
    5. `composite_trails_pipeline` — hue-preserving shoulder-compressed fluid wakes (additive)
-   6. `bond_pipeline` — interpolated wet cytoplasmic membrane bridges with outer sheath & budding thickness growth (premultiplied alpha)
-   7. `cell_pipeline` — organ-specific micro-anatomy with screen-consistent oblique DIC relief, dark eye sockets, solid chitin mandibles, ER/vacuole noise, elastic squash, pan-organ senescence cues, cytokinesis emergence (`0.18× → 1.0×` + elastic swell), progressive debris tears, gold ancestor ring, smoothly faded optical reticle & clade dimming (premultiplied alpha)
-   8. `effect_pipeline` — `8` effect kinds with organic fade-in attack envelopes: puncture spray (`0`), nutrient dispersal (`1`), warped liquid selection pressure wave (`2`), thin iridescent speciation ripple (`3`), live-tracked mitotic tether (`4`), chitin deflection crescent (`5`), live-tracked cytoplasmic feeding siphon (`6`), cellular lysis burst (`7`)
-3. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 0.88`, `knee = 0.52`, full→1/2), 5-tap separable Gaussian H/V blur on `1/2` (`bloom_half_b_view`), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.34 / 0.42 / 0.24 × 0.62`), vignette, adaptive exposure, shadow-preserving AgX Punchy filmic tonemap (`2.2` decode, toe-safe `1.08` punch, linear saturation `1.22`), monochrome optical micro-grain (`~0.35%`), and triangular IGN dither (`0.75 / 255` in sRGB).
+   6. `membrane_pipeline` — one translucent body per organism: a smooth-minimum distance field over its cells, with body-level state (toxin, infection, courtship, territory, symbiosis, birth, selection, ancestor outline, and a glow while the creature sings)
+   7. `bond_pipeline` — nerve cords between cells, inside the membrane (premultiplied alpha)
+   8. `cell_pipeline` — organs: nucleus, chloroplast clusters, beating tails, blinking eyes, mandibles, and armor scales, plus tumbling debris (premultiplied alpha)
+   9. `gloss_pipeline` — wet highlights over the organs
+   10. `effect_pipeline` — `13` transient effect kinds (`0..12`) with fade-in envelopes, including bites, births, speciation ripples, feeding siphons, lysis, venom mist, spores, and courtship and symbiosis strands
+3. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 0.60`, `knee = 0.42`, full→1/2), 5-tap separable Gaussian H/V blur on `1/2` (`bloom_half_b_view`), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.34 / 0.42 / 0.24 × 0.92`), vignette, adaptive exposure, shadow-preserving AgX Punchy filmic tonemap (`2.2` decode, toe-safe `1.16` punch, linear saturation `1.26`), monochrome optical micro-grain (`~0.35%`), and triangular IGN dither (`0.75 / 255` in sRGB).
 
 ## Audio Engine
 
-`web/js/audio.js` boots **honestly muted** (the `AudioEngine` and `6.0 s` hall IR are not allocated until sound is toggled on). Once active, `app.js` polls `audio_features()` (**35 floats**, backward-compatible with `20`/`26`/`29`-float callers) every `160 ms`:
+The engine starts muted, and `AudioEngine` is created on the first unmute. `app.js` polls `get_chorus()` (`9` floats per living organism: `id, clade_id, parent_clade, x, y, hue, voice_role, cell_count, neural_activity`) and `audio_features()` (`35` floats) every `160 ms`.
 
-- **Layers:** 6-voice dual-modal pad (habitat-configured roots via `setHabitat(0..3)` with steepened `0.38..0.62` equal-power Lydian/Dorian S-curve), sunlit Lydian `#4` whisper (gated out at `dorianWeight ≥ 0.40` and for `4 s` across root shifts), post-dip wet-only Chebyshev `T2` shimmer (`280 HP → 4× OS 2x² → 520 HP → BP`), mono sub-bass, `4.0 s` DC-zero peak-normalized (`0.55`) brown aquatic air + `0.58×` benthic rumble, inspected-organism pulse, and `MAX_POLYPHONY = 14` (`3` reserved cue slots, `22 ms` steal fade + `60 ms` cleanup) running `bell`/`tri`/`saw` `phraseMotif` voices plus `clarityBus` division/deflect cues, lysis, bite, and diatonic speciation triads. Async `resume()` calls are guarded by `suspendSeq` against rapid toggle races.
-- **Space & Mastering:** `24 ms` pre-delayed `6.0 s` `-60 dB` hall IR (`12` early taps at `0.34` amp, `2.7–4.7 ms` L/R jitter, `3400 Hz` post-LP); asymmetric ping-pong dub delay (habitat-tuned times around `535/357 ms`, `160 HP`, `1950/1650 LP`, `0.38` cross-feedback); fixed-drive mastering (`preFxGain 0.85 → 34 HP → 680 Hz -3.2 dB → 0.10 Hz breath LP → parallel 4× tanh(2.1x) 16/84 → glue comp -18 dB 2.8:1 makeup 1.09 → limiter -2.5 dB 20:1 → 4× C² cubic ceiling 0.950 (len 2049) → post-limiter outputGain`).
+- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current chord. A founder's motif is seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play, each on an instrument chosen by its dominant body type, with understudies when two clades share a role. Habitats set tonic, tempo (`54–72` bpm), and `bright`/`tense` chord sets; smoothed ecosystem tension switches between them with hysteresis at chord changes.
+- **Instruments (`instruments.js`):** Glass bells, kalimba, flute, celesta, cello, and marimba for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
+- **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues.
+- **Space and loudness:** `4.2 s` synthesized hall, tempo-synced ping-pong echo, looping brown-noise water bed, tone shaping, glue compressor (`2.4:1`), limiter, `0.95` ceiling, then volume.
+
+## Field Notes
+
+`naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: first organs and partnerships, new and extinct lineages, dominance, outbreaks, predation, and generation milestones. Whatever a world contains when first observed counts as its starting state. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
 
 ## Threading, Build & CI Gates
 
@@ -120,11 +139,11 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-- `npm run build` (`scripts/build-web.sh`) compiles WASM via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `?v=<sha>` URLs inside `pkg/` before copying to `web/pkg/`, updates `web/index.html`, `web/biology.html`, `web/sound.html`, `web/js/app.js`, and `web/sw.js`, and writes `web/js/sentry-config.js`.
-- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `web/` to Cloudflare Pages.
+- `npm run build` (`scripts/build-web.sh`) compiles WASM via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `?v=<sha>` URLs inside `pkg/` before copying to `web/pkg/`, updates `web/index.html`, `web/biology.html`, `web/sound.html`, the modules in `web/js/`, and `web/sw.js`, and writes `web/js/sentry-config.js`.
+- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run test:web`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `web/` to Cloudflare Pages.
 
 ## Deliberate Scope Limits
 
 - **Client-side only:** No backend, database, or server persistence; universes share via `?habitat=...&seed=...`.
 - **CPU + rayon simulation:** Physics and neural stepping run on CPU Web Workers, while WebGPU handles rendering only. Practical default cap is `120` multi-cell organisms (hard limit `1000`).
-- **WebGPU only (no WebGL fallback):** Requests `downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`. Unsupported or unisolated browsers display a persistent `#status-notice` card.
+- **WebGPU only (no WebGL fallback):** Requests `downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`. Adapters without storage buffers skip the body membranes and still draw organs. Unsupported or unisolated browsers display a persistent `#status-notice` card.

@@ -28,6 +28,7 @@ Standard gate — mirrors CI (`.github/workflows/ci-cd.yml`) and the `.husky/pre
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+npm run test:web
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
 ```
@@ -46,19 +47,22 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 
 ## Code Map
 
-- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`/`from_snapshot_json`, `export_snapshot_json`, `get_config_json`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `audio_features` (35 floats), `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_selected_position`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `reset_trails`).
-- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,ecology,reproduction,export,clades,rng,snapshot,tests}.rs`.
+- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`/`from_snapshot_json`, `export_snapshot_json`, `get_config_json`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`body_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `audio_features` (35 floats), `get_chorus`, `sing`, `fade_voices`, `peek_at`, `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_selected_position`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `reset_trails`).
+- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,ecology,reproduction,viewer,export,clades,rng,snapshot,tests}.rs`.
 - Neural controller (`10-6-3` CTRNN): `src/brain.rs`.
 - Habitat, vents, rocks, nutrients, and `24×24` rock-masked diffusing plumes: `src/habitat.rs`.
 - Genomes (bilateral body plans, organ expression, mutation): `src/genes/mod.rs`.
 - Config / tunable parameters & habitat presets: `src/config/mod.rs`.
 - Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (half-res bloom + AgX tone mapping), `src/shader.wgsl` + `src/post.wgsl`.
-- Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/{app,hud,audio}.js`.
+- Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/{app,hud}.js`.
+- Sound: `web/js/score.js` (what is played, pure), `web/js/instruments.js` (voices), `web/js/audio.js` (scheduling, space, cues).
+- Narration: `web/js/naturalist.js` (what to say, pure), `web/js/field-notes.js` (DOM).
 
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite (41 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, territorial displays, cross-species mutualism, organic transitions, and plume stability).
+- `cargo test` runs the full suite (44 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, territorial displays, cross-species mutualism, organic transitions, and plume stability).
+- `npm run test:web` runs the Node tests for the score and the naturalist (`scripts/test-score.mjs`, `scripts/test-naturalist.mjs`).
 - `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 
 ## Commits
