@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Biology &amp; Evolution — Evo</title>
+    <title>Biology &amp; Evolution - Evo</title>
     <meta
       name="description"
-      content="How Evo's real-time artificial-life ecosystem works: heritable genetics, assortative speciation, predator–prey chases, drifting plankton fields, curl-noise ocean currents, and threaded Rust + WebGPU simulation."
+      content="How Evo's artificial-life simulation works: numeric genomes, assortative hue inheritance, local crowding limits, five procedural body-plan shaders, drifting food patches, curl-noise drift, and threaded Rust + WebGPU."
     />
     <link rel="canonical" href="https://evo.tre.systems/biology" />
     <meta property="og:type" content="article" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="How Evo's Ecosystem Evolves" />
     <meta
       property="og:description"
-      content="Genetics, speciation, predator–prey dynamics, carrion recycling, and threaded Rust + WebGPU rendering behind Evo."
+      content="Numeric genomes, assortative hue inheritance, crowding cycles, five procedural shader body plans, and the threaded Rust + WebGPU pipeline behind Evo."
     />
     <meta property="og:url" content="https://evo.tre.systems/biology" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
@@ -44,126 +44,203 @@
 
     <header class="hero">
       <p class="eyebrow">Artificial Life · Natural Selection</p>
-      <h1>How Evo’s Ecosystem Evolves</h1>
+      <h1>How Evo's Ecosystem Evolves</h1>
       <p class="lede">
-        Every luminous organism on screen carries a small heritable genome. Nothing is scripted:
-        flocks, predators, territorial niches, and boom-and-bust blooms emerge from local rules running
-        across thousands of creatures in parallel.
+        Each organism in Evo carries a small numeric genome and follows local rules for movement,
+        grazing, predation, and division. Flocks, chases, colour territories, and boom-and-bust
+        cycles fall out of those rules running in parallel across a few thousand entities - along
+        with a handful of deliberate simplifications to keep the world cycling in a browser.
       </p>
     </header>
 
     <main>
       <section>
-        <h2><span class="num">01</span>Heritable Genetics</h2>
+        <h2><span class="num">01</span>The Genome and Asexual Division</h2>
         <p>
-          Each creature is born with a compact genome spanning five coupled trait domains:
-          <strong>lineage hue</strong> (its evolutionary colour), <strong>body scale &amp; speed</strong>,
-          <strong>sensory reach</strong>, <strong>metabolic efficiency</strong>, and a matrix of
-          <strong>social affinities</strong> governing how strongly it attracts or repels nearby lineages.
+          Every creature owns a <code>Genes</code> struct split into five groups:
+          <strong>movement</strong> (<code>speed</code>, <code>sense_radius</code>),
+          <strong>energy</strong> (<code>efficiency</code>, <code>loss_rate</code>,
+          <code>gain_rate</code>, <code>size_factor</code>),
+          <strong>reproduction</strong> (base <code>rate</code>, per-trait <code>mutation_rate</code>),
+          <strong>appearance</strong> (<code>hue</code>, <code>saturation</code>), and
+          <strong>behaviour</strong> (one of five movement styles, boids weights,
+          <code>social_tendency</code>, and <code>gene_preference_strength</code>). Body radius is
+          derived directly from current energy and <code>size_factor</code> rather than stored as a
+          separate trait.
         </p>
         <p>
-          When an individual gathers enough energy from drifting plankton or prey to cross the breeding
-          threshold, it divides or mates and passes its genome on with small stochastic mutations.
-          Fast swimmers spend more energy per tick; nimble grazers thrive on dense clouds; bold hunters
-          trade safety for high-calorie catches.
+          Reproduction is asexual division, not two-parent mating. Once a creature's energy exceeds
+          the breeding threshold (<code>0.45</code> of max energy in the default web preset), it
+          rolls against its reproduction rate scaled down by local crowding. On a hit, it spawns one
+          mutated child nearby with <code>40%</code> of its max energy and keeps <code>70%</code> of
+          its own current energy. Faster movement costs more energy per tick, larger bodies pay
+          higher upkeep, and predators graze the food field at <code>60%</code> of normal efficiency
+          so they rely on catching prey.
+        </p>
+        <p>
+          Alongside individual genes, the world generates one global <strong>6×6 particle-life
+          matrix</strong> from the seed, indexed by hue sector. Every creature in a given colour
+          sector shares the same attraction and repulsion weights toward the other five sectors, so
+          colour groups form coherent clusters and push off rivals instead of mixing evenly.
         </p>
         <div class="note key">
-          <span class="tag">Deterministic Universes</span>
+          <span class="tag">Seeded runs</span>
           <p>
-            Every world begins from a single integer seed (<code>?seed=12345</code> by default). The
-            seed generates the initial species palettes, particle-life attraction table, and plankton
-            topography — share a link from the drawer and anyone can watch the exact same biosphere unfold.
+            Each run starts from a single integer seed (<code>?seed=12345</code> by default). The
+            seed drives initial entity positions and genomes, the 6×6 hue-interaction matrix, the
+            food-patch layout, and a per-entity, per-tick SplitMix64 RNG stream keyed by
+            <code>(seed, entity_id, step)</code>. At a given world size, the same seed replays the
+            same trajectory regardless of worker-thread scheduling.
           </p>
         </div>
       </section>
 
       <section>
-        <h2><span class="num">02</span>Speciation Without Monoculture</h2>
+        <h2><span class="num">02</span>Avoiding Monoculture and Flat Equilibrium</h2>
         <p>
-          Naive artificial-life worlds almost always collapse into a single "winner" genotype within
-          minutes. Evo avoids monoculture with two ecological pressures borrowed from real reefs:
+          Simple artificial-life rule sets usually converge on one winning genotype or settle into a
+          static headcount. Evo keeps multiple lineages cycling with three mechanisms:
         </p>
         <ul>
           <li>
-            <strong>Assortative hue reproduction:</strong> creatures cluster and breed most readily
-            with kin of similar colour, allowing isolated colour bands to drift apart into distinct
-            species rather than blending back into grey average.
+            <strong>Assortative hue inheritance:</strong> on normal mutation, an offspring's hue
+            only drifts within <code>±0.02</code> of its parent's, keeping each lineage a distinct
+            colour band. On <code>2%</code> of births, a founder mutation jumps <code>0.2</code> to
+            <code>0.8</code> around the colour wheel to start a new lineage - which also moves it
+            into a new row of the 6×6 particle-life matrix.
           </li>
           <li>
-            <strong>Negative frequency-dependent crowding:</strong> when one lineage grows overly
-            dense in a patch, local metabolic and mortality pressure rises with a slight lag. Rare
-            lineages enjoy open space and rebound, sustaining natural boom-and-bust limit cycles.
+            <strong>Local negative frequency-dependent crowding:</strong> reproduction is throttled
+            by the number of nearby creatures (up to the nearest 20 inside <code>sense_radius</code>),
+            weighted extra heavily by the fraction sharing the parent's hue (within <code>1/12</code>
+            of the wheel). A creature surrounded by its own colour breeds slowly; a rarer colour in
+            the same patch breeds freely.
+          </li>
+          <li>
+            <strong>Lagged mortality with a safety floor:</strong> global density-dependent death
+            reads a slow low-pass filter of population density (<code>crowding_pressure</code>,
+            relaxing at <code>0.006</code> per tick) instead of live density. Mortality arrives
+            late, so the population overshoots carrying capacity and falls back in boom-and-bust
+            waves. Below <code>3%</code> of the population cap, a smoothstep gate switches
+            density-dependent death off altogether so troughs do not spiral to extinction.
           </li>
         </ul>
       </section>
 
       <section>
-        <h2><span class="num">03</span>Five Living Body Plans &amp; Chases</h2>
+        <h2><span class="num">03</span>Five Procedural Body Plans and Predation</h2>
         <p>
-          Each creature’s shader anatomy is keyed deterministically to a genotype-stable visual seed,
-          so offspring inherit not only their parents’ colour and instincts but their silhouette as well:
+          Offspring inherit their parent's movement style (with a <code>0.1 × mutation_rate</code>
+          chance of switching to another style). On the GPU, that <code>style_id</code> selects one
+          of five procedural fragment shaders, with animation phase and minor variation driven by a
+          hash of the creature's colour, speed, and sense genes so silhouettes do not flicker when
+          buffers reorder:
         </p>
         <div class="card-grid">
           <div class="card">
-            <h3>Pulsing Jellyfish Grazers</h3>
-            <p>Translucent bells pulsing with rhythmic contraction waves and trailing bioluminescent filaments.</p>
+            <h3>Grazing - Jellyfish</h3>
+            <p>Pulsing dome bell with three trailing tendrils. Climbs food gradients hardest and moves at <code>0.45×</code> its speed gene.</p>
           </div>
           <div class="card">
-            <h3>Finned Whip-Tail Predators</h3>
-            <p>Sleek hunting bodies with glowing eyespots and sinusoidal tails that lash faster as they close in.</p>
+            <h3>Predatory - Finned Dart</h3>
+            <p>Tapered body with pectoral fins, whip tail, and two amber eyespots. Weakly drawn to food patches and grazes at <code>60%</code> efficiency.</p>
           </div>
           <div class="card">
-            <h3>Schooling Minnows</h3>
-            <p>Glowing-spine swimmers with forked tail fins that weave together in tight, shimmering currents.</p>
+            <h3>Flocking - Minnow</h3>
+            <p>Streamlined body with a dorsal stripe and forked tail. Runs boids cohesion, alignment, and separation with genetically similar neighbours.</p>
           </div>
           <div class="card">
-            <h3>Radiolarian Stars &amp; Amoebas</h3>
-            <p>Rotating crystalline radial stars and morphing multi-organelle amoebas pulsing near nutrient blooms.</p>
+            <h3>Solitary &amp; Random - Stars &amp; Amoebas</h3>
+            <p><code>Solitary</code> draws a 7-spiked rotating star that steers away from neighbours; <code>Random</code> draws a morphing amoeba with an orbiting nucleus and vacuole.</p>
           </div>
         </div>
         <p>
-          Predators track nearby smaller or slower targets within their sensory radius, while prey
-          execute sharp close-range evasion turns when a hunter closes in. Click anywhere on the canvas
-          to drop a renewable food cloud, or <strong>Shift+click / double-click</strong> to seed a burst
-          of fresh organisms right into the action.
+          Any creature can pursue and eat a neighbour inside <code>radius + 8</code> units (default
+          reach) if it is more than <code>1.2×</code> as large and over <code>0.8×</code> as fast,
+          at most one kill per tick. Targets inside <code>sense_radius</code> are ranked via
+          <code>gene_preference_strength</code>, while edible prey add an outward flee burst once a
+          predator closes within <code>min(sense_radius × 0.5, 42)</code> units. Click or tap the
+          canvas to drop a stationary renewable food patch; <strong>Shift+click</strong> or
+          <strong>double-click</strong> seeds 40 random organisms at the cursor.
         </p>
+        <div class="note info">
+          <span class="tag">Honest about the model</span>
+          <p>
+            The five body plans are five hand-written WGSL shaders mapped to the movement-style
+            enum and a genotype hash - not evolved anatomy or morphology. Genomes are compact
+            numeric traits passed on by asexual division with mutation, not sexual recombination.
+            The deep-sea reef look is a visual framing over a 2D particle-life, boids, and energy
+            rule set, backed by an inexhaustible base food floor and a 3% mortality cutoff so worlds
+            stay active instead of dying out on screen.
+          </p>
+        </div>
       </section>
 
       <section>
-        <h2><span class="num">04</span>Plankton Clouds, Carrion &amp; Currents</h2>
+        <h2><span class="num">04</span>Food Patches, Carrion, and Ocean Current</h2>
         <p>
-          Energy enters the world through slowly drifting, swirling fractional-Brownian plankton clouds.
-          Grazing depletes a patch down toward a configurable floor, after which it regenerates — encouraging
-          herds to migrate between blooms like real pelagic schools.
+          Primary production (scaled by <code>1 − population_density</code> so carrying capacity
+          stays finite) is split between an inexhaustible uniform base (<code>65%</code>) and seven
+          drifting ambient patches (<code>35%</code>, concentrated into smooth quadratic-falloff
+          discs). The base keeps between-patch organisms alive; the patches give creatures gradients
+          to seek and crowd around. Grazing strips each patch down toward a configurable floor
+          (<code>0.12</code> by default) while regrowth refills it each tick, pushing crowds to move
+          on once a bloom is depleted. The swirling FBM cloud pattern is purely the fragment-shader
+          view of those discs.
         </p>
         <p>
-          When creatures die, they don’t vanish silently: a fraction of their stored energy returns to
-          the water as glowing <strong>carrion wisps</strong> that nearby scavengers rapidly harvest.
-          Beneath it all, a smooth <strong>divergence-free curl-noise ocean current</strong> passively
-          advects the reef in sweeping eddies without draining creatures’ own metabolic budgets.
+          When a large creature (<code>radius ≥ 3.6</code>) dies or is eaten, up to one per tick is
+          recycled into a short-lived <strong>carrion</strong> puff (capped at six active puffs,
+          merging with nearby ones). Carrion never regrows, decays by <code>1.5%</code> per tick,
+          and is grazed down to zero at <code>2.5×</code> the normal rate. Beneath both creatures
+          and ambient patches, a deterministic 2D <strong>curl-noise current</strong> passively
+          advects positions at zero metabolic cost.
         </p>
         <div class="eq">
           v<sub>current</sub>(x, y, t) = (&nbsp;∂ψ/∂y,&nbsp; −∂ψ/∂x&nbsp;)
-          <span class="where">A curl field derived from a slowly evolving stream function ψ guarantees zero artificial clumping or sinks.</span>
+          <span class="where">Velocity is the curl of a slowly advancing trigonometric streamfunction ψ, so divergence is identically zero and currents circulate without creating sinks.</span>
         </div>
       </section>
 
       <section>
-        <h2><span class="num">05</span>Rust, Threaded WASM &amp; WebGPU</h2>
+        <h2><span class="num">05</span>Rust, Threaded WASM, and WebGPU</h2>
         <p>
-          The simulation core is written in Rust using the <code>hecs</code> Entity-Component-System
-          and compiled to multi-threaded WebAssembly (<code>wasm-bindgen-rayon</code> over
-          <code>SharedArrayBuffer</code>). Every tick follows a deterministic three-phase pipeline:
+          The simulation core is written in Rust over the <code>hecs</code> ECS and compiled to
+          multi-threaded WebAssembly (<code>wasm-bindgen-rayon</code> over
+          <code>SharedArrayBuffer</code>, served with COOP/COEP isolation headers). By default the
+          browser preset starts with 1,250 creatures (soft cap 5,000) and ticks at 30 Hz while the
+          GPU interpolates between previous and current positions at full display refresh rate. Each
+          tick follows a three-phase read-compute-apply pipeline:
         </p>
         <ol>
-          <li><strong>Contiguous spatial rebuild:</strong> a zero-hash counting-sort grid packs every entity into cache-contiguous cells.</li>
-          <li><strong>Parallel compute:</strong> Rayon workers evaluate neighbour forces, steering, predation, and metabolism simultaneously across CPU cores.</li>
-          <li><strong>Serial structural pass:</strong> births, deaths, and carrion wisps commit in deterministic entity order so a given seed produces identical trajectories.</li>
+          <li>
+            <strong>Serial snapshot and spatial rebuild:</strong> saves previous positions for
+            interpolation, advances the food field and lagged <code>crowding_pressure</code>, packs
+            hot entity fields into a contiguous Structure-of-Arrays <code>NeighborCache</code>, and
+            rebuilds <code>SpatialGrid</code> via a zero-hash 3-pass counting sort (count, prefix
+            sum, scatter).
+          </li>
+          <li>
+            <strong>Parallel compute:</strong> Rayon workers (<code>par_chunks(64)</code>, or serial
+            below 129 entities) evaluate each creature against read-only snapshots. Each entity takes
+            its nearest 20 neighbours inside <code>sense_radius</code> (ranked deterministically by
+            distance and entity ID), runs movement, predation, energy, and reproduction, and returns
+            an <code>EntityUpdate</code>.
+          </li>
+          <li>
+            <strong>Serial structural apply:</strong> sorts updates by entity ID, writes surviving
+            components in place, depletes grazed food patches, spawns at most one carrion puff,
+            despawns dead and eaten entities in canonical order, and spawns mutated offspring.
+          </li>
         </ol>
         <p>
-          On the GPU, custom WGSL shaders render animated organism anatomies, marine-snow current motes,
-          decaying motion trails, a three-tier Karis-weighted bloom pyramid, and AgX Punchy filmic
-          tonemapping with subtle abyssal caustics.
+          On the GPU, zero-copy raw pointers from WASM linear memory (12 floats per entity, 4 per
+          food patch, 6 per ring effect) feed instanced WebGPU draws into an
+          <code>rgba16float</code> HDR scene buffer with per-frame trail decay. Custom WGSL shaders
+          render 220 GPU-only marine-snow motes, FBM food clouds, the five organism shaders, and
+          expanding ring effects, followed by a three-tier bloom pyramid (5-tap Karis bright-pass,
+          9-tap radial tent downsamples, separable Gaussian blur), a caustic backdrop, AgX Punchy
+          filmic tonemapping, and interleaved gradient noise dithering.
         </p>
       </section>
     </main>

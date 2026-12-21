@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Generative Soundscape — Evo</title>
+    <title>Generative Soundscape - Evo</title>
     <meta
       name="description"
-      content="How Evo's live zero-sample Web Audio soundscape turns ecosystem telemetry — species diversity, predation, health, and camera zoom — into an evolving D Lydian / D Dorian ambient score."
+      content="How Evo's Web Audio soundscape maps 12 live simulation floats - population, health, six hue bins, activity, predation, diversity, and crowding - plus camera zoom into a synthesised D Lydian / D Dorian ambient score."
     />
     <link rel="canonical" href="https://evo.tre.systems/sound" />
     <meta property="og:type" content="article" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="How Evo's Soundscape Works" />
     <meta
       property="og:description"
-      content="Zero audio files: five synthesis layers, Chebyshev shimmer, damped hall convolution, and look-ahead modal melodies driven live by Evo's biosphere."
+      content="Twelve telemetry floats from Rust/WASM drive a Web Audio synthesis graph: stereo lineage pad, Chebyshev octave shimmer, 7.5 s procedural hall reverb, feedback delay, and look-ahead modal notes."
     />
     <meta property="og:url" content="https://evo.tre.systems/sound" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
@@ -44,105 +44,177 @@
 
     <header class="hero">
       <p class="eyebrow">Generative Audio · Web Audio API</p>
-      <h1>How Evo’s Soundscape Works</h1>
+      <h1>How Evo's Soundscape Works</h1>
       <p class="lede">
-        There isn’t a single pre-recorded loop or sample in Evo. Everything you hear is synthesised
-        live in the browser directly from the ecosystem’s pulse — its diversity, chases, blooms, and
-        even how close your camera is to the water.
+        All sound in Evo is synthesised live with the Web Audio API - no sample files or
+        pre-recorded loops. Roughly eight times a second, Rust reduces the current population to
+        twelve floats and sends them across the WASM boundary to drive a continuous synthesis graph
+        and a look-ahead note scheduler.
       </p>
     </header>
 
     <main>
       <section>
-        <h2><span class="num">01</span>Twelve Live Ecological Signals</h2>
+        <h2><span class="num">01</span>Twelve Telemetry Floats</h2>
         <p>
-          Roughly eight times per second, the Rust simulation summarises the entire population into a
-          compact 12-float telemetry vector (<code>audio_features()</code>) and passes it across the
-          WASM boundary to the Web Audio engine:
+          Every 120 ms (about eight times per second), JavaScript calls <code>audio_features()</code>
+          on the Rust simulation. One pass over the ECS world packs 12 <code>f32</code> values into
+          a <code>Float32Array</code>, which JS passes to <code>AudioEngine.update()</code> alongside
+          camera zoom and pause state:
         </p>
         <ul>
-          <li><strong>Population &amp; mean health</strong> shape the warmth, low-pass cutoff, and fundamental sustain of the abyssal drone.</li>
-          <li><strong>Six spectral hue bins</strong> measure the balance of living colour lineages, gently tilting harmonic overtones as dominant species rise and fade.</li>
-          <li><strong>Activity &amp; predation intensity</strong> control melodic density, sparkle likelihood, and modal tension.</li>
-          <li><strong>Shannon diversity entropy &amp; crowding</strong> govern the crystalline shimmer layer and subtle stereo breathing.</li>
+          <li>
+            <strong>Population &amp; mean health (slots 0 and 1):</strong> live creature count
+            (normalised against 480) scales pad level, sub-bass, harmonic sparkle, and note
+            probability. Mean health (<code>energy / max</code>) opens the pad and master low-pass
+            filters and lifts note velocity.
+          </li>
+          <li>
+            <strong>Six hue bins (slots 2 to 7):</strong> fraction of the population in each
+            of six equal hue sectors. Each bin directly controls the gain (<code>share^0.72</code>)
+            of one stereo-panned voice in the six-voice pad, so dominant colour lineages reshape the
+            chord balance across stereo.
+          </li>
+          <li>
+            <strong>Activity &amp; predation (slots 8 and 9):</strong> mean swimming speed
+            (relative to <code>0.65 × max_velocity</code>) shortens the note step interval, raises
+            note density and velocity, lifts the noise bed, and adds delay wet mix. Predation
+            intensity is estimated from the count of active kill-flash effects (capped at 10) and
+            drives modal tension plus high-octave note probability.
+          </li>
+          <li>
+            <strong>Diversity &amp; crowding (slots 10 and 11):</strong> normalised Shannon
+            entropy across the six hue bins (<code>0</code> for monoculture, <code>1</code> for an
+            even spread) raises the octave shimmer and pulls harmony toward Lydian. The simulation's
+            lagged <code>crowding_pressure</code> raises pad filter resonance, pulls back delay
+            feedback, and tilts harmony toward Dorian.
+          </li>
         </ul>
       </section>
 
       <section>
-        <h2><span class="num">02</span>Modal Harmony: D Lydian ↔ D Dorian</h2>
+        <h2><span class="num">02</span>Mode Switching: D Lydian and D Dorian</h2>
         <p>
-          Rather than wandering atonal bleeps, Evo locks every continuous pad voice and generative note
-          to two closely related modes rooted on <strong>D</strong>:
+          Every pad voice and scheduled note stays locked to one of two modes rooted on
+          <strong>D</strong>:
         </p>
         <div class="card-grid">
           <div class="card">
-            <h3>D Lydian (Thriving Reef)</h3>
-            <p><code>D · E · F♯ · G♯ · A · B · C♯</code> — open, luminous, weightless harmony when the ecosystem is healthy and peaceful.</p>
+            <h3>D Lydian (Lower Stress)</h3>
+            <p><code>D · E · F♯ · G♯ · A · B · C♯</code> - active when diversity is high and predation or crowding are low. The six-voice pad holds <code>Dmaj9</code> (<code>D2 A2 D3 F♯3 A3 C♯4</code>).</p>
           </div>
           <div class="card">
-            <h3>D Dorian (Hunt &amp; Stress)</h3>
-            <p><code>D · E · F · G · A · B · C</code> — darker, introspective tension that smoothly emerges during heavy predation or crowding.</p>
+            <h3>D Dorian (Higher Stress)</h3>
+            <p><code>D · E · F · G · A · B · C</code> - active when predation and crowding outpace diversity. Two pad voices drop a semitone to <code>Dm9</code> (<code>D2 A2 D3 F3 A3 C4</code>).</p>
           </div>
         </div>
         <p>
-          Because transitions happen through exponential target smoothing (<code>setTargetAtTime</code>),
-          the harmonic mood shifts imperceptibly over seconds — you feel a reef turning dramatic before
-          you consciously notice a note changed.
+          Each update computes
+          <code>dorianTilt = clamp(0.6 × predation + 0.5 × crowding − 0.35 × diversity, 0, 1)</code>
+          and switches modes when that value crosses <code>0.42</code>. Oscillator frequencies and
+          filter targets move through <code>AudioParam.setTargetAtTime</code> (with a
+          <code>1.4 s</code> exponential time constant on the pad oscillators), so mode switches
+          glide over several seconds without clicks or sudden jumps.
         </p>
       </section>
 
       <section>
-        <h2><span class="num">03</span>Five Pure-Synthesis Layers</h2>
+        <h2><span class="num">03</span>The Synthesis Chain</h2>
         <p>
-          Inspired by ambient tape-loop and underwater hydrophone compositions, the audio graph blends
-          five continuous and event-driven layers into a shared spatial bus:
+          The Web Audio graph reuses and adapts the synthesis approach from
+          <a href="https://galacto.org/audio" target="_blank" rel="noopener noreferrer">Galacto</a>
+          and <a href="https://geno-2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a>
+          - a tanh tape saturator, a <code>2x² − 1</code> Chebyshev octave shimmer, a 7.5 s
+          procedural hall convolver, and a <code>0.1 Hz</code> breath swell - wired here to
+          ecological telemetry instead of galaxy dynamics or a pulse sequencer:
         </p>
         <ol>
           <li>
-            <strong>Analog-drifting stereo pad:</strong> detuned triangle and sine oscillators with
-            slow LFO pitch wander, a warm sub-bass anchor, and a gently breathing low-pass filter.
+            <strong>Six-voice stereo lineage pad:</strong> six voices panned from <code>-0.68</code>
+            to <code>+0.68</code>, each pairing a sine (<code>-4.5</code> cents) and triangle
+            (<code>+5.0</code> cents) oscillator with a slow per-voice detune LFO
+            (<code>0.023</code> to <code>0.108 Hz</code>), summed through a resonant low-pass filter
+            (<code>180</code> to <code>2200 Hz</code>).
           </li>
           <li>
-            <strong>Chebyshev octave-up shimmer:</strong> a waveshaper computing <code>2x² − 1</code>
-            frequency-doubles the pad’s upper harmonics into a glassy halo whenever biodiversity climbs.
+            <strong>Chebyshev octave-up shimmer:</strong> taps the post-filter pad into a
+            4×-oversampled <code>WaveShaperNode</code> computing <code>2x² − 1</code>, then through
+            a <code>1750 Hz</code> band-pass into the hall reverb.
           </li>
           <li>
-            <strong>7.5-second damped hall reverb &amp; ping-pong echo:</strong> a procedurally generated
-            stereo impulse response with early reflections and high-frequency air absorption gives every
-            note deep underwater space.
+            <strong>Sub-bass and filtered noise bed:</strong> a centred sine at D1
+            (<code>36.7 Hz</code>) through a <code>110 Hz</code> low-pass, plus a 4-second looping
+            stereo white-noise buffer filtered through two cascaded low-passes (<code>210 Hz</code>
+            and <code>420 Hz</code>) so only low rumble gets through.
           </li>
           <li>
-            <strong>Filtered abyssal noise bed:</strong> two cascaded low-pass filters shape soft pink-tinted
-            noise into distant ocean current wash.
+            <strong>Five-voice upper-harmonic sparkle:</strong> five stereo-panned sines at
+            multiples <code>[6, 8, 12, 16, 24]</code> of D2 (<code>73.42 Hz</code>), clamped at
+            <code>2100 Hz</code>, each amplitude-modulated by an independent slow LFO
+            (<code>0.045</code> to <code>0.161 Hz</code>) through a <code>1750 Hz</code> low-pass.
           </li>
           <li>
-            <strong>Look-ahead polyphonic chorus &amp; sparkle:</strong> a sample-accurate scheduler
-            triggers dual-oscillator chorus bells and upper-harmonic plankton glints, capped at strict
-            polyphony so the mix stays calm and transparent even with thousands of creatures.
+            <strong>Look-ahead melodic scheduler:</strong> schedules <code>0.25 s</code> ahead on
+            <code>ctx.currentTime</code> with a step interval of <code>0.75</code> to
+            <code>1.38 s</code> and a hard cap of 14 active voices. A bounded random walk
+            (<code>-2</code> to <code>+2</code> scale degrees) fires dual-oscillator chorus notes
+            (sine or every third note triangle, paired with a <code>+6.5</code>-cent sine that
+            settles into pitch over <code>0.16</code> to <code>0.18 s</code>) with soft legato envelopes.
+          </li>
+          <li>
+            <strong>Space and master bus:</strong> a <code>7.5 s</code> procedural stereo hall
+            convolver (two decorrelated xorshift32 noise tails darkened over time, with 12 early
+            reflections) and a <code>0.54 s</code> low-passed feedback delay return into a master
+            chain of a <code>32 Hz</code> subsonic high-pass, 4×-oversampled
+            <code>tanh(2.4x) / 2.4</code> tape saturator, modulated master low-pass,
+            <code>3:1</code> compressor, and a <code>0.1 Hz</code> (10-second cycle) breath gain
+            swell.
           </li>
         </ol>
         <div class="eq">
           T<sub>2</sub>(x) = 2x² − 1
-          <span class="where">Second-order Chebyshev polynomial waveshaping generates pure octave-up shimmer harmonics without harsh aliasing.</span>
+          <span class="where">Second-order Chebyshev waveshaping maps cos(θ) to cos(2θ), doubling clean fundamentals up an octave before the band-pass and reverb send.</span>
         </div>
       </section>
 
       <section>
-        <h2><span class="num">04</span>Tactile Feedback &amp; Camera Depth</h2>
+        <h2><span class="num">04</span>Tactile Feedback, Zoom, and Shortcuts</h2>
         <p>
-          Interaction speaks the same musical language as the biosphere:
+          Canvas actions trigger short synthesised cues through the same reverb and delay buses, and
+          camera zoom shifts the overall register and tone:
         </p>
         <ul>
-          <li><strong>Clicking to drop food</strong> plays a delicate water-drop chime whose pitch follows vertical position and whose stereo pan tracks where you clicked.</li>
-          <li><strong>Seeding life</strong> (<code>Shift+click</code>, double-click, or <em>Bloom</em>) unfurls an ascending five-note Lydian arpeggio across the stereo field.</li>
-          <li><strong>Culling</strong> breathes out a gentle, non-startling downward tidal sigh into the reverb tail.</li>
-          <li><strong>Zooming in or out</strong> dynamically shifts the melodic register — close-up views glisten with delicate high bells, while wide views sink into warm, cavernous sub-harmonics.</li>
+          <li>
+            <strong>Food drop (click or tap):</strong> plays a D Lydian chorus note
+            (<code>D4</code> to <code>A5</code>) mapped to vertical click position and panned
+            horizontally, followed <code>82 ms</code> later by a quieter fifth above.
+          </li>
+          <li>
+            <strong>Seed life (<code>Shift+click</code>, double-click, or <em>Bloom</em>):</strong>
+            triggers an ascending five-note major-9th arpeggio (<code>0, 4, 7, 11, 14</code>
+            semitones, <code>65 ms</code> apart) spread across stereo around the click position.
+          </li>
+          <li>
+            <strong>Cull:</strong> glides a single sine oscillator down one octave
+            (<code>A2</code> to <code>A1</code>) over <code>1.4 s</code> with a <code>0.25 s</code>
+            attack into the hall reverb.
+          </li>
+          <li>
+            <strong>Camera zoom &amp; pause:</strong> zooming in raises melodic note pitch (from
+            <code>-4</code> to <code>+8</code> semitones via logarithmic zoom), opens the pad and
+            master low-pass filters, lifts shimmer and sparkle, and reduces reverb wet level;
+            zooming out drops the register, darkens the filters, and raises reverb wetness. Pausing
+            dims the pad and sub-bass, mutes shimmer and sparkle, and pauses the note scheduler
+            while reverb tails decay.
+          </li>
         </ul>
         <div class="note info">
           <span class="tag">Shortcuts</span>
           <p>
-            Press <code>M</code> at any time to mute or unmute, or <code>↑</code> / <code>↓</code> to
-            nudge volume without opening the control drawer.
+            Sound is enabled by default and starts on the first click or keypress (browsers block
+            <code>AudioContext</code> until a user gesture). Press <code>M</code> to mute or unmute,
+            or <code>↑</code> / <code>↓</code> to adjust volume in 5% steps without opening the
+            control drawer.
           </p>
         </div>
       </section>
