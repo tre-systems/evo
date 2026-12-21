@@ -127,17 +127,21 @@ async function checkPrimaryBoot(browser) {
       const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
       assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
 
-      // Keep pointer over the revealed dock (avoiding 3s ui-idle re-hide during slow SwiftShader frames).
-      await page.waitForFunction(
-        () => {
+      // Keep waking the dock until the CSS fade-in finishes (slow SwiftShader frames can exceed the 3s ui-idle timer).
+      const fadeDeadline = Date.now() + 15_000;
+      let dockReady = false;
+      for (let i = 0; Date.now() < fadeDeadline; i++) {
+        dockReady = await page.evaluate(() => {
           const dock = document.getElementById("dock");
           if (!dock) return false;
           const st = getComputedStyle(dock);
           return st.pointerEvents !== "none" && Number.parseFloat(st.opacity) > 0.95;
-        },
-        null,
-        { timeout: 10_000 },
-      );
+        });
+        if (dockReady) break;
+        await page.mouse.move(640 + (i % 2), 400);
+        await page.waitForTimeout(300);
+      }
+      assert.equal(dockReady, true, "dock UI must finish fading in and accept pointer events");
       const dockBox = await page.locator("#dock").boundingBox();
       if (dockBox) {
         await page.mouse.move(dockBox.x + dockBox.width / 2, dockBox.y + dockBox.height / 2);
