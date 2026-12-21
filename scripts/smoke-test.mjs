@@ -483,13 +483,26 @@ function findCreature(page) {
   });
 }
 
-async function openPausedTank(page) {
+/** Step through the lineage chart until `done`. A slow machine takes a while to record its first lineages. */
+async function stepLineages(page, done) {
+  await page.locator("#muller-canvas").focus();
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await page.keyboard.press("ArrowRight");
+    if (await done()) return true;
+    await page.waitForTimeout(300);
+  }
+  return false;
+}
+
+/** Load a known tank and pause it, once `beforePause` has finished with the running one. */
+async function openPausedTank(page, beforePause = () => page.waitForTimeout(1500)) {
   await page.goto(new URL("/?habitat=tidal&seed=12345", origin).toString(), { waitUntil: "domcontentloaded" });
   const ready = await page
     .waitForFunction(() => document.body.dataset.evoReady === "1", null, { timeout: 15_000 })
     .catch(() => null);
   if (!ready) return null;
-  await page.waitForTimeout(1500);
+  await beforePause();
   await page.keyboard.press("Space");
   const spot = await findCreature(page);
   assert.ok(spot, "a creature must be on screen");
@@ -503,7 +516,13 @@ async function checkSelection(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const { pageErrors } = attachListeners(page, origin);
-  const spot = await openPausedTank(page);
+  const isolating = async () => /Isolating/.test(await page.locator("#muller-caption").textContent());
+  const spot = await openPausedTank(page, async () => {
+    await page.keyboard.press("e");
+    assert.equal(await stepLineages(page, isolating), true, "the lineage chart must become selectable");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("e");
+  });
   if (!spot) {
     console.log("Selection check skipped (WebGPU unavailable in headless context).");
     await context.close();
@@ -515,9 +534,8 @@ async function checkSelection(browser) {
 
   // Looking at another lineage closes the inspector without reporting a death.
   await page.keyboard.press("e");
-  await page.locator("#muller-canvas").focus();
-  for (let i = 0; i < 6 && (await inspectorOpen(page)); i++) await page.keyboard.press("ArrowRight");
-  assert.equal(await inspectorOpen(page), false, "selecting another lineage must close the inspector");
+  const closed = await stepLineages(page, async () => !(await inspectorOpen(page)));
+  assert.equal(closed, true, "selecting another lineage must close the inspector");
   assert.doesNotMatch(await toastText(page), /died/, "a creature that is still alive must not be reported dead");
   await page.keyboard.press("Escape");
   await page.keyboard.press("e");
