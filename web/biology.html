@@ -3,23 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Biology &amp; Evolution - Evo</title>
+    <title>Biology &amp; Evo-Devo - Evo</title>
     <meta
       name="description"
-      content="How Evo's artificial-life simulation works: coupled Darwinian trait trade-offs, phylogenetic clades, continuous gene-sculpted WebGPU anatomies, spatial biomes, and threaded Rust + WebAssembly."
+      content="How Evo evolves multicellular marine organisms from primitive protocells: bilateral developmental body plans, unscripted CTRNN neural brains, anisotropic fluid physics, and energy conservation in Rust, WASM, and WebGPU."
     />
     <link rel="canonical" href="https://evo.tre.systems/biology" />
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Total Reality Engineering" />
-    <meta property="og:title" content="How Evo's Ecosystem Evolves" />
+    <meta property="og:title" content="From Protocell to Reef: How Evo Evolves Bodies and Brains" />
     <meta
       property="og:description"
-      content="Coupled trait trade-offs, emergent clades, continuous shader morphology, spatial biomes, and the threaded Rust + WebGPU pipeline behind Evo."
+      content="Bilateral developmental genomes, zero hardcoded steering AI, real rigid-body flagellar thrust, and verifiable natural selection in the browser."
     />
     <meta property="og:url" content="https://evo.tre.systems/biology" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#05060d" />
+    <meta name="theme-color" content="#030711" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -43,200 +43,114 @@
     </nav>
 
     <header class="hero">
-      <p class="eyebrow">Artificial Life · Natural Selection</p>
-      <h1>How Evo's Ecosystem Evolves</h1>
+      <p class="eyebrow">Evo-Devo &amp; Neuroevolution</p>
+      <h1>From Protocell to Reef</h1>
       <p class="lede">
-        Every creature in Evo carries a compact numeric genome with coupled energetic trade-offs.
-        Grazers, scavengers, armored drifters, and apex hunters emerge from those local rules
-        running in parallel across a few thousand entities, tracked live through phylogenetic
-        clades, a Muller plot, and continuous shader anatomy.
+        Most artificial-life demos cheat in two ways: they give Generation 0 hand-coded steering, and they only mutate
+        a few scalar sliders on a fixed sprite. Evo strips both out. Organisms start as clumsy 2- to 3-cell protocells
+        with random synaptic wiring and must invent both their bodies and their brains from scratch.
       </p>
     </header>
 
-    <main>
+    <main class="content">
       <section>
-        <h2><span class="num">01</span>The Genome and Real Trade-Offs</h2>
+        <h2>1. Bilateral developmental genomes (Evo-Devo)</h2>
         <p>
-          Each organism owns a <code>Genes</code> struct covering <strong>locomotion</strong>
-          (<code>speed</code>, <code>sense_radius</code>), <strong>metabolism and form</strong>
-          (<code>size_factor</code>, <code>diet</code>, <code>armor</code>, <code>efficiency</code>,
-          <code>loss_rate</code>, <code>gain_rate</code>), <strong>reproduction</strong>
-          (<code>rate</code>, <code>mutation_rate</code>, <code>offspring_investment</code>),
-          <strong>appearance</strong> (circular <code>hue</code>, <code>saturation</code>), and
-          <strong>social behaviour</strong> (boids weights, <code>social_tendency</code>, and
-          <code>gene_preference_strength</code>).
+          An organism's body is not a sprite parameter list. Its genome stores a small rooted developmental tree of up
+          to 10 cell modules attached to a central soma (<code>Core</code>). Each module carries a parent index, an
+          attachment angle, a physical radius, a phase offset, a functional cell type, and a single boolean flag:
+          <code>mirror</code>.
         </p>
         <p>
-          To stop evolution from simply maxing out every trait into one super-organism, key genes
-          carry coupled costs:
+          When <code>mirror</code> is active off the midline, embryogenesis expresses both left and right cells
+          symmetrically across the anterior-posterior axis, up to 16 expressed cells per organism. Just as in the
+          evolution of Earth's Bilateria, symmetry is not merely decorative. A single off-axis flagellum generates net
+          rotational torque and causes an organism to spin in circles; a bilaterally mirrored pair pushes straight
+          ahead and enables differential steering.
         </p>
         <ul>
-          <li>
-            <strong>Speed vs. hydrodynamic burn:</strong> swimming drains energy quadratically
-            (<code>v + 0.12 v²</code>). Fast darts catch prey and bridge sparse water, but starve
-            quickly when food runs thin.
-          </li>
-          <li>
-            <strong>Size vs. super-linear upkeep:</strong> larger <code>size_factor</code> unlocks
-            higher energy reserves, longer lifespan, and predation over smaller neighbours, at the
-            cost of super-linear metabolic upkeep (<code>r<sup>1.38</sup></code>).
-          </li>
-          <li>
-            <strong>Continuous trophic diet (<code>0..1</code>):</strong> herbivores
-            (<code>diet &lt; 0.36</code>) digest algae patches at full yield and cannot eat live
-            prey; carnivores (<code>diet &gt; 0.64</code>) extract rich energy from kills while
-            grazing plant food poorly, so predator counts naturally rise and fall behind prey.
-          </li>
-          <li>
-            <strong>Armor vs. drag:</strong> higher <code>armor</code> raises effective defensive
-            size against hunters (up to <code>+62%</code>) while adding swimming drag (up to
-            <code>-30%</code> top speed) and steady carapace upkeep.
-          </li>
-          <li>
-            <strong>Sensory range vs. neural cost:</strong> wider <code>sense_radius</code> locates
-            distant food plumes and threats earlier, while paying steady per-tick neural upkeep.
-          </li>
-          <li>
-            <strong>r- vs. K-reproduction:</strong> low <code>offspring_investment</code> divides
-            cheaply into small fragile daughters; high investment drains the parent more sharply to
-            launch larger, better-provisioned offspring.
-          </li>
+          <li><strong>Core:</strong> Metabolic center, energy reserve, passive nutrient uptake, and mitosis site.</li>
+          <li><strong>Chloroplast (Photo):</strong> Harvests energy proportional to local sunlight irradiance and exposed surface area. Occluded cells buried inside a dense cluster harvest less light.</li>
+          <li><strong>Flagellum:</strong> Applies physical thrust opposite its attachment angle plus turning torque, burning energy quadratically with motor output.</li>
+          <li><strong>Photoreceptor (Eye):</strong> Expands directional sensing range from 48 world units (blind diffusion) up to 235 units for nutrients, organisms, threats, and basalt rock clearance.</li>
+          <li><strong>Mandible (Jaw):</strong> On physical cell-to-cell contact with a non-kin organism, transfers energy directly from the struck cell into the attacker.</li>
+          <li><strong>Chitin Armor:</strong> Heavy (1.95x density), increasing mass and inertia, while absorbing 82% of incoming jaw bite damage on contact.</li>
         </ul>
-        <div class="note key">
-          <span class="tag">Seeded runs</span>
-          <p>
-            Every run starts from a single integer seed (<code>?seed=12345</code> by default). The
-            seed drives initial genomes, the 6×6 hue interaction matrix, the food field, and
-            per-entity SplitMix64 RNG streams keyed by <code>(seed, entity_id, step)</code>, so
-            the same seed replays identically regardless of worker-thread scheduling.
-          </p>
-        </div>
       </section>
 
       <section>
-        <h2><span class="num">02</span>Clades, Speciation, and Spatial Biomes</h2>
+        <h2>2. Zero hand-coded AI: Braitenberg skips + CTRNN</h2>
         <p>
-          Reproduction is asexual mitotic division. When a creature divides, its daughter spawns
-          right beside it with a brief glowing fission tether, inherits its parent's
-          <code>clade_id</code>, and increments its generation counter. Normal hue drift stays
-          tight (<code>±0.014</code>, wrapping cleanly around the colour wheel) so relatives remain
-          visually recognizable.
+          There is no <code>seek_food()</code>, <code>chase_prey()</code>, or <code>flee_predator()</code> anywhere in
+          the Rust source. Every organism carries a compact continuous-time recurrent neural network (CTRNN) with 8
+          physical sensory inputs, 6 leaky recurrent interneurons, and 3 motor outputs (forward drive, steering torque,
+          and burst effort).
         </p>
         <p>
-          A brand-new phylogenetic clade branches off — receiving a distinct shifted hue and a
-          brief silver-gold mutation spark — whenever a descendant's non-colour ecological distance
-          from its clade founder exceeds <code>0.14</code>, or on a rare macro-mutation that shifts
-          a major trait axis. Because organisms also age past a trait-linked biological lifespan
-          (senescence), older generations turn over continuously rather than freezing in place.
+          Crucially, the network also includes direct sensor-to-motor skip synapses alongside the hidden layer, inspired
+          by Valentino Braitenberg's vehicles. A single fortuitous mutation on a direct synapse (such as nutrient
+          left-right contrast wired to steering torque) produces working chemotaxis within a handful of generations.
+          Over subsequent generations, the 6 recurrent interneurons layer on non-linear behavior: stalking moving
+          targets, avoiding basalt outcrops, climbing toward sunlit shafts when hungry, and oscillating with the
+          internal central pattern generator (CPG).
         </p>
         <p>
-          Predators with high <code>gene_preference_strength</code> spare their own clade and rank
-          targets by genetic distance, hunting rival lineages rather than their own offspring. In
-          the <strong>Split Reef</strong> preset, a single ancestral clade spawns in the middle
-          between a warm, calm, algae-rich coral lagoon on the left and a cold, sparse, fast-current
-          pelagic abyss with rich thermal vents on the right — letting you watch geographic
-          divergence unfold across the screen.
+          Click any living organism in the tank to open the Microscope Specimen Inspector and watch its actual 8-6-3
+          neural graph firing in real time, with emerald excitatory and coral inhibitory synapses lighting up as
+          sensors trigger.
         </p>
       </section>
 
       <section>
-        <h2><span class="num">03</span>Continuous Gene-Sculpted Anatomy</h2>
+        <h2>3. Real 2D hydrodynamics and energy conservation</h2>
         <p>
-          Instead of switching between five fixed sprites, the organism fragment shader reads each
-          creature's continuous genes every frame (<code>diet</code>, <code>speed</code>,
-          <code>sense_radius</code>, <code>armor</code>, <code>social_tendency</code>, and
-          <code>health</code>) and blends physical features directly:
+          At birth, every organism's center of mass, total mass, moment of inertia, and streamlining ratio are computed
+          directly from its expressed cells. Fluid drag is anisotropic: forward glide along the body axis is preserved
+          while sideways slip is heavily damped, so organisms carve realistic aquatic arcs rather than sliding like
+          ice pucks.
         </p>
-        <div class="card-grid">
-          <div class="card">
-            <h3>Trophic Form</h3>
-            <p>Herbivores form pulsing translucent medusa bells with trailing tendrils; carnivores elongate into finned darts with swept pectoral wings, whip tails, and amber eyespots.</p>
-          </div>
-          <div class="card">
-            <h3>Sensory Antennae</h3>
-            <p>Forward glowing feelers with bioluminescent tip bulbs physically lengthen as <code>sense_radius</code> evolves upward, and retract in lineages that shed neural upkeep.</p>
-          </div>
-          <div class="card">
-            <h3>Carapace Spines</h3>
-            <p>Higher <code>armor</code> grows crystalline eight-point radiolarian dorsal spines and brightens the outer membrane rim.</p>
-          </div>
-          <div class="card">
-            <h3>Schooling Pulse</h3>
-            <p>Social lineages light up a dorsal spine stripe and synchronize their bioluminescent pulse phase with nearby kin.</p>
-          </div>
-        </div>
         <p>
-          Click any creature on screen to open its genome readout, highlight all living members of
-          its clade across the ocean, and optionally lock the camera to follow it. Clicking open
-          water drops a renewable food cloud; <strong>Shift+click</strong> or
-          <strong>double-click</strong> seeds 40 fresh organisms; the <strong>1×–8×</strong> warp
-          bar and <strong>Selection Shocks</strong> (Famine, Predators, Mutagen, Nutrients) let you
-          fast-forward generations and test how populations adapt.
+          Energy enters the dish strictly from two physical sources: sunlit euphotic shafts (strongest in the upper
+          water or sunlit left shallows) and benthic hydrothermal vents releasing mineral droplets. Every organ pays
+          continuous metabolic upkeep, moderated by a Kleiber-style sub-linear allometric scaling factor so coordinated
+          multicellular bodies can compete with fast-breeding tiny cells without permitting unbounded bloat. When any
+          organism dies, its remaining biomass returns to the water as glowing carrion droplets that feed scavengers.
         </p>
-        <div class="note info">
-          <span class="tag">Honest about the model</span>
-          <p>
-            Evo uses asexual division with numeric trait vectors rather than sexual recombination
-            or simulated genetics, and keeps an inexhaustible base nutrient floor plus a low-density
-            mortality cutoff (<code>3%</code> of cap) so long browser sessions keep cycling instead
-            of collapsing to an empty screen.
-          </p>
-        </div>
       </section>
 
       <section>
-        <h2><span class="num">04</span>Food Clouds, Thermal Vents, and Currents</h2>
+        <h2>4. Breaking change blindness: Fossils, +25 Gen, and Gen-0 Ancestors</h2>
         <p>
-          Primary production is split between a thin ambient base and drifting or vent-anchored
-          patches: lush emerald algae blooms, warm amber hydrothermal mineral plumes in deep
-          pelagic habitats, and short-lived violet-cyan carrion wisps recycled from fallen
-          organisms. Beneath the habitat, a deterministic divergence-free 2D curl-noise current
-          passively advects creatures, food clouds, and parallax marine snow.
+          Gradual evolution is notoriously hard for human eyes to track in real time because we forget what Generation
+          0 looked like. Evo builds three experimental tools directly into the microscope dock (move the mouse to
+          reveal it):
         </p>
-        <div class="eq">
-          v<sub>current</sub>(x, y, t) = (&nbsp;∂ψ/∂y,&nbsp; −∂ψ/∂x&nbsp;)
-          <span class="where">Velocity is the curl of a slowly advancing trigonometric streamfunction ψ, so divergence is identically zero and eddies circulate without sinks.</span>
-        </div>
+        <ul>
+          <li><strong>+25 Gen:</strong> Runs high-speed chunked Rust + Rayon steps in ~0.5 seconds of hyper-lapse so you can watch body plans transform across dozens of generations without leaving the live view.</li>
+          <li><strong>Fossil Record (E):</strong> Preserves miniature vector renderings of dominant body plans from Gen 0 onward alongside an interactive Muller lineage plot.</li>
+          <li><strong>Ancestors (B):</strong> Reintroduces 14 clones of the original Gen-0 founding protocell (marked with a dashed pale-gold ring) back into your evolved dish so you can watch natural selection prove itself head-to-head.</li>
+        </ul>
       </section>
 
       <section>
-        <h2><span class="num">05</span>Rust, Threaded WASM, and Split-Buffer WebGPU</h2>
+        <h2>5. Deterministic Rust, WebAssembly, and WebGPU microscopy</h2>
         <p>
-          The simulation core runs in Rust over <code>hecs</code> and compiles to multi-threaded
-          WebAssembly (<code>wasm-bindgen-rayon</code> over <code>SharedArrayBuffer</code>). Each
-          tick follows a strict read-compute-apply pipeline: serial spatial rebuild via a 3-pass
-          counting sort and contiguous Structure-of-Arrays <code>NeighborCache</code>, parallel
-          per-entity Rayon compute over nearest 20 neighbours, and canonical entity-ID serial apply
-          so runs stay bit-reproducible.
-        </p>
-        <p>
-          Rendering separates motion wakes from creature silhouettes across two
-          <code>rgba16float</code> HDR targets: a half-resolution ping-pong wake buffer reprojected
-          every frame by camera pan/zoom delta (so wakes stay anchored in world space and never
-          smear bodies or food clouds), composited softly underneath a freshly cleared full-res
-          scene carrying the world-space seabed, parallax motes, crisp FBM nutrient clouds,
-          continuous-anatomy organisms, mitotic tethers, 3-tier Karis/Jimenez bloom, AgX Punchy
-          tonemapping, and IGN dithering.
+          Sensory evaluation and neural stepping run in parallel across Web Workers via <code>wasm-bindgen-rayon</code>,
+          while physics integration, cell collisions, mitosis, and speciation commit in deterministic order so any
+          shared seed URL reproduces the exact same evolutionary history. WebGPU renders eight dedicated HDR passes
+          (habitat light shafts, sculpted basalt rocks, marine snow, nutrient droplets, camera-reprojected fluid wakes,
+          cytoplasmic cell bridges, organ-specific micro-anatomy, and mitotic/bite events) finished with three-tier
+          multi-scale bloom and AgX Punchy filmic tone mapping.
         </p>
       </section>
     </main>
 
-    <footer>
-      <div class="footer-actions">
-        <a class="crosslink" href="/">← Open the simulation</a>
-        <a class="crosslink" href="/sound">How the Soundscape Works →</a>
-      </div>
-
-      <div class="collection">
-        <p class="collection-label">Total Reality Engineering · Interactive Simulations</p>
-        <div class="collection-links">
-          <a href="https://galacto.org/" target="_blank" rel="noopener noreferrer">Galacto · Galaxy N-body</a>
-          <a href="https://accreto.tre.systems/" target="_blank" rel="noopener noreferrer">Accreto · Planetary Accretion</a>
-          <a href="https://confluon.com/" target="_blank" rel="noopener noreferrer">Confluon · Generative Field</a>
-          <a href="https://geno-2.tre.systems/" target="_blank" rel="noopener noreferrer">Lattice · Pulse Instrument</a>
-          <a href="https://tre.systems/writing" target="_blank" rel="noopener noreferrer">More writing on tre.systems</a>
-        </div>
-      </div>
+    <footer class="foot">
+      <a href="/">Return to Evo</a>
+      <span aria-hidden="true">·</span>
+      <a href="/sound">Read how the soundscape works</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">Total Reality Engineering</a>
     </footer>
   </body>
 </html>

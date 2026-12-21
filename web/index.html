@@ -1,190 +1,102 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Evo — Artificial Life Simulation</title>
+    <title>Evo — Artificial Life &amp; Evo-Devo Simulation</title>
     <meta
       name="description"
-      content="A browser artificial-life world: gene-carrying deep-sea creatures evolve by natural selection — speciating into distinct clades and continuous anatomies, hunting, and generating a live ambient soundscape. Rust + WebGPU."
+      content="Watch multicellular marine life evolve bodies and neural brains from primitive protocells by natural selection. Built in Rust, WebAssembly, WebGPU, and generative Web Audio."
     />
     <link rel="canonical" href="https://evo.tre.systems/" />
-
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#030711" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Total Reality Engineering" />
-    <meta property="og:title" content="Evo — Artificial Life Simulation" />
+    <meta property="og:url" content="https://evo.tre.systems/" />
+    <meta property="og:title" content="Evo — Artificial Life &amp; Evo-Devo Simulation" />
     <meta
       property="og:description"
-      content="Gene-carrying creatures evolve by natural selection — branching into phylogenetic clades, reshaping their anatomy across biomes, and generating ambient music. Rust + WebGPU."
+      content="Multicellular organisms evolving physical organs and unscripted neural brains in real time (Rust + WASM + WebGPU + Web Audio)."
     />
-    <meta property="og:url" content="https://evo.tre.systems/" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta
-      property="og:image:alt"
-      content="Bioluminescent deep-sea creatures, swirling plankton clouds, and phylogenetic evolution trails in Evo."
-    />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Evo — Artificial Life Simulation" />
+    <meta name="twitter:title" content="Evo — Artificial Life &amp; Evo-Devo Simulation" />
     <meta
       name="twitter:description"
-      content="An evolving, speciating deep-sea ecosystem rendered in WebGPU with a live Muller plot, organism inspector, and generative soundscape."
+      content="Watch primitive protocells evolve bilateral organs and neural brains in real time."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
-
-    <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#05060d" />
-    <meta name="application-name" content="Evo" />
-    <meta name="apple-mobile-web-app-title" content="Evo" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "Evo",
-        "url": "https://evo.tre.systems/",
-        "description": "A real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with live phylogenetic clade tracking and a generative soundscape.",
-        "applicationCategory": "SimulationApplication",
-        "operatingSystem": "Web browser",
-        "author": {
-          "@type": "Person",
-          "name": "Rob Gilks",
-          "url": "https://tre.systems/"
-        },
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "GBP"
-        }
-      }
-    </script>
-
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap"
       rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
     />
     <link rel="stylesheet" href="css/style.css?v=dev" />
   </head>
-  <body>
-    <div class="container">
-      <main>
-        <h1 class="visually-hidden">Evo — Artificial Life Simulation</h1>
-        <canvas
-          id="simulation-canvas"
-          title="Click creature to inspect clade · Click water for food · Shift/dbl-click seed life · Drag pan · Scroll zoom · 1/2/4/8 warp · E monitor · Space pause"
-        ></canvas>
+  <body class="ui-idle">
+    <div id="container">
+      <div id="loading" role="status" aria-live="polite">
+        <div class="loader-ring" aria-hidden="true"></div>
+        <span class="loader-label">Seeding tidal pool…</span>
+      </div>
 
-        <!-- Minimal boot indicator (dissolves smoothly on first rendered frame) -->
-        <div id="loading" class="loading" aria-live="polite">
-          <img src="/favicon.svg" alt="" width="56" height="56" />
-          <span>Starting Evo…</span>
-        </div>
+      <main id="canvas-container">
+        <canvas id="simulation-canvas" aria-label="Interactive Evo-Devo artificial life simulation"></canvas>
 
-        <!-- Ephemeral top-center confirmation toast -->
-        <div id="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
-
-        <section
-          id="status-notice"
-          class="status-notice"
-          role="alert"
-          aria-labelledby="status-notice-title"
-          aria-describedby="status-notice-body"
-          hidden
-        >
-          <h2 id="status-notice-title">WebGPU required</h2>
-          <p id="status-notice-body">
-            Evo renders on the GPU using WebGPU, which isn’t available in this
-            browser or graphics context.
-          </p>
-          <p id="status-notice-hint" class="status-notice-hint">
-            Open this page in a recent Chrome, Edge, Safari, or WebGPU-enabled
-            Firefox browser with hardware acceleration enabled.
-          </p>
-          <p id="status-notice-detail" class="status-notice-detail" hidden></p>
-        </section>
-
-        <!-- Compact floating Evolution Monitor: live Muller plot, trait drift, & time warp -->
-        <aside id="evo-hud" class="evo-hud" aria-label="Evolution monitor">
-          <div class="hud-head">
-            <div class="hud-stats">
-              <strong id="hud-gen">Gen 0</strong>
-              <span class="hud-sep" aria-hidden="true">·</span>
-              <span id="hud-pop">0</span>
-              <span class="hud-sep" aria-hidden="true">·</span>
-              <span id="hud-clades">1 clade</span>
-            </div>
-            <div class="hud-head-actions">
-              <div
-                id="warp-toolbar"
-                class="warp-bar"
-                role="toolbar"
-                focusgroup="toolbar wrap"
-                aria-label="Simulation speed"
-                aria-controls="simulation-canvas"
-              >
-                <button type="button" class="warp-btn" data-warp="1" aria-pressed="true" title="Normal speed (1)">1×</button>
-                <button type="button" class="warp-btn" data-warp="2" aria-pressed="false" title="2× speed (2)">2×</button>
-                <button type="button" class="warp-btn" data-warp="4" aria-pressed="false" title="4× evolutionary warp (4)">4×</button>
-                <button type="button" class="warp-btn" data-warp="8" aria-pressed="false" title="8× evolutionary warp (8)">8×</button>
-              </div>
-              <button
-                id="hud-collapse-btn"
-                class="hud-toggle"
-                type="button"
-                aria-expanded="true"
-                aria-controls="evo-hud-body"
-                aria-label="Collapse evolution monitor"
-                title="Toggle evolution monitor (E)"
-              >
-                <span aria-hidden="true">▾</span>
-              </button>
+        <!-- Persistent error/unsupported WebGPU notice -->
+        <section id="status-notice" role="alert" aria-live="assertive" hidden>
+          <div class="notice-card">
+            <h1 id="status-notice-title">WebGPU required</h1>
+            <p id="status-notice-body">
+              Evo renders directly on your GPU using WebGPU, which isn’t available in this browser or context.
+            </p>
+            <p id="status-notice-hint" class="notice-hint">
+              Try a recent Chrome, Edge, or Safari release with hardware acceleration enabled.
+            </p>
+            <pre id="status-notice-detail" class="notice-detail" hidden></pre>
+            <div class="notice-actions">
+              <button id="status-retry" type="button" class="btn act">Retry</button>
+              <a class="doclink" href="/biology">Read Biology</a>
+              <a class="doclink" href="/sound">Read Sound</a>
             </div>
           </div>
+        </section>
 
-          <div id="hud-shock-badge" class="hud-shock-badge" hidden></div>
+        <!-- Subtle transient feedback toast (appears only briefly on explicit actions) -->
+        <div id="status-toast" class="status-toast" role="status" aria-live="polite" hidden></div>
 
-          <div id="evo-hud-body" class="hud-body">
-            <div class="hud-chart-block">
-              <canvas
-                id="muller-canvas"
-                class="muller-canvas"
-                width="272"
-                height="56"
-                aria-label="Muller plot showing phylogenetic clade shares over time"
-              ></canvas>
-              <div class="hud-subrow">
-                <span id="muller-hover-label" class="hud-caption">Clades over time (click to highlight)</span>
-              </div>
+        <!-- Expandable Fossil Record + Muller Ribbon (pinned above bottom dock when toggled) -->
+        <aside id="fossil-drawer" class="fossil-drawer ui-chrome" aria-label="Fossil record and phylogeny" hidden>
+          <div class="fossil-head">
+            <div class="fossil-title-group">
+              <span class="fossil-kicker">Fossil Record</span>
+              <span id="fossil-summary" class="fossil-summary">Gen 0 protocells</span>
             </div>
-
-            <div class="hud-chart-block">
-              <canvas
-                id="trait-canvas"
-                class="trait-canvas"
-                width="272"
-                height="34"
-                aria-label="Mean evolved speed, size, and carnivore share over time"
-              ></canvas>
-              <div id="hud-trait-delta" class="hud-trait-delta">
-                <span class="td-speed">Spd 0%</span>
-                <span class="td-size">Size 0%</span>
-                <span class="td-diet">Hunters 0%</span>
-              </div>
-              <div id="hud-biome-delta" class="hud-biome-delta" hidden></div>
-            </div>
+            <div class="fossil-organ-pills" id="organ-mix-pills"></div>
+            <button id="fossil-close-btn" type="button" class="icon-mini" aria-label="Hide fossil record">✕</button>
+          </div>
+          <div id="fossil-strip" class="fossil-strip" aria-label="Evolved body plans across generations"></div>
+          <div class="muller-wrap">
+            <canvas
+              id="muller-canvas"
+              class="muller-canvas"
+              width="520"
+              height="44"
+              aria-label="Muller plot of clade shares over time"
+            ></canvas>
+            <span id="muller-caption" class="muller-caption">Lineages over time · click any band to isolate</span>
           </div>
         </aside>
 
-        <!-- On-demand Organism & Clade Inspector (appears when clicking any creature) -->
-        <aside id="inspector-card" class="inspector-card" aria-label="Organism inspector" hidden>
+        <!-- Floating Microscope Specimen Inspector (appears when clicking any organism) -->
+        <aside id="inspector-card" class="inspector-card" aria-label="Microscope specimen inspector" hidden>
           <div class="inspect-head">
             <div class="inspect-top-row">
               <div class="inspect-id-group">
@@ -194,7 +106,7 @@
               <div class="inspect-actions">
                 <button
                   id="inspect-follow-btn"
-                  class="inspect-pill-btn"
+                  class="pill-btn"
                   type="button"
                   aria-pressed="false"
                   title="Track this organism with the camera"
@@ -203,7 +115,7 @@
                 </button>
                 <button
                   id="inspect-close-btn"
-                  class="inspect-close-btn"
+                  class="icon-mini"
                   type="button"
                   aria-label="Close inspector"
                   title="Clear selection (Esc)"
@@ -213,45 +125,23 @@
               </div>
             </div>
             <div class="inspect-sub-row">
-              <span id="inspect-role" class="inspect-role role-herb">Grazer</span>
-              <span id="inspect-clade-meta" class="inspect-meta">0 living</span>
+              <span id="inspect-role" class="inspect-role">Protocell</span>
+              <span id="inspect-meta" class="inspect-meta">3 cells · 1 living</span>
             </div>
           </div>
 
-          <p id="inspect-drift" class="inspect-drift">vs Gen 0: Spd 0% · Size 0% · Sense 0%</p>
-
-          <div class="inspect-bars">
-            <div class="trait-row">
-              <span class="trait-name">Speed</span>
-              <span id="bar-speed" class="trait-track"><span class="trait-fill fill-speed"></span></span>
-              <span id="val-speed" class="trait-val">0.0</span>
+          <div class="inspect-visuals">
+            <div class="inspect-pane">
+              <span class="pane-label">Anatomy</span>
+              <canvas id="anatomy-canvas" width="116" height="116" aria-label="Magnified cellular anatomy"></canvas>
             </div>
-            <div class="trait-row">
-              <span class="trait-name">Size</span>
-              <span id="bar-size" class="trait-track"><span class="trait-fill fill-size"></span></span>
-              <span id="val-size" class="trait-val">1.0×</span>
-            </div>
-            <div class="trait-row">
-              <span class="trait-name">Sense</span>
-              <span id="bar-sense" class="trait-track"><span class="trait-fill fill-sense"></span></span>
-              <span id="val-sense" class="trait-val">60</span>
-            </div>
-            <div class="trait-row">
-              <span class="trait-name">Diet</span>
-              <span id="bar-diet" class="trait-track"><span class="trait-fill fill-diet"></span></span>
-              <span id="val-diet" class="trait-val">20%</span>
-            </div>
-            <div class="trait-row">
-              <span class="trait-name">Armor</span>
-              <span id="bar-armor" class="trait-track"><span class="trait-fill fill-armor"></span></span>
-              <span id="val-armor" class="trait-val">20%</span>
-            </div>
-            <div class="trait-row">
-              <span class="trait-name">Invest</span>
-              <span id="bar-invest" class="trait-track"><span class="trait-fill fill-invest"></span></span>
-              <span id="val-invest" class="trait-val">40%</span>
+            <div class="inspect-pane pane-brain">
+              <span class="pane-label">Live Neural Net <span id="inspect-syn-count" class="pane-sub">0 syn</span></span>
+              <canvas id="brain-canvas" width="172" height="116" aria-label="Live CTRNN neural network activations"></canvas>
             </div>
           </div>
+
+          <div id="inspect-organs" class="inspect-organs"></div>
 
           <dl class="inspect-stats">
             <div><dt>Energy</dt><dd id="inspect-energy">0%</dd></div>
@@ -261,186 +151,195 @@
           </dl>
         </aside>
 
-        <!-- Pointer-reveal glass control panel: collapses to a discreet SVG cog -->
-        <div id="controls" class="collapsed">
+        <!-- Minimalist Mouse-Reveal Floating Command Dock (completely invisible when mouse is idle) -->
+        <nav id="dock" class="dock ui-chrome" aria-label="Simulation controls">
           <button
-            id="controls-toggle"
+            id="dock-status-btn"
+            class="dock-status"
             type="button"
             aria-expanded="false"
-            aria-controls="controls-body"
-            aria-label="Toggle controls"
-            title="Show controls (drag to move)"
+            aria-controls="fossil-drawer"
+            title="Toggle Fossil Record &amp; phylogeny (E)"
           >
-            <span id="controls-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                <path
-                  d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.21.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
-                />
-              </svg>
-            </span>
-            <span id="controls-label">Evo</span>
+            <span id="hud-gen" class="dock-gen">Gen 0</span>
+            <span class="dock-sep" aria-hidden="true">·</span>
+            <span id="hud-pop">0</span>
+            <span class="dock-sep" aria-hidden="true">·</span>
+            <span id="hud-cells">3.0 cells</span>
           </button>
 
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <div
+            id="warp-toolbar"
+            class="warp-bar"
+            role="toolbar"
+            focusgroup="toolbar wrap"
+            aria-label="Evolution speed"
+            aria-controls="simulation-canvas"
+          >
+            <button type="button" class="dock-pill" data-warp="1" aria-pressed="true" title="Real-time microscopy (1)">1×</button>
+            <button type="button" class="dock-pill" data-warp="4" aria-pressed="false" title="4× fast forward (4)">4×</button>
+            <button type="button" class="dock-pill pill-burst" id="burst-evolve-btn" title="Hyper-lapse forward +25 generations (G)">+25 Gen</button>
+          </div>
+
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <button
+            id="ancestors-btn"
+            class="dock-pill"
+            type="button"
+            title="Reintroduce Gen-0 founders into the live tank to compare against evolved species (B)"
+          >
+            Ancestors
+          </button>
+
+          <button
+            id="fossils-btn"
+            class="dock-pill"
+            type="button"
+            aria-pressed="false"
+            aria-controls="fossil-drawer"
+            title="Show Fossil Record comparing Gen 0 to Now (E)"
+          >
+            Fossils
+          </button>
+
+          <button
+            id="dock-sound-btn"
+            class="dock-icon-btn"
+            type="button"
+            aria-pressed="true"
+            aria-label="Toggle sound"
+            title="Sound on/off (M)"
+          >
+            <svg class="ico-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.8 5.8a9 9 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <svg class="ico-sound-off" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" />
+              <path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <button
+            id="controls-toggle"
+            class="dock-icon-btn"
+            type="button"
+            aria-label="Open lab settings"
+            aria-expanded="false"
+            aria-controls="controls"
+            title="Lab settings &amp; habitats (H)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <circle cx="9" cy="7" r="2.1" fill="#060b16" stroke="currentColor" stroke-width="1.6" />
+              <circle cx="15" cy="12" r="2.1" fill="#060b16" stroke="currentColor" stroke-width="1.6" />
+              <circle cx="10" cy="17" r="2.1" fill="#060b16" stroke="currentColor" stroke-width="1.6" />
+            </svg>
+          </button>
+        </nav>
+
+        <!-- Collapsible Lab Drawer (slides cleanly above dock only when opened) -->
+        <div id="controls" class="collapsed ui-chrome" role="region" aria-label="Laboratory controls">
           <div id="controls-body">
-            <!-- Scenario picker + Restart -->
-            <div class="control-row">
-              <label for="scenario-select">World</label>
-              <select id="scenario-select" class="scenario-select">
-                <option value="reef" selected>Reef Bloom · balanced</option>
-                <option value="split">Split Reef · speciation lab</option>
-                <option value="hunt">Abyssal Vents · arms race</option>
-                <option value="drift">Plankton Drift · meditative</option>
-                <option value="clash">Speciation Clash · territories</option>
-                <option value="random">Random Universe · fresh seed</option>
-              </select>
+            <div class="panel-head">
+              <div>
+                <h2 class="brand">Evo</h2>
+                <span class="subtitle">Evo-Devo &amp; Neural Selection</span>
+              </div>
               <button
-                id="reset"
-                class="icon-btn"
+                id="controls-close"
+                class="icon-mini"
                 type="button"
-                aria-label="Restart world"
-                title="Restart world (R)"
+                aria-label="Close lab settings"
+                title="Close (H or Esc)"
               >
-                ↻
+                ✕
               </button>
             </div>
 
-            <!-- Instant actions -->
-            <div class="actions">
-              <button id="pause" class="btn act" type="button" title="Pause / Resume (Space)">Pause</button>
-              <button id="cull" class="btn act" type="button" title="Remove half the population">Cull</button>
-              <button id="bloom" class="btn act" type="button" title="Spawn a burst of new life">Bloom</button>
+            <div class="scenario-row">
+              <select id="scenario-select" aria-label="Habitat preset" title="Choose a physical habitat">
+                <option value="tidal" selected>Tidal Pool · Sun &amp; Reef</option>
+                <option value="abyss">Abyssal Gradient · Split Basin</option>
+                <option value="pelagic">Open Pelagic · Current Arena</option>
+                <option value="soup">Primordial Soup · Single Ancestor</option>
+                <option value="random">Random Seed</option>
+              </select>
+              <button id="new-seed" class="icon-mini" type="button" aria-label="New random seed" title="New seed (N)">✦</button>
+              <button id="reset" class="icon-mini" type="button" aria-label="Restart habitat" title="Restart (R)">↻</button>
             </div>
 
-            <!-- Ecological Selection Shocks -->
+            <div class="actions">
+              <button id="pause" class="btn act" type="button" title="Pause / Resume (Space)">Pause</button>
+              <button id="cull" class="btn act" type="button" title="Bottleneck population by half">Bottleneck</button>
+              <button id="color-mode" class="btn act" type="button" title="Cycle microscope lens: Anatomy, Lineage, Neural, Energy">Lens: Anatomy</button>
+            </div>
+
             <div class="shock-block">
-              <span class="mini-label">Selection Shocks</span>
+              <span class="mini-label">Selection Experiments</span>
               <div class="shock-grid">
-                <button type="button" class="btn shock-btn" data-shock="0" title="Drop nutrients sharply for 12 s to test starvation resilience">Famine</button>
-                <button type="button" class="btn shock-btn" data-shock="1" title="Release 18 fast apex carnivores to force prey adaptation">Predators</button>
-                <button type="button" class="btn shock-btn" data-shock="2" title="4.5× mutation &amp; branching burst for 10 s">Mutagen</button>
-                <button type="button" class="btn shock-btn" data-shock="3" title="Refill all nutrient clouds and seed fresh blooms">Nutrients</button>
+                <button type="button" class="btn shock-btn" data-shock="0" title="Dim sunlight for 14 s to pressure photosynthesizers">Solar Dim</button>
+                <button type="button" class="btn shock-btn" data-shock="1" title="Drop 14 Gen-0 founders back into the evolved dish">Drop Gen 0</button>
+                <button type="button" class="btn shock-btn" data-shock="2" title="3.2× Evo-Devo &amp; neural mutation pulse for 12 s">Mutagen</button>
+                <button type="button" class="btn shock-btn" data-shock="3" title="Seed fresh plankton &amp; hydrothermal mineral blooms">Nutrients</button>
               </div>
             </div>
 
-            <!-- Autopilot camera + Volume / Mute -->
             <div class="control-row">
-              <label for="autopilot-toggle">Autopilot camera</label>
-              <input
-                id="autopilot-toggle"
-                type="checkbox"
-                class="switch"
-                role="switch"
-                title="Gently glide between hunts, clusters, and speciation events (A)"
-              />
+              <label for="autopilot-toggle">Autopilot microscope</label>
+              <input id="autopilot-toggle" type="checkbox" class="switch" role="switch" title="Glide smoothly between complex evolved organisms (A)" />
             </div>
 
             <div class="volume-bar">
-              <label for="volume-slider" class="vol-label">Sound</label>
-              <input
-                id="volume-slider"
-                type="range"
-                min="0"
-                max="100"
-                value="48"
-                step="1"
-                aria-label="Sound volume"
-              />
-              <button
-                id="sound"
-                class="icon-btn"
-                type="button"
-                aria-pressed="true"
-                aria-label="Toggle sound"
-                title="Sound on/off (M) · volume ↑/↓"
-              >
-                🔊
-              </button>
+              <label for="volume-slider" class="vol-label">Audio</label>
+              <input id="volume-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Audio volume" />
+              <span id="volume-value" class="val">50%</span>
             </div>
 
-            <!-- Ecosystem controls -->
             <details class="group" open>
-              <summary>Ecosystem</summary>
+              <summary>Habitat Physics</summary>
               <div class="ctrl">
-                <div class="row"><label for="ambient-energy">Food</label><span class="val" id="food-value">1.55</span></div>
-                <input type="range" id="ambient-energy" min="0" max="2.5" step="0.05" value="1.55" />
+                <div class="row"><label for="param-sunlight">Sunlight</label><span class="val" id="val-sunlight">1.00</span></div>
+                <input type="range" id="param-sunlight" min="0.1" max="2.2" step="0.05" value="1.0" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="repro-threshold">Breeding</label><span class="val" id="repro-value">0.50</span></div>
-                <input type="range" id="repro-threshold" min="0.15" max="0.85" step="0.02" value="0.50" />
+                <div class="row"><label for="param-nutrients">Nutrients</label><span class="val" id="val-nutrients">1.00</span></div>
+                <input type="range" id="param-nutrients" min="0.2" max="2.2" step="0.05" value="1.0" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="death-chance">Mortality</label><span class="val" id="death-value">0.025</span></div>
-                <input type="range" id="death-chance" min="0.0" max="0.15" step="0.005" value="0.025" />
+                <div class="row"><label for="param-mutation">Mutation</label><span class="val" id="val-mutation">1.00</span></div>
+                <input type="range" id="param-mutation" min="0.3" max="2.5" step="0.05" value="1.0" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="predation-reach">Predators</label><span class="val" id="predation-value">9</span></div>
-                <input type="range" id="predation-reach" min="0" max="16" step="1" value="9" />
+                <div class="row"><label for="param-predation">Jaw Power</label><span class="val" id="val-predation">1.00</span></div>
+                <input type="range" id="param-predation" min="0.3" max="2.2" step="0.05" value="1.0" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="energy-cost">Metabolism</label><span class="val" id="energy-value">0.14</span></div>
-                <input type="range" id="energy-cost" min="0.02" max="0.5" step="0.01" value="0.14" />
-              </div>
-            </details>
-
-            <!-- Food field -->
-            <details class="group">
-              <summary title="How the food field behaves over time">Food field</summary>
-              <div class="ctrl">
-                <div class="row"><label for="food-regrow">Regrow</label><span class="val" id="food-regrow-value">0.042</span></div>
-                <input type="range" id="food-regrow" min="0" max="0.08" step="0.002" value="0.042" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="food-graze">Graze</label><span class="val" id="food-graze-value">0.020</span></div>
-                <input type="range" id="food-graze" min="0" max="0.08" step="0.004" value="0.020" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="food-floor">Floor</label><span class="val" id="food-floor-value">0.16</span></div>
-                <input type="range" id="food-floor" min="0" max="0.5" step="0.01" value="0.16" />
+                <div class="row"><label for="param-currents">Currents</label><span class="val" id="val-currents">0.75</span></div>
+                <input type="range" id="param-currents" min="0.0" max="1.8" step="0.05" value="0.75" />
               </div>
             </details>
 
-            <!-- Motion & physics -->
             <details class="group">
-              <summary>Motion &amp; Physics</summary>
+              <summary>Optics</summary>
               <div class="ctrl">
-                <div class="row"><label for="sim-speed">Tempo</label><span class="val" id="sim-speed-value">30</span></div>
-                <input type="range" id="sim-speed" min="6" max="180" step="2" value="30" />
+                <div class="row"><label for="glow">Bioluminescence</label><span class="val" id="glow-value">0.42</span></div>
+                <input type="range" id="glow" min="0" max="0.80" step="0.02" value="0.42" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="particle-force">Clustering</label><span class="val" id="pforce-value">0.15</span></div>
-                <input type="range" id="particle-force" min="0" max="1.6" step="0.05" value="0.15" />
+                <div class="row"><label for="trails">Fluid Wakes</label><span class="val" id="trails-value">0.84</span></div>
+                <input type="range" id="trails" min="0.50" max="0.95" step="0.01" value="0.84" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="particle-friction">Drag</label><span class="val" id="pfriction-value">0.95</span></div>
-                <input type="range" id="particle-friction" min="0.8" max="0.99" step="0.01" value="0.95" />
+                <div class="row"><label for="creature-size">Magnification</label><span class="val" id="size-value">1.15</span></div>
+                <input type="range" id="creature-size" min="0.65" max="1.65" step="0.05" value="1.15" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="edge-repulsion">Edge push</label><span class="val" id="pressure-value">0.30</span></div>
-                <input type="range" id="edge-repulsion" min="0" max="2" step="0.05" value="0.3" />
-              </div>
-            </details>
-
-            <!-- Visuals -->
-            <details class="group">
-              <summary>Visuals</summary>
-              <div class="actions">
-                <button id="color-mode" class="btn act" type="button" title="Cycle what creature colour shows: lineage, diet, speed, armor/sense, health">Colour: Lineage</button>
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="glow">Glow</label><span class="val" id="glow-value">0.40</span></div>
-                <input type="range" id="glow" min="0" max="0.80" step="0.02" value="0.40" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="trails">Wakes</label><span class="val" id="trails-value">0.870</span></div>
-                <input type="range" id="trails" min="0.50" max="0.96" step="0.01" value="0.87" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="creature-size">Size</label><span class="val" id="size-value">0.62</span></div>
-                <input type="range" id="creature-size" min="0.25" max="1.20" step="0.02" value="0.62" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="brightness">Brightness</label><span class="val" id="brightness-value">0.92</span></div>
-                <input type="range" id="brightness" min="0.45" max="1.35" step="0.05" value="0.92" />
+                <div class="row"><label for="brightness">Exposure</label><span class="val" id="brightness-value">0.96</span></div>
+                <input type="range" id="brightness" min="0.55" max="1.35" step="0.05" value="0.96" />
               </div>
               <div class="control-row" id="wake-row" hidden>
                 <label for="keep-awake">Keep screen awake</label>
@@ -448,19 +347,14 @@
               </div>
             </details>
 
-            <!-- Footer -->
             <div class="panel-footer">
               <div class="footer-row">
                 <a class="doclink" href="/biology">Biology</a>
                 <a class="doclink" href="/sound">Sound</a>
-                <button id="share-seed-btn" type="button" class="doclink" title="Copy a direct link to this universe seed">Share Seed</button>
-                <button id="save-poster-btn" type="button" class="doclink" title="Download a crisp PNG snapshot of the current frame">Save Poster</button>
+                <button id="share-seed-btn" type="button" class="doclink">Share Seed</button>
+                <button id="save-poster-btn" type="button" class="doclink">Save Poster</button>
                 <button id="shortcuts-btn" type="button" class="doclink" popovertarget="shortcuts-popover">Shortcuts</button>
               </div>
-              <a class="coffee" id="bmc-link" href="https://ko-fi.com/robgilks" target="_blank" rel="noopener noreferrer">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 3H4v10a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5v-2h1a3 3 0 0 0 0-6h-1V3zm0 4h1a1 1 0 0 1 0 2h-1V7zM2 21h18v2H2z" /></svg>
-                Support this project
-              </a>
               <a class="credit" href="https://tre.systems" target="_blank" rel="noopener noreferrer">
                 <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="214" y="288" width="80" height="206" fill="#888" transform="rotate(22,262,295)" /><path d="M256 36 L72 476 L440 476 Z" fill="none" stroke="#888" stroke-width="34" stroke-linejoin="round" /><circle cx="256" cy="288" r="40" fill="#888" /></svg>
                 Total Reality Engineering
@@ -469,25 +363,25 @@
           </div>
         </div>
 
-        <!-- On-demand native keyboard & gesture reference popover -->
+        <!-- Native Keyboard & Gesture Popover -->
         <div id="shortcuts-popover" class="shortcuts-popover" popover>
           <div class="shortcuts-head">
-            <h2>Controls &amp; Shortcuts</h2>
-            <button type="button" class="icon-btn" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
+            <h2>Microscope Controls</h2>
+            <button type="button" class="icon-mini" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
           </div>
           <div class="shortcuts-list">
-            <kbd>Click creature</kbd><span>Inspect genome &amp; highlight clade</span>
-            <kbd>Click water</kbd><span>Drop a renewable food cloud</span>
-            <kbd>Shift+Click / Dbl</kbd><span>Seed a burst of new life</span>
-            <kbd>Drag / Pinch</kbd><span>Pan and zoom the camera</span>
-            <kbd>1 / 2 / 4 / 8</kbd><span>Set time warp (1×–8×)</span>
-            <kbd>E</kbd><span>Toggle evolution monitor</span>
-            <kbd>Space</kbd><span>Pause or resume time</span>
-            <kbd>A</kbd><span>Toggle autopilot camera</span>
-            <kbd>F</kbd><span>Frame the whole swarm</span>
-            <kbd>N / R</kbd><span>New random seed / restart</span>
-            <kbd>M · ↑/↓</kbd><span>Mute or adjust sound volume</span>
-            <kbd>H / Esc</kbd><span>Toggle controls / clear selection</span>
+            <kbd>Click creature</kbd><span>Inspect anatomy, live neural net &amp; clade</span>
+            <kbd>Click water</kbd><span>Seed organic nutrient droplets</span>
+            <kbd>Shift+Click / Dbl</kbd><span>Seed a small cluster of protocells</span>
+            <kbd>Drag / Scroll</kbd><span>Pan and magnify the microscope view</span>
+            <kbd>G</kbd><span>Hyper-lapse forward +25 generations</span>
+            <kbd>B</kbd><span>Drop Gen-0 ancestors back into the tank</span>
+            <kbd>E</kbd><span>Toggle Fossil Record &amp; lineage strip</span>
+            <kbd>1 / 4</kbd><span>Switch between 1× real-time &amp; 4× warp</span>
+            <kbd>Space</kbd><span>Pause or resume</span>
+            <kbd>A / F</kbd><span>Autopilot microscope / frame habitat</span>
+            <kbd>M · ↑/↓</kbd><span>Mute or adjust generative soundscape</span>
+            <kbd>H / Esc</kbd><span>Toggle lab panel / clear selection</span>
           </div>
         </div>
       </main>
@@ -497,11 +391,11 @@
     <script src="js/sentry.js?v=dev" defer></script>
     <script type="module" src="js/app.js?v=dev"></script>
     <script>
-      if (location.hostname.endsWith('tre.systems')) {
-        const beacon = document.createElement('script');
+      if (location.hostname.endsWith("tre.systems")) {
+        const beacon = document.createElement("script");
         beacon.defer = true;
-        beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
-        beacon.setAttribute('data-cf-beacon', '{"token": "893eaee1dc1d46109119d2b54cdf023e"}');
+        beacon.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        beacon.setAttribute("data-cf-beacon", '{"token": "893eaee1dc1d46109119d2b54cdf023e"}');
         document.head.appendChild(beacon);
       }
     </script>

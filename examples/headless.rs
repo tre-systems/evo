@@ -1,108 +1,51 @@
-//! Headless deterministic runner for timing and profiling the simulation core.
+//! Headless Evo-Devo evolution runner for rapid profiling & soak experiments.
 //!
-//! Usage:
-//!   cargo run --release --example headless [-- --ticks 500 --seed 12345 --world-size 846]
+//! Usage: `cargo run --release --example headless -- [ticks] [seed] [habitat]`
 
-use evo::config::SimulationConfig;
+use evo::config::{HabitatMode, SimulationConfig};
 use evo::simulation::Simulation;
-use evo::stats::SimulationStats;
-use std::env;
 use std::time::Instant;
 
-struct Args {
-    ticks: u32,
-    seed: u64,
-    world_size: f32,
-    use_default_config: bool,
-}
-
-fn parse_args() -> Args {
-    let mut args = Args {
-        ticks: 500,
-        seed: 12345,
-        world_size: 846.0,
-        use_default_config: false,
-    };
-    let mut it = env::args().skip(1);
-    while let Some(flag) = it.next() {
-        match flag.as_str() {
-            "--ticks" => {
-                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
-                    args.ticks = v;
-                }
-            }
-            "--seed" => {
-                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
-                    args.seed = v;
-                }
-            }
-            "--world-size" => {
-                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
-                    args.world_size = v;
-                }
-            }
-            "--default-config" => args.use_default_config = true,
-            _ => {}
-        }
-    }
-    args
-}
-
-fn position_checksum(sim: &Simulation) -> u64 {
-    let mut items: Vec<(u64, u32, u32)> = sim
-        .world()
-        .query::<(hecs::Entity, &evo::components::Position)>()
-        .iter()
-        .map(|(e, p)| (e.to_bits().get(), p.x.to_bits(), p.y.to_bits()))
-        .collect();
-    items.sort_unstable();
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for (id, xb, yb) in items {
-        for v in [id, xb as u64, yb as u64] {
-            h ^= v;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    h
-}
-
 fn main() {
-    let args = parse_args();
-    let config = if args.use_default_config {
-        SimulationConfig::default()
-    } else {
-        SimulationConfig::browser_default()
-    };
+    let args: Vec<String> = std::env::args().collect();
+    let ticks: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3000);
+    let seed: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(12345);
+    let habitat = args
+        .get(3)
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(HabitatMode::from_u32)
+        .unwrap_or(HabitatMode::TidalPool);
 
-    let mut sim = Simulation::new_with_config_seeded(args.world_size, config, args.seed);
-    let initial_pop = sim.world().len();
+    let mut cfg = SimulationConfig::browser_default();
+    cfg.habitat = habitat;
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, seed);
 
     let start = Instant::now();
-    for _ in 0..args.ticks {
+    for t in 1..=ticks {
         sim.update();
+        if t % 500 == 0 || t == ticks {
+            let payload = sim.evolution_payload();
+            if let Some(last) = payload.snapshots.last() {
+                println!(
+                    "tick={t:5} pop={:3} gen={:3} clades={:2} cells={:.2} photo={:2.0}% flag={:2.0}% eye={:2.0}% jaw={:2.0}% armor={:2.0}% syn={:.1}",
+                    last.pop,
+                    last.max_gen,
+                    last.active_clades,
+                    last.mean_cells,
+                    last.photo_share * 100.0,
+                    last.flagellum_share * 100.0,
+                    last.eye_share * 100.0,
+                    last.jaw_share * 100.0,
+                    last.armor_share * 100.0,
+                    last.mean_synapses,
+                );
+            }
+        }
     }
     let elapsed = start.elapsed();
-
-    let total_ms = elapsed.as_secs_f64() * 1000.0;
-    let ms_per_tick = total_ms / args.ticks.max(1) as f64;
-    let ticks_per_sec = args.ticks as f64 / elapsed.as_secs_f64().max(1e-9);
-    let stats = SimulationStats::from_world(
-        sim.world(),
-        sim.config().population.max_population as f32,
-        sim.config().population.entity_scale,
-    );
-
     println!(
-        "headless: seed={} ticks={} world_size={:.0} initial_pop={} final_pop={}",
-        args.seed,
-        args.ticks,
-        args.world_size,
-        initial_pop,
-        sim.world().len()
+        "Done in {:.2}s ({:.2} ms/tick)",
+        elapsed.as_secs_f64(),
+        elapsed.as_secs_f64() * 1000.0 / ticks.max(1) as f64
     );
-    println!(
-        "timing: total={total_ms:.2}ms per_tick={ms_per_tick:.3}ms throughput={ticks_per_sec:.1} ticks/s"
-    );
-    println!("{}", stats.format_detailed(sim.step()));
-    println!("checksum: {:#018x}", position_checksum(&sim));
 }

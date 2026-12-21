@@ -1,538 +1,670 @@
-use crate::components::{Color, MovementStyle, MovementType};
-use rand::prelude::*;
+//! Bilateral Evo-Devo developmental morphology and complete organism genome.
+//!
+//! Instead of mutating static shader sliders on a fixed sprite, each organism's
+//! genome encodes a **developmental cell tree** (`BodyPlan`) with optional
+//! bilateral mirroring across the anterior-posterior axis, paired with an
+//! evolvable neural controller (`BrainGenome`).
+//!
+//! During embryogenesis (`BodyPlan::express`), the developmental tree unfolds
+//! into concrete physical cells with exact local coordinates, radii, bonds,
+//! mass, moment of inertia, surface exposure, and functional organs:
+//! - [`CellType::Core`] — soma, energy reserve, nutrient absorption, mitosis
+//! - [`CellType::Photo`] — chloroplast harvesting local sunlight irradiance
+//! - [`CellType::Flagellum`] — ciliated thruster generating real force & torque
+//! - [`CellType::Eye`] — directional photoreceptor / chemosensor cone
+//! - [`CellType::Jaw`] — predatory mandible draining energy on cell contact
+//! - [`CellType::Armor`] — heavy chitin plate absorbing 82% of incoming bites
+
+use crate::brain::BrainGenome;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::f32::consts::{PI, TAU};
 
-fn default_diet() -> f32 {
-    0.25
-}
-fn default_armor() -> f32 {
-    0.2
-}
-fn default_offspring_investment() -> f32 {
-    0.4
-}
+/// Maximum expressed physical cells per organism (including mirrored pairs).
+pub const MAX_EXPRESSED_CELLS: usize = 16;
+/// Maximum heritable gene modules in a body plan (mirrored modules express 2 cells).
+pub const MAX_MODULES: usize = 10;
 
-// Grouped gene structures for better organization
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MovementGenes {
-    pub speed: f32,
-    pub sense_radius: f32,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct EnergyGenes {
-    pub efficiency: f32,
-    pub loss_rate: f32,
-    pub gain_rate: f32,
-    pub size_factor: f32,
-    /// Continuous trophic axis: `0.0` = pure herbivore/grazer, `0.5` = omnivore,
-    /// `1.0` = apex carnivore. Governs grazing efficiency, predation viability,
-    /// hunting drive, and head/fin anatomy.
-    #[serde(default = "default_diet")]
-    pub diet: f32,
-    /// Defensive carapace / crystalline spines (`0.0..=1.0`). Raises effective
-    /// size against predators at the cost of extra drag and upkeep.
-    #[serde(default = "default_armor")]
-    pub armor: f32,
+/// Functional biological cell / organ type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum CellType {
+    /// Central soma / metabolic core (always node 0).
+    Core = 0,
+    /// Photosynthetic chloroplast (harvests sunlight irradiance).
+    Photo = 1,
+    /// Locomotory flagellum / fin (generates physical thrust & torque).
+    Flagellum = 2,
+    /// Directional photoreceptor & chemosensor eye-cup.
+    Eye = 3,
+    /// Predatory mandible / piercing spike.
+    Jaw = 4,
+    /// Chitinous armor plate (high mass, blocks 82% of bite damage).
+    Armor = 5,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ReproductionGenes {
-    pub rate: f32,
-    pub mutation_rate: f32,
-    /// r- vs. K-strategy energy share invested into each offspring (`0.22..=0.68`).
-    /// Low values breed fast with tiny fragile babies; high values breed slower
-    /// with large, resilient offspring.
-    #[serde(default = "default_offspring_investment")]
-    pub offspring_investment: f32,
+impl CellType {
+    pub fn as_f32(self) -> f32 {
+        self as u8 as f32
+    }
+
+    pub fn random_organ(rng: &mut impl Rng) -> Self {
+        match rng.random_range(0..5) {
+            0 => CellType::Photo,
+            1 => CellType::Flagellum,
+            2 => CellType::Eye,
+            3 => CellType::Jaw,
+            _ => CellType::Armor,
+        }
+    }
+
+    /// Mass density per unit area (Armor is heavy, Flagellum is lean).
+    pub fn density(self) -> f32 {
+        match self {
+            CellType::Core => 1.0,
+            CellType::Photo => 0.95,
+            CellType::Flagellum => 0.72,
+            CellType::Eye => 0.85,
+            CellType::Jaw => 1.15,
+            CellType::Armor => 1.95,
+        }
+    }
+
+    /// Resting metabolic upkeep per tick per cell (creates genuine organ trade-offs).
+    pub fn base_upkeep(self) -> f32 {
+        match self {
+            CellType::Core => 0.068,
+            CellType::Photo => 0.044,
+            CellType::Flagellum => 0.036,
+            CellType::Eye => 0.030,
+            CellType::Jaw => 0.064,
+            CellType::Armor => 0.046,
+        }
+    }
+
+    /// Energy storage contribution per cell.
+    pub fn energy_capacity(self) -> f32 {
+        match self {
+            CellType::Core => 62.0,
+            CellType::Photo => 24.0,
+            CellType::Flagellum => 18.0,
+            CellType::Eye => 16.0,
+            CellType::Jaw => 20.0,
+            CellType::Armor => 24.0,
+        }
+    }
+
+    /// Construction cost required in parent reserve to build this cell in a daughter.
+    pub fn build_cost(self) -> f32 {
+        match self {
+            CellType::Core => 24.0,
+            CellType::Photo => 9.5,
+            CellType::Flagellum => 8.5,
+            CellType::Eye => 9.0,
+            CellType::Jaw => 10.5,
+            CellType::Armor => 11.0,
+        }
+    }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AppearanceGenes {
+/// One heritable developmental cell module in an organism's body-plan tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CellModule {
+    /// Index of the parent module in `BodyPlan::modules` (`0` for root attachments).
+    pub parent: u8,
+    /// Attachment angle in `[0, PI]` relative to the parent's anterior axis
+    /// (`0` = dead ahead, `PI/2` = lateral right, `PI` = tail/posterior).
+    /// When `mirror = true` and `0.18 < angle < PI - 0.18`, embryogenesis
+    /// expresses BOTH `+angle` and `-angle` bilaterally!
+    pub angle: f32,
+    /// Physical cell radius in world units (`[2.8, 7.2]`).
+    pub radius: f32,
+    /// Functional organ specialization.
+    pub cell_type: CellType,
+    /// Whether this module expresses as a bilaterally symmetric left/right pair.
+    pub mirror: bool,
+    /// Undulation phase offset for coupled swimming waves.
+    pub phase: f32,
+}
+
+/// Developmental body plan encoded in an organism's genome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodyPlan {
+    /// Root soma radius (`[4.5, 8.2]`).
+    pub core_radius: f32,
+    /// Developmental child modules attached recursively starting from Core (`0`).
+    pub modules: Vec<CellModule>,
+}
+
+/// Concrete physical cell produced by developmental expression of a [`BodyPlan`].
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ExpressedCell {
+    /// Local position in organism frame (`+x` = anterior / forward, `+y` = starboard / right).
+    pub lx: f32,
+    pub ly: f32,
+    /// Parent expressed-cell index (`0` for cells attached to Core; `0` for Core itself).
+    pub parent_cell: u8,
+    /// Outward organ orientation angle in organism local frame (`0` = forward).
+    pub local_angle: f32,
+    /// Physical radius in world units.
+    pub radius: f32,
+    /// Organ specialization.
+    pub cell_type: CellType,
+    /// Bilateral side (`-1` = left, `0` = midline, `+1` = right).
+    pub side: i8,
+    /// Exposed surface fraction in `[0.35, 1.0]` (occluded chloroplasts harvest less light).
+    pub exposure: f32,
+    /// Phase offset for undulating flagellar motion.
+    pub phase: f32,
+}
+
+/// Fully expressed physical body properties computed once at organism birth.
+#[derive(Debug, Clone)]
+pub struct ExpressedBody {
+    pub cells: Vec<ExpressedCell>,
+    /// Inter-cellular cytoplasmic bonds `(parent_cell_idx, child_cell_idx)`.
+    pub bonds: Vec<(u8, u8)>,
+    pub total_mass: f32,
+    pub inertia: f32,
+    pub bounding_radius: f32,
+    pub max_energy: f32,
+    pub repro_cost: f32,
+    pub base_upkeep: f32,
+    pub photo_count: u8,
+    pub flagellum_count: u8,
+    pub eye_count: u8,
+    pub jaw_count: u8,
+    pub armor_count: u8,
+    /// Streamlining aspect ratio (`length / width` clamped `[0.7, 2.6]`).
+    pub elongation: f32,
+    /// Visual sense reach derived from actual `Eye` organs (`44` blind → up to `235` sighted).
+    pub sense_range: f32,
+}
+
+impl BodyPlan {
+    /// Genuinely primitive Gen-0 protocell: a central soma with one small
+    /// chloroplast and one weak posterior flagellum (3 cells total, or 2 cells
+    /// in pure Primordial Soup) so Gen 0 starts visibly simple and clumsy.
+    pub fn primitive_protocell(pure_soup: bool, rng: &mut impl Rng) -> Self {
+        let mut modules = Vec::with_capacity(3);
+        // Simple posterior propulsive cilium (slightly asymmetric wobble at Gen 0!).
+        let tail_angle = if pure_soup {
+            PI - rng.random_range(0.0..0.38)
+        } else {
+            PI - rng.random_range(0.0..0.28)
+        };
+        modules.push(CellModule {
+            parent: 0,
+            angle: tail_angle,
+            radius: rng.random_range(3.2..4.1),
+            cell_type: CellType::Flagellum,
+            mirror: false,
+            phase: rng.random_range(0.0..TAU),
+        });
+        if !pure_soup {
+            // Simple anterior/dorsal chloroplast so Gen 0 survives in sunlit water while
+            // evolving steering, bilateral fins, eyes, jaws, and armor.
+            modules.push(CellModule {
+                parent: 0,
+                angle: rng.random_range(0.0..0.55),
+                radius: rng.random_range(3.6..4.5),
+                cell_type: CellType::Photo,
+                mirror: false,
+                phase: 0.0,
+            });
+        }
+        Self {
+            core_radius: rng.random_range(5.2..6.2),
+            modules,
+        }
+    }
+
+    /// Unfold the developmental gene tree into exact physical cells, center-of-mass,
+    /// moment of inertia, occlusion, and organ counts.
+    pub fn express(&self) -> ExpressedBody {
+        let mut cells: Vec<ExpressedCell> = Vec::with_capacity(MAX_EXPRESSED_CELLS);
+        let mut bonds: Vec<(u8, u8)> = Vec::with_capacity(MAX_EXPRESSED_CELLS);
+
+        // Node 0: central Core soma.
+        cells.push(ExpressedCell {
+            lx: 0.0,
+            ly: 0.0,
+            parent_cell: 0,
+            local_angle: 0.0,
+            radius: self.core_radius.clamp(4.2, 8.6),
+            cell_type: CellType::Core,
+            side: 0,
+            exposure: 1.0,
+            phase: 0.0,
+        });
+
+        // Track expressed cell indices corresponding to each module slot (up to 2 for mirrored pairs).
+        // Slot 0 = Core ([Some(0), None]).
+        let mut module_cells: Vec<(Option<usize>, Option<usize>)> =
+            Vec::with_capacity(self.modules.len() + 1);
+        module_cells.push((Some(0), None));
+
+        for m in &self.modules {
+            if cells.len() >= MAX_EXPRESSED_CELLS {
+                module_cells.push((None, None));
+                continue;
+            }
+            let p_slot = (m.parent as usize).min(module_cells.len() - 1);
+            let (p_left, p_right) = module_cells[p_slot];
+            let Some(primary_parent) = p_left else {
+                module_cells.push((None, None));
+                continue;
+            };
+
+            let r = m.radius.clamp(2.6, 7.4);
+            let ang = m.angle.clamp(0.0, PI);
+            let is_off_midline = ang > 0.22 && ang < PI - 0.22;
+
+            // Helper to attach one concrete cell onto `parent_idx` at `signed_angle`.
+            let attach = |cells: &mut Vec<ExpressedCell>,
+                          bonds: &mut Vec<(u8, u8)>,
+                          parent_idx: usize,
+                          signed_angle: f32,
+                          side: i8|
+             -> Option<usize> {
+                if cells.len() >= MAX_EXPRESSED_CELLS {
+                    return None;
+                }
+                let p = cells[parent_idx];
+                // Attach snugly with slight biological cytoplasmic overlap (0.86× sum of radii).
+                let dist = (p.radius + r) * 0.86;
+                let dir_angle = if parent_idx == 0 {
+                    signed_angle
+                } else {
+                    // Inherit parent branch heading subtly for graceful articulated chains.
+                    p.local_angle * 0.55 + signed_angle * 0.45
+                };
+                let lx = p.lx + dir_angle.cos() * dist;
+                let ly = p.ly + dir_angle.sin() * dist;
+
+                // Avoid gross self-overlap: gently nudge outward if too close to an older non-parent cell.
+                let mut fx = lx;
+                let mut fy = ly;
+                for (k, existing) in cells.iter().enumerate() {
+                    if k == parent_idx {
+                        continue;
+                    }
+                    let dx = fx - existing.lx;
+                    let dy = fy - existing.ly;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let min_d = (r + existing.radius) * 0.72;
+                    if d < min_d && d > 1e-3 {
+                        let push = min_d - d;
+                        fx += (dx / d) * push;
+                        fy += (dy / d) * push;
+                    }
+                }
+
+                let idx = cells.len();
+                cells.push(ExpressedCell {
+                    lx: fx,
+                    ly: fy,
+                    parent_cell: parent_idx as u8,
+                    local_angle: (fy - p.ly).atan2(fx - p.lx),
+                    radius: r,
+                    cell_type: m.cell_type,
+                    side,
+                    exposure: 1.0,
+                    phase: m.phase + if side < 0 { 0.45 } else { 0.0 },
+                });
+                bonds.push((parent_idx as u8, idx as u8));
+                Some(idx)
+            };
+
+            if let Some(mirror_parent) = p_right {
+                // Parent itself is a bilateral pair → attach left child to left parent and right to right!
+                let c_pos = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
+                let c_neg = attach(&mut cells, &mut bonds, mirror_parent, -ang, -1);
+                module_cells.push((c_pos, c_neg));
+            } else if m.mirror && is_off_midline {
+                // Bilateral split off a midline parent!
+                let c_pos = attach(&mut cells, &mut bonds, primary_parent, ang, 1);
+                let c_neg = attach(&mut cells, &mut bonds, primary_parent, -ang, -1);
+                module_cells.push((c_pos, c_neg));
+            } else {
+                // Single midline (or asymmetric Gen-0) cell.
+                let side = if !is_off_midline { 0 } else { 1 };
+                let c = attach(&mut cells, &mut bonds, primary_parent, ang, side);
+                module_cells.push((c, None));
+            }
+        }
+
+        // Re-center cells around the physical center of mass so torque & rotation
+        // feel authentically physical around the organism's true CG.
+        let mut total_mass = 0.0f32;
+        let mut com_x = 0.0f32;
+        let mut com_y = 0.0f32;
+        for c in &cells {
+            let area = c.radius * c.radius * 0.05;
+            let mass = area * c.cell_type.density();
+            total_mass += mass;
+            com_x += c.lx * mass;
+            com_y += c.ly * mass;
+        }
+        total_mass = total_mass.max(0.5);
+        com_x /= total_mass;
+        com_y /= total_mass;
+        for c in &mut cells {
+            c.lx -= com_x;
+            c.ly -= com_y;
+        }
+
+        // Compute exposure (light occlusion by sibling cells), moment of inertia,
+        // bounding radius, streamlining, and organ tallies.
+        let n = cells.len();
+        let mut exposures = vec![1.0f32; n];
+        for i in 0..n {
+            let mut crowd = 0.0f32;
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let dx = cells[i].lx - cells[j].lx;
+                let dy = cells[i].ly - cells[j].ly;
+                let d = (dx * dx + dy * dy).sqrt();
+                let touch = cells[i].radius + cells[j].radius;
+                if d < touch * 1.15 {
+                    crowd += (1.15 - d / touch).clamp(0.0, 0.55);
+                }
+            }
+            exposures[i] = (1.0 - crowd * 0.24).clamp(0.35, 1.0);
+        }
+
+        let mut inertia = 0.0f32;
+        let mut bounding_radius = 4.0f32;
+        let mut max_energy = 0.0f32;
+        let mut repro_cost = 0.0f32;
+        let mut base_upkeep = 0.0f32;
+        let mut photo_count = 0u8;
+        let mut flagellum_count = 0u8;
+        let mut eye_count = 0u8;
+        let mut jaw_count = 0u8;
+        let mut armor_count = 0u8;
+        let mut min_x = 0.0f32;
+        let mut max_x = 0.0f32;
+        let mut min_y = 0.0f32;
+        let mut max_y = 0.0f32;
+
+        for (i, c) in cells.iter_mut().enumerate() {
+            c.exposure = exposures[i];
+            let area = c.radius * c.radius * 0.05;
+            let mass = area * c.cell_type.density();
+            let r2 = c.lx * c.lx + c.ly * c.ly;
+            inertia += mass * (r2 + 0.5 * c.radius * c.radius);
+            bounding_radius = bounding_radius.max(r2.sqrt() + c.radius);
+
+            min_x = min_x.min(c.lx - c.radius);
+            max_x = max_x.max(c.lx + c.radius);
+            min_y = min_y.min(c.ly - c.radius);
+            max_y = max_y.max(c.ly + c.radius);
+
+            let size_scale = (c.radius / 4.5).clamp(0.6, 1.8);
+            max_energy += c.cell_type.energy_capacity() * size_scale;
+            repro_cost += c.cell_type.build_cost() * size_scale;
+            base_upkeep += c.cell_type.base_upkeep() * size_scale.powf(1.15);
+
+            match c.cell_type {
+                CellType::Core => {}
+                CellType::Photo => photo_count += 1,
+                CellType::Flagellum => flagellum_count += 1,
+                CellType::Eye => eye_count += 1,
+                CellType::Jaw => jaw_count += 1,
+                CellType::Armor => armor_count += 1,
+            }
+        }
+
+        // Kleiber-like allometric economy of scale: coordinated multicellular
+        // bodies share core metabolic overhead (scaling as ~n^0.82), while
+        // extreme bloat past 11 cells incurs rising complexity cost.
+        let kleiber = (n as f32 / 3.0).max(1.0).powf(-0.18);
+        base_upkeep *= kleiber;
+        repro_cost *= (n as f32 / 3.0).max(1.0).powf(-0.22);
+        if n > 11 {
+            base_upkeep += (n - 11) as f32 * 0.025;
+        }
+
+        let span_x = (max_x - min_x).max(4.0);
+        let span_y = (max_y - min_y).max(4.0);
+        let elongation = (span_x / span_y).clamp(0.7, 2.6);
+
+        // Blind organisms have weak short-range contact/chemical sensing (48 u);
+        // evolving real Eye organs expands visual acuity dramatically (up to 235 u).
+        let sense_range = if eye_count == 0 {
+            48.0
+        } else {
+            (115.0 + (eye_count as f32).sqrt() * 58.0).min(235.0)
+        };
+
+        ExpressedBody {
+            cells,
+            bonds,
+            total_mass,
+            inertia: inertia.max(12.0),
+            bounding_radius,
+            max_energy: max_energy.clamp(65.0, 380.0),
+            repro_cost: repro_cost.clamp(38.0, 260.0),
+            base_upkeep,
+            photo_count,
+            flagellum_count,
+            eye_count,
+            jaw_count,
+            armor_count,
+            elongation,
+            sense_range,
+        }
+    }
+
+    /// Structural & allometric Evo-Devo mutation (cell budding, bilateral mirroring,
+    /// cell differentiation, pruning, angle/radius morphing).
+    pub fn mutate(&self, rng: &mut impl Rng, scale: f32) -> (Self, bool) {
+        let mut next = self.clone();
+        let mut structural_change = false;
+        let s = scale.clamp(0.25, 4.5);
+
+        // 1. Allometric morphing of core & existing modules (subtle continuous sculpting).
+        if rng.random::<f32>() < (0.28 * s).min(0.85) {
+            next.core_radius = (next.core_radius + rng.random_range(-0.45..0.45)).clamp(4.4, 8.2);
+        }
+        for m in &mut next.modules {
+            if rng.random::<f32>() < (0.24 * s).min(0.80) {
+                m.radius = (m.radius + rng.random_range(-0.42..0.42)).clamp(2.8, 7.0);
+            }
+            if rng.random::<f32>() < (0.24 * s).min(0.80) {
+                m.angle = (m.angle + rng.random_range(-0.22..0.22)).clamp(0.0, PI);
+            }
+            if rng.random::<f32>() < (0.16 * s).min(0.60) {
+                m.phase = (m.phase + rng.random_range(-0.45..0.45)).rem_euclid(TAU);
+            }
+        }
+
+        // 2. Cell-type differentiation (e.g., turning a chloroplast into an eye or jaw!).
+        if !next.modules.is_empty() && rng.random::<f32>() < (0.11 * s).min(0.42) {
+            let idx = rng.random_range(0..next.modules.len());
+            let new_type = CellType::random_organ(rng);
+            if next.modules[idx].cell_type != new_type {
+                next.modules[idx].cell_type = new_type;
+                structural_change = true;
+            }
+        }
+
+        // 3. Bilateral symmetry mutation (turning an asymmetric module into a paired fin/eye/jaw).
+        if !next.modules.is_empty() && rng.random::<f32>() < (0.10 * s).min(0.38) {
+            let idx = rng.random_range(0..next.modules.len());
+            next.modules[idx].mirror = !next.modules[idx].mirror;
+            structural_change = true;
+        }
+
+        // 4. Structural cell budding (grow a new organ or bilaterally mirrored pair!).
+        let current_cells = next.express().cells.len();
+        if next.modules.len() < MAX_MODULES
+            && current_cells < MAX_EXPRESSED_CELLS - 1
+            && rng.random::<f32>() < (0.24 * s).min(0.65)
+        {
+            let parent = rng.random_range(0..=(next.modules.len() as u8));
+            let cell_type = CellType::random_organ(rng);
+            // Bias biologically sensible attachment zones softly without locking them:
+            // eyes/jaws slightly forward, flagella slightly posterior, armor/photo anywhere.
+            let angle = match cell_type {
+                CellType::Eye => rng.random_range(0.12..1.30),
+                CellType::Jaw => rng.random_range(0.0..1.05),
+                CellType::Flagellum => rng.random_range(1.65..PI),
+                CellType::Photo | CellType::Armor | CellType::Core => rng.random_range(0.0..PI),
+            };
+            let mirror = angle > 0.25 && angle < PI - 0.25 && rng.random::<f32>() < 0.78;
+            next.modules.push(CellModule {
+                parent,
+                angle,
+                radius: rng.random_range(3.0..5.2),
+                cell_type,
+                mirror,
+                phase: rng.random_range(0.0..TAU),
+            });
+            structural_change = true;
+        }
+
+        // 5. Pruning (drop a terminal module so inefficient organs can be shed).
+        if next.modules.len() > 1 && rng.random::<f32>() < (0.07 * s).min(0.28) {
+            let drop_idx = rng.random_range(0..next.modules.len());
+            let dropped_slot = (drop_idx + 1) as u8;
+            // Only prune leaf modules to preserve valid parent indices.
+            let has_child = next.modules.iter().any(|m| m.parent == dropped_slot);
+            if !has_child {
+                next.modules.remove(drop_idx);
+                for m in &mut next.modules {
+                    if m.parent > dropped_slot {
+                        m.parent -= 1;
+                    }
+                }
+                structural_change = true;
+            }
+        }
+
+        (next, structural_change)
+    }
+
+    /// Morphological distance in `[0, 1]` between two body plans (counts organ
+    /// composition, total complexity, and streamlining).
+    pub fn morphological_distance(&self, other: &Self) -> f32 {
+        let a = self.express();
+        let b = other.express();
+        let count_diff = (a.cells.len() as f32 - b.cells.len() as f32).abs() / 10.0;
+        let organ_diff = ((a.photo_count as f32 - b.photo_count as f32).abs()
+            + (a.flagellum_count as f32 - b.flagellum_count as f32).abs()
+            + (a.eye_count as f32 - b.eye_count as f32).abs()
+            + (a.jaw_count as f32 - b.jaw_count as f32).abs()
+            + (a.armor_count as f32 - b.armor_count as f32).abs())
+            / 10.0;
+        let shape_diff = (a.elongation - b.elongation).abs() / 2.0;
+        (count_diff * 0.35 + organ_diff * 0.50 + shape_diff * 0.15).clamp(0.0, 1.0)
+    }
+}
+
+/// Complete heritable genome of an Evo organism: bilateral developmental body
+/// plan, evolvable CTRNN brain, lineage pigmentation, and life-history pacing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Genome {
+    pub body: BodyPlan,
+    pub brain: BrainGenome,
+    /// Lineage pigment hue on `[0, 1)` (wraps circularly, shifts cleanly on speciation).
     pub hue: f32,
-    pub saturation: f32,
+    /// Per-synapse mutation rate (`[0.08, 0.42]`).
+    pub neural_mutation_rate: f32,
+    /// Fraction of max energy kept by parent vs invested into daughter (`[0.35, 0.62]`).
+    pub offspring_share: f32,
+    /// True if this organism is a reintroduced Gen-0 living ancestor.
+    #[serde(default)]
+    pub is_reintroduced_ancestor: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BehaviorGenes {
-    pub movement_style: MovementStyle,
-    pub gene_preference_strength: f32, // How strongly to prefer genetically distant prey (0..1)
-    pub social_tendency: f32,          // Tendency to school/flock vs solitary (0..1)
-}
-
-// Main genes structure that groups related traits
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Genes {
-    pub movement: MovementGenes,
-    pub energy: EnergyGenes,
-    pub reproduction: ReproductionGenes,
-    pub appearance: AppearanceGenes,
-    pub behavior: BehaviorGenes,
-}
-
-/// Circular distance on the `[0, 1)` hue wheel, normalised to `[0, 1]` where
-/// `0.0` is identical and `1.0` is opposite (`0.5` turns apart).
-#[inline]
-pub fn circular_hue_distance(a: f32, b: f32) -> f32 {
-    let d = (a.rem_euclid(1.0) - b.rem_euclid(1.0)).abs();
-    d.min(1.0 - d) * 2.0
-}
-
-impl Genes {
-    /// Derive a coherent movement style from continuous evolved traits so
-    /// behavioural locomotion tracks diet, sociality, and armor without brittle
-    /// random enum jumps.
-    pub fn derive_movement_style(diet: f32, social: f32, armor: f32, speed: f32) -> MovementType {
-        if diet >= 0.62 {
-            MovementType::Predatory
-        } else if armor >= 0.62 && social < 0.45 {
-            MovementType::Solitary
-        } else if social >= 0.56 {
-            MovementType::Flocking
-        } else if diet <= 0.34 && speed < 3.4 {
-            MovementType::Grazing
-        } else {
-            MovementType::Random
-        }
-    }
-
-    pub fn new_random(rng: &mut impl Rng) -> Self {
-        // Start with a healthy prey base (~62% grazers, ~26% omnivores, ~12% hunters)
-        // so opening frames teem with life instead of an immediate spawn-pit massacre.
-        let r_diet: f32 = rng.random();
-        let diet = if r_diet < 0.62 {
-            rng.random_range(0.02..0.34)
-        } else if r_diet < 0.88 {
-            rng.random_range(0.34..0.64)
-        } else {
-            rng.random_range(0.64..0.95)
-        };
-        let speed = rng.random_range(0.9..4.4);
-        let armor = rng.random_range(0.05..0.82);
-        let social = rng.random_range(0.05..0.95);
-        let style = Self::derive_movement_style(diet, social, armor, speed);
-
+impl Genome {
+    /// Spawn a genuinely primitive Gen-0 founder organism.
+    pub fn primitive_founder(hue: f32, pure_soup: bool, rng: &mut impl Rng) -> Self {
         Self {
-            movement: MovementGenes {
-                speed,
-                sense_radius: rng.random_range(24.0..130.0),
-            },
-            energy: EnergyGenes {
-                efficiency: rng.random_range(0.75..2.2),
-                loss_rate: rng.random_range(0.16..0.82),
-                gain_rate: rng.random_range(0.6..3.2),
-                size_factor: rng.random_range(0.55..2.0),
-                diet,
-                armor,
-            },
-            reproduction: ReproductionGenes {
-                rate: rng.random_range(0.015..0.14),
-                mutation_rate: rng.random_range(0.03..0.14),
-                offspring_investment: rng.random_range(0.26..0.62),
-            },
-            appearance: AppearanceGenes {
-                hue: rng.random_range(0.0..1.0),
-                saturation: rng.random_range(0.45..1.0),
-            },
-            behavior: BehaviorGenes {
-                movement_style: MovementStyle {
-                    style,
-                    flocking_strength: rng.random_range(0.2..1.0),
-                    separation_distance: rng.random_range(7.0..24.0),
-                    alignment_strength: rng.random_range(0.2..1.0),
-                    cohesion_strength: rng.random_range(0.2..1.0),
-                },
-                gene_preference_strength: rng.random_range(0.35..1.0),
-                social_tendency: social,
-            },
+            body: BodyPlan::primitive_protocell(pure_soup, rng),
+            brain: BrainGenome::primitive_random(rng),
+            hue: hue.rem_euclid(1.0),
+            neural_mutation_rate: rng.random_range(0.18..0.30),
+            offspring_share: rng.random_range(0.42..0.52),
+            is_reintroduced_ancestor: false,
         }
     }
 
-    /// Build a balanced ancestral founder genome (used by Split Reef so viewers
-    /// watch one uniform founding species speciate across two biomes).
-    pub fn ancestral_founder(hue: f32, rng: &mut impl Rng) -> Self {
-        let jitter = |rng: &mut RngImpl<'_>, base: f32, span: f32| -> f32 {
-            base + rng.0.random_range(-span..span)
+    /// Reproduce with structural Evo-Devo + neural synaptic mutations.
+    /// Returns `(child_genome, had_structural_mutation)`.
+    pub fn mutate(&self, rng: &mut impl Rng, mutation_scale: f32) -> (Self, bool) {
+        let (body, structural) = self.body.mutate(rng, mutation_scale);
+        let brain = self
+            .brain
+            .mutate(rng, self.neural_mutation_rate, mutation_scale);
+        let hue = (self.hue + rng.random_range(-0.012..0.012)).rem_euclid(1.0);
+        let neural_mutation_rate = if rng.random::<f32>() < 0.25 {
+            (self.neural_mutation_rate + rng.random_range(-0.03..0.03)).clamp(0.08, 0.44)
+        } else {
+            self.neural_mutation_rate
         };
-        struct RngImpl<'a>(&'a mut dyn RngCore);
-        let mut wrap = RngImpl(rng);
+        let offspring_share = if rng.random::<f32>() < 0.25 {
+            (self.offspring_share + rng.random_range(-0.04..0.04)).clamp(0.32, 0.64)
+        } else {
+            self.offspring_share
+        };
 
-        let diet = jitter(&mut wrap, 0.24, 0.05).clamp(0.05, 0.45);
-        let speed = jitter(&mut wrap, 2.3, 0.25).clamp(0.5, 5.5);
-        let armor = jitter(&mut wrap, 0.22, 0.05).clamp(0.0, 1.0);
-        let social = jitter(&mut wrap, 0.52, 0.08).clamp(0.0, 1.0);
-        let style = Self::derive_movement_style(diet, social, armor, speed);
-
-        Self {
-            movement: MovementGenes {
-                speed,
-                sense_radius: jitter(&mut wrap, 68.0, 8.0).clamp(15.0, 160.0),
+        (
+            Self {
+                body,
+                brain,
+                hue,
+                neural_mutation_rate,
+                offspring_share,
+                is_reintroduced_ancestor: false,
             },
-            energy: EnergyGenes {
-                efficiency: jitter(&mut wrap, 1.35, 0.12).clamp(0.4, 3.0),
-                loss_rate: jitter(&mut wrap, 0.48, 0.06).clamp(0.08, 2.0),
-                gain_rate: jitter(&mut wrap, 1.8, 0.18).clamp(0.4, 4.0),
-                size_factor: jitter(&mut wrap, 1.15, 0.12).clamp(0.3, 2.8),
-                diet,
-                armor,
-            },
-            reproduction: ReproductionGenes {
-                rate: jitter(&mut wrap, 0.075, 0.01).clamp(0.01, 0.2),
-                mutation_rate: jitter(&mut wrap, 0.11, 0.015).clamp(0.02, 0.22),
-                offspring_investment: jitter(&mut wrap, 0.40, 0.04).clamp(0.22, 0.68),
-            },
-            appearance: AppearanceGenes {
-                hue: (hue + wrap.0.random_range(-0.012..0.012)).rem_euclid(1.0),
-                saturation: 0.85,
-            },
-            behavior: BehaviorGenes {
-                movement_style: MovementStyle {
-                    style,
-                    flocking_strength: 0.55,
-                    separation_distance: 13.0,
-                    alignment_strength: 0.55,
-                    cohesion_strength: 0.55,
-                },
-                gene_preference_strength: 0.75,
-                social_tendency: social,
-            },
-        }
+            structural,
+        )
     }
 
-    /// Build a fast, large apex predator invader (used by the Predator Wave shock).
-    pub fn apex_invader(hue: f32, rng: &mut impl Rng) -> Self {
-        let mut g = Self::new_random(rng);
-        g.energy.diet = rng.random_range(0.80..0.98);
-        g.energy.size_factor = rng.random_range(1.65..2.35);
-        g.energy.armor = rng.random_range(0.18..0.42);
-        g.energy.efficiency = rng.random_range(1.3..1.9);
-        g.energy.loss_rate = rng.random_range(0.25..0.55);
-        g.energy.gain_rate = rng.random_range(2.2..3.6);
-        g.movement.speed = rng.random_range(3.6..5.2);
-        g.movement.sense_radius = rng.random_range(95.0..150.0);
-        g.reproduction.rate = rng.random_range(0.05..0.11);
-        g.reproduction.offspring_investment = rng.random_range(0.45..0.60);
-        g.appearance.hue = (hue + rng.random_range(-0.015..0.015)).rem_euclid(1.0);
-        g.appearance.saturation = 0.96;
-        g.behavior.gene_preference_strength = 0.92;
-        g.behavior.social_tendency = rng.random_range(0.25..0.65);
-        g.behavior.movement_style.style = MovementType::Predatory;
-        g
+    /// Combined morphological + neural evolutionary distance in `[0, 1]`.
+    pub fn evolutionary_distance(&self, other: &Self) -> f32 {
+        let m = self.body.morphological_distance(&other.body);
+        let b = self.brain.distance(&other.brain);
+        (m * 0.68 + b * 0.32).clamp(0.0, 1.0)
     }
 
-    pub fn mutate(&self, rng: &mut impl Rng) -> Self {
-        self.mutate_with_scale(rng, 1.0)
+    /// Shortest circular distance on the hue wheel `[0, 1]` (`0` = identical, `1` = opposite).
+    pub fn circular_hue_distance(h1: f32, h2: f32) -> f32 {
+        let d = (h1.rem_euclid(1.0) - h2.rem_euclid(1.0)).abs();
+        (d.min(1.0 - d) * 2.0).clamp(0.0, 1.0)
     }
 
-    /// Mutate every trait with probability scaled by `mutation_scale` (normally
-    /// `1.0`, elevated during a Mutagen Pulse shock). Returns the mutated genes
-    /// with circular hue wrapping so lineages never pile up at red.
-    pub fn mutate_with_scale(&self, rng: &mut impl Rng, mutation_scale: f32) -> Self {
-        let mut new_genes = self.clone();
-        let rate = (self.reproduction.mutation_rate * mutation_scale).clamp(0.001, 0.85);
-        let step_mult = mutation_scale.sqrt().clamp(1.0, 2.2);
-
-        // Movement mutations
-        if rng.random::<f32>() < rate {
-            new_genes.movement.speed = (new_genes.movement.speed
-                + rng.random_range(-0.36..0.36) * step_mult)
-                .clamp(0.25, 6.5);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.movement.sense_radius = (new_genes.movement.sense_radius
-                + rng.random_range(-10.0..10.0) * step_mult)
-                .clamp(10.0, 180.0);
-        }
-
-        // Energy & trophic mutations
-        if rng.random::<f32>() < rate {
-            new_genes.energy.efficiency = (new_genes.energy.efficiency
-                + rng.random_range(-0.16..0.16) * step_mult)
-                .clamp(0.35, 3.2);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.energy.loss_rate = (new_genes.energy.loss_rate
-                + rng.random_range(-0.14..0.14) * step_mult)
-                .clamp(0.08, 2.5);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.energy.gain_rate = (new_genes.energy.gain_rate
-                + rng.random_range(-0.24..0.24) * step_mult)
-                .clamp(0.2, 4.5);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.energy.size_factor = (new_genes.energy.size_factor
-                + rng.random_range(-0.18..0.18) * step_mult)
-                .clamp(0.25, 3.2);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.energy.diet =
-                (new_genes.energy.diet + rng.random_range(-0.12..0.12) * step_mult).clamp(0.0, 1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.energy.armor = (new_genes.energy.armor
-                + rng.random_range(-0.12..0.12) * step_mult)
-                .clamp(0.0, 1.0);
-        }
-
-        // Reproduction mutations
-        if rng.random::<f32>() < rate {
-            new_genes.reproduction.rate = (new_genes.reproduction.rate
-                + rng.random_range(-0.025..0.025) * step_mult)
-                .clamp(0.002, 0.24);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.reproduction.mutation_rate = (new_genes.reproduction.mutation_rate
-                + rng.random_range(-0.02..0.02))
-            .clamp(0.01, 0.25);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.reproduction.offspring_investment =
-                (new_genes.reproduction.offspring_investment
-                    + rng.random_range(-0.06..0.06) * step_mult)
-                    .clamp(0.22, 0.68);
-        }
-
-        // Assortative circular hue drift: stays tightly coherent within a clade
-        // (new clades assign a fresh branch hue when speciation triggers).
-        if rng.random::<f32>() < rate {
-            new_genes.appearance.hue =
-                (new_genes.appearance.hue + rng.random_range(-0.014..0.014)).rem_euclid(1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.appearance.saturation =
-                (new_genes.appearance.saturation + rng.random_range(-0.08..0.08)).clamp(0.35, 1.0);
-        }
-
-        // Behavior mutations
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.movement_style.flocking_strength =
-                (new_genes.behavior.movement_style.flocking_strength + rng.random_range(-0.1..0.1))
-                    .clamp(0.0, 1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.movement_style.separation_distance =
-                (new_genes.behavior.movement_style.separation_distance
-                    + rng.random_range(-2.0..2.0))
-                .clamp(4.0, 30.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.movement_style.alignment_strength =
-                (new_genes.behavior.movement_style.alignment_strength
-                    + rng.random_range(-0.1..0.1))
-                .clamp(0.0, 1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.movement_style.cohesion_strength =
-                (new_genes.behavior.movement_style.cohesion_strength + rng.random_range(-0.1..0.1))
-                    .clamp(0.0, 1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.gene_preference_strength =
-                (new_genes.behavior.gene_preference_strength + rng.random_range(-0.08..0.08))
-                    .clamp(0.0, 1.0);
-        }
-        if rng.random::<f32>() < rate {
-            new_genes.behavior.social_tendency = (new_genes.behavior.social_tendency
-                + rng.random_range(-0.12..0.12) * step_mult)
-                .clamp(0.0, 1.0);
-        }
-
-        // Keep movement style continuously aligned with evolved diet/sociality/armor.
-        new_genes.behavior.movement_style.style = Self::derive_movement_style(
-            new_genes.energy.diet,
-            new_genes.behavior.social_tendency,
-            new_genes.energy.armor,
-            new_genes.movement.speed,
-        );
-
-        new_genes
+    /// Convert lineage hue into luminous bioluminescent RGB in `[0, 1]`.
+    pub fn lineage_rgb(&self) -> [f32; 3] {
+        hsv_to_rgb(self.hue, 0.78, 0.96)
     }
+}
 
-    pub fn get_color(&self) -> Color {
-        // Remap saturation into a vivid bioluminescent range.
-        let saturation = (0.62 + self.appearance.saturation * 0.38).min(1.0);
-        Color::from_hsv(self.appearance.hue, saturation, 1.0)
-    }
-
-    /// Effective top swimming speed after real Darwinian trade-offs: heavy armor
-    /// adds drag, and extreme thrifty metabolism caps peak burst output slightly.
-    pub fn effective_speed(&self) -> f32 {
-        let armor_drag = 1.0 - self.energy.armor * 0.30;
-        let thrift_cap = 1.0 - 0.10 * (self.energy.efficiency - 1.2).max(0.0);
-        (self.movement.speed * armor_drag * thrift_cap.max(0.74)).max(0.2)
-    }
-
-    /// Fraction of primary plant/algae production this organism can digest based
-    /// on its continuous `diet` gene (`0.0` = 100% grazer, `1.0` = ~17% carnivore).
-    pub fn grazing_efficiency(&self) -> f32 {
-        (1.05 - self.energy.diet * 0.88).clamp(0.17, 1.0)
-    }
-
-    /// Metabolic energy storage capacity scales with genetic `size_factor`:
-    /// bigger bodies store larger reserves to weather famines and cross sparse water.
-    pub fn max_energy_capacity(&self) -> f32 {
-        (58.0 + self.energy.size_factor * 42.0).clamp(65.0, 210.0)
-    }
-
-    /// Biological lifespan in ticks: slower, larger, K-selected organisms live
-    /// noticeably longer than fast-burning tiny r-strategists.
-    pub fn expected_lifespan(&self) -> u32 {
-        let base = 760.0
-            + self.energy.size_factor * 210.0
-            + self.reproduction.offspring_investment * 420.0
-            - self.movement.speed * 42.0;
-        base.clamp(550.0, 1750.0) as u32
-    }
-
-    /// Predation eligibility: requires carnivorous/omnivorous `diet` (`>= 0.36`),
-    /// plus real size and speed advantage over the prey's armored defense.
-    pub fn can_eat(
-        &self,
-        other_genes: &Genes,
-        other_size: &crate::components::Size,
-        self_size: &crate::components::Size,
-    ) -> bool {
-        if self.energy.diet < 0.36 {
-            return false;
-        }
-        // Prey armor increases effective defensive size against hunters.
-        let prey_defense = other_size.radius * (1.0 + other_genes.energy.armor * 0.55);
-        let size_advantage = self_size.radius / prey_defense.max(0.1);
-        let speed_advantage = self.effective_speed() / other_genes.effective_speed().max(0.1);
-
-        // Dedicated carnivores (diet near 1.0) can ambush unarmored prey near
-        // their own size; heavy armor still protects prey.
-        let required_size = 1.18 - (self.energy.diet - 0.36) * 0.42;
-        size_advantage > required_size && speed_advantage > 0.72
-    }
-
-    /// Normalised genetic distance between two genomes (`0.0` = identical, `1.0` = maximally different).
-    /// Note: named `calculate_gene_similarity` for backward compatibility; uses circular hue distance.
-    pub fn calculate_gene_similarity(&self, other: &Genes) -> f32 {
-        let mut total_difference = 0.0;
-        let mut total_weights = 0.0;
-
-        // Movement distance
-        let speed_diff = (self.movement.speed - other.movement.speed).abs() / 6.5;
-        let sense_diff = (self.movement.sense_radius - other.movement.sense_radius).abs() / 180.0;
-        total_difference += speed_diff * 0.30 + sense_diff * 0.22;
-        total_weights += 0.52;
-
-        // Ecological morphology & energy distance (diet, size, armor weigh heavily!)
-        let diet_diff = (self.energy.diet - other.energy.diet).abs();
-        let armor_diff = (self.energy.armor - other.energy.armor).abs();
-        let size_diff = (self.energy.size_factor - other.energy.size_factor).abs() / 3.0;
-        let eff_diff = (self.energy.efficiency - other.energy.efficiency).abs() / 3.0;
-        let inv_diff = (self.reproduction.offspring_investment
-            - other.reproduction.offspring_investment)
-            .abs()
-            / 0.46;
-        total_difference += diet_diff * 0.42
-            + armor_diff * 0.24
-            + size_diff * 0.28
-            + eff_diff * 0.10
-            + inv_diff * 0.14;
-        total_weights += 1.18;
-
-        // Circular hue distance (0 = identical, 1 = opposite side of wheel)
-        let hue_diff = circular_hue_distance(self.appearance.hue, other.appearance.hue);
-        total_difference += hue_diff * 0.35;
-        total_weights += 0.35;
-
-        // Social behavior distance
-        let social_diff = (self.behavior.social_tendency - other.behavior.social_tendency).abs();
-        total_difference += social_diff * 0.20;
-        total_weights += 0.20;
-
-        (total_difference / total_weights).clamp(0.0, 1.0)
-    }
-
-    /// Ecological trait distance ignoring hue — used to decide when a lineage has
-    /// genuinely diverged in body/ecology enough to branch a new phylogenetic clade!
-    pub fn ecological_distance(&self, other: &Genes) -> f32 {
-        let speed_d = (self.movement.speed - other.movement.speed).abs() / 5.0;
-        let sense_d = (self.movement.sense_radius - other.movement.sense_radius).abs() / 140.0;
-        let diet_d = (self.energy.diet - other.energy.diet).abs();
-        let armor_d = (self.energy.armor - other.energy.armor).abs();
-        let size_d = (self.energy.size_factor - other.energy.size_factor).abs() / 2.2;
-        let social_d = (self.behavior.social_tendency - other.behavior.social_tendency).abs();
-        let invest_d = (self.reproduction.offspring_investment
-            - other.reproduction.offspring_investment)
-            .abs()
-            / 0.46;
-        ((diet_d * 1.4
-            + speed_d * 1.0
-            + size_d * 1.0
-            + sense_d * 0.85
-            + armor_d * 0.95
-            + social_d * 0.65
-            + invest_d * 0.55)
-            / 6.4)
-            .clamp(0.0, 1.0)
-    }
-
-    /// Predation preference: **prefers genetically distant prey** (sparing own kin).
-    /// Returns a score in `[0.0, 1.0]`.
-    pub fn get_predation_preference(&self, other_genes: &Genes) -> f32 {
-        let genetic_distance = self.calculate_gene_similarity(other_genes);
-        let strength = self.behavior.gene_preference_strength;
-        // High distance => high preference; identical kin => near 0 when strength is high.
-        let modulated = genetic_distance * strength;
-        (modulated + (1.0 - strength) * 0.3).clamp(0.0, 1.0)
-    }
-
-    /// Energy gained by eating `other_genes` of size `other_size` and energy `other_energy`.
-    /// Carnivores extract substantially more meat energy than casual omnivores.
-    pub fn get_energy_gain(
-        &self,
-        other_energy: f32,
-        other_size: &crate::components::Size,
-        self_size: &crate::components::Size,
-        other_genes: &Genes,
-    ) -> f32 {
-        let size_ratio = (other_size.radius / self_size.radius.max(0.5)).clamp(0.1, 3.0);
-        let meat_efficiency = 0.50 + self.energy.diet * 0.85;
-        let tissue_energy = other_energy.max(26.0);
-        let base_gain = tissue_energy * (0.40 + self.energy.gain_rate * 0.16) * meat_efficiency;
-
-        // Proportionately larger prey yield richer meals (with diminishing returns).
-        let size_bonus = base_gain * (0.80 + size_ratio * 0.52).min(1.55);
-
-        // Non-kin preference bonus.
-        let gene_bonus = self.get_predation_preference(other_genes);
-
-        size_bonus * (1.0 + gene_bonus * 0.35)
-    }
-
-    // Convenience getters
-    pub fn speed(&self) -> f32 {
-        self.movement.speed
-    }
-    pub fn sense_radius(&self) -> f32 {
-        self.movement.sense_radius
-    }
-    pub fn energy_efficiency(&self) -> f32 {
-        self.energy.efficiency
-    }
-    pub fn reproduction_rate(&self) -> f32 {
-        self.reproduction.rate
-    }
-    pub fn size_factor(&self) -> f32 {
-        self.energy.size_factor
-    }
-    pub fn energy_loss_rate(&self) -> f32 {
-        self.energy.loss_rate
-    }
-    pub fn diet(&self) -> f32 {
-        self.energy.diet
-    }
-    pub fn armor(&self) -> f32 {
-        self.energy.armor
-    }
-    pub fn offspring_investment(&self) -> f32 {
-        self.reproduction.offspring_investment
-    }
+/// Convert HSV `(h in [0, 1), s, v)` to RGB `[r, g, b]`.
+pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let hp = h.rem_euclid(1.0) * 6.0;
+    let c = v * s;
+    let x = c * (1.0 - ((hp % 2.0) - 1.0).abs());
+    let (r1, g1, b1) = if hp < 1.0 {
+        (c, x, 0.0)
+    } else if hp < 2.0 {
+        (x, c, 0.0)
+    } else if hp < 3.0 {
+        (0.0, c, x)
+    } else if hp < 4.0 {
+        (0.0, x, c)
+    } else if hp < 5.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let m = v - c;
+    [r1 + m, g1 + m, b1 + m]
 }
 
 #[cfg(test)]

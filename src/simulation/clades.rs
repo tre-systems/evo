@@ -1,35 +1,56 @@
-//! Phylogenetic clade tracking and rolling evolutionary telemetry (for the live
-//! Muller plot, trait-drift sparklines, and organism inspector).
-//!
-//! All branching decisions are deterministic functions of `(seed, step, entity_id)`
-//! and genomic divergence from each clade's founder genome.
+//! Phylogenetic clade registry, rolling evolutionary telemetry, and the
+//! Fossil Record (capturing actual miniature multi-cell body plans across
+//! generations so viewers can compare Gen 0 ancestors directly against evolved
+//! descendants).
 
-use crate::components::{Energy, LifeHistory, Position};
-use crate::genes::Genes;
-use hecs::World;
+use crate::genes::{CellType, Genome};
 use rand::Rng;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 
-/// Maximum historical snapshots kept for the live Muller plot and trait curves.
 const MAX_HISTORY: usize = 160;
-/// Live population threshold at which a newly branched clade counts as
-/// "established" (used to trigger subtle audio speciation cues).
-const ESTABLISHED_POP: u32 = 22;
+const MAX_FOSSILS: usize = 6;
+const ESTABLISHED_POP: u32 = 6;
 
-#[derive(Clone, Debug)]
+/// Minimal geometric description of one cell in a preserved fossil miniature.
+#[derive(Debug, Clone, Serialize)]
+pub struct FossilCell {
+    pub lx: f32,
+    pub ly: f32,
+    pub r: f32,
+    pub cell_type: u8,
+    pub angle: f32,
+}
+
+/// Snapshot of a dominant evolved body plan captured for the Fossil Strip.
+#[derive(Debug, Clone, Serialize)]
+pub struct FossilEntry {
+    pub generation: u32,
+    pub step: u32,
+    pub clade_id: u32,
+    pub hue: f32,
+    pub cell_count: u8,
+    pub role: String,
+    pub bounding_radius: f32,
+    pub cells: Vec<FossilCell>,
+    pub bonds: Vec<(u8, u8)>,
+}
+
+/// Metadata for one phylogenetic clade.
+#[derive(Debug, Clone)]
 pub struct CladeInfo {
     pub id: u32,
     pub parent_clade: u32,
     pub founder_hue: f32,
     pub born_step: u32,
     pub founder_gen: u32,
-    pub founder_genes: Genes,
+    pub founder_genome: Genome,
     pub peak_pop: u32,
     pub established: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// One clade's headcount in a rolling Muller-plot snapshot.
+#[derive(Debug, Clone, Serialize)]
 pub struct CladeShare {
     pub id: u32,
     pub parent: u32,
@@ -37,57 +58,58 @@ pub struct CladeShare {
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// One time slice of population-wide morphological & behavioral evolution.
+#[derive(Debug, Clone, Serialize)]
 pub struct EvolutionSnapshot {
     pub step: u32,
     pub pop: u32,
     pub mean_gen: f32,
     pub max_gen: u32,
     pub active_clades: u32,
-    pub mean_speed: f32,
-    pub mean_size: f32,
-    pub mean_sense: f32,
-    pub mean_diet: f32,
-    pub mean_armor: f32,
-    pub mean_invest: f32,
-    pub herb_frac: f32,
-    pub omni_frac: f32,
-    pub carn_frac: f32,
-    pub left_speed: f32,
-    pub right_speed: f32,
-    pub left_size: f32,
-    pub right_size: f32,
+    pub mean_cells: f32,
+    pub photo_share: f32,
+    pub flagellum_share: f32,
+    pub eye_share: f32,
+    pub jaw_share: f32,
+    pub armor_share: f32,
+    pub mean_synapses: f32,
     pub clades: Vec<CladeShare>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct BaselineTraits {
-    pub speed: f32,
-    pub size: f32,
-    pub sense: f32,
-    pub diet: f32,
-    pub armor: f32,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct EvolutionHistoryPayload {
-    pub baseline: BaselineTraits,
+/// Full telemetry bundle exported to the frontend HUD & Fossil Strip.
+#[derive(Debug, Clone, Serialize)]
+pub struct EvolutionPayload {
     pub snapshots: Vec<EvolutionSnapshot>,
+    pub fossils: Vec<FossilEntry>,
+    pub current_dominant: Option<FossilEntry>,
+    pub ancestor_alive: u32,
 }
 
-/// Deterministic registry of all clades founded during a run plus rolling
-/// Muller-plot and trait-drift telemetry.
+/// Input sample passed from [`super::Simulation`] when recording a telemetry slice.
+pub struct OrganismSample<'a> {
+    pub clade_id: u32,
+    pub generation: u32,
+    pub genome: &'a Genome,
+    pub cell_count: usize,
+    pub photo_count: u8,
+    pub flagellum_count: u8,
+    pub eye_count: u8,
+    pub jaw_count: u8,
+    pub armor_count: u8,
+    pub is_ancestor: bool,
+}
+
+/// Deterministic phylogenetic clade & fossil registry.
 pub struct CladeRegistry {
     next_id: u32,
     clades: HashMap<u32, CladeInfo>,
     history: VecDeque<EvolutionSnapshot>,
-    baseline: BaselineTraits,
-    baseline_set: bool,
-    /// True if at least one newly branched clade crossed `ESTABLISHED_POP`
-    /// since the last audio poll.
-    recent_speciation_hue: Option<f32>,
-    /// Live headcount per clade from the latest snapshot / tick count.
+    fossils: Vec<FossilEntry>,
     live_counts: HashMap<u32, u32>,
+    last_fossil_gen: u32,
+    recent_speciation_hue: Option<f32>,
+    current_dominant: Option<FossilEntry>,
+    ancestor_alive: u32,
 }
 
 impl Default for CladeRegistry {
@@ -102,30 +124,25 @@ impl CladeRegistry {
             next_id: 1,
             clades: HashMap::new(),
             history: VecDeque::with_capacity(MAX_HISTORY),
-            baseline: BaselineTraits {
-                speed: 2.3,
-                size: 1.15,
-                sense: 68.0,
-                diet: 0.30,
-                armor: 0.25,
-            },
-            baseline_set: false,
-            recent_speciation_hue: None,
+            fossils: Vec::with_capacity(MAX_FOSSILS),
             live_counts: HashMap::new(),
+            last_fossil_gen: 0,
+            recent_speciation_hue: None,
+            current_dominant: None,
+            ancestor_alive: 0,
         }
     }
 
-    /// Register a founding (Gen 0) or invader clade and return its assigned ID.
     pub fn register_founder(
         &mut self,
-        founder_genes: Genes,
+        founder_genome: Genome,
         born_step: u32,
         founder_gen: u32,
         parent_clade: u32,
     ) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        let founder_hue = founder_genes.appearance.hue.rem_euclid(1.0);
+        let founder_hue = founder_genome.hue.rem_euclid(1.0);
         self.clades.insert(
             id,
             CladeInfo {
@@ -134,7 +151,7 @@ impl CladeRegistry {
                 founder_hue,
                 born_step,
                 founder_gen,
-                founder_genes,
+                founder_genome,
                 peak_pop: 1,
                 established: parent_clade == 0,
             },
@@ -142,181 +159,77 @@ impl CladeRegistry {
         id
     }
 
-    /// Decide whether a mutated child has diverged far enough from its clade's
-    /// founder genome (or experienced a rare macro-mutation) to branch off a
-    /// distinct new phylogenetic clade with a fresh colour.
-    ///
+    /// Decide whether a mutated daughter has diverged enough in morphology or
+    /// neural wiring from its clade founder to establish a new phylogenetic clade.
     /// Returns `(clade_id, did_speciate)`.
     pub fn maybe_branch(
         &mut self,
         parent_clade_id: u32,
-        child_genes: &mut Genes,
+        child_genome: &mut Genome,
+        structural_mutation: bool,
         step: u32,
         generation: u32,
-        mutation_scale: f32,
         rng: &mut impl Rng,
     ) -> (u32, bool) {
-        let eco_dist = self
+        let dist = self
             .clades
             .get(&parent_clade_id)
-            .map(|c| c.founder_genes.ecological_distance(child_genes))
+            .map(|c| c.founder_genome.evolutionary_distance(child_genome))
             .unwrap_or(0.0);
 
-        // Speciate either by genuine accumulated ecological divergence from the
-        // clade founder, or by a rare macro-mutation event (boosted during a
-        // Mutagen Pulse shock).
-        let macro_prob = (0.016 * mutation_scale).clamp(0.006, 0.10);
-        let diverged = eco_dist > 0.14;
-        let macro_mut = rng.random::<f32>() < macro_prob;
-        if !diverged && !macro_mut {
+        let diverged = dist > 0.20 || (structural_mutation && dist > 0.13);
+        if !diverged {
             return (parent_clade_id, false);
         }
 
-        // If triggered by macro-mutation, nudge a couple of ecological traits so
-        // the new clade genuinely tests a fresh phenotype instead of just recolouring.
-        if macro_mut && !diverged {
-            let axis = rng.random_range(0..4);
-            match axis {
-                0 => {
-                    child_genes.energy.diet =
-                        (child_genes.energy.diet + rng.random_range(-0.28..0.32)).clamp(0.0, 1.0);
-                }
-                1 => {
-                    child_genes.movement.speed =
-                        (child_genes.movement.speed + rng.random_range(-1.1..1.2)).clamp(0.25, 6.5);
-                }
-                2 => {
-                    child_genes.energy.size_factor = (child_genes.energy.size_factor
-                        + rng.random_range(-0.45..0.55))
-                    .clamp(0.25, 3.2);
-                }
-                _ => {
-                    child_genes.energy.armor =
-                        (child_genes.energy.armor + rng.random_range(-0.30..0.38)).clamp(0.0, 1.0);
-                }
-            }
-            child_genes.behavior.movement_style.style = Genes::derive_movement_style(
-                child_genes.energy.diet,
-                child_genes.behavior.social_tendency,
-                child_genes.energy.armor,
-                child_genes.movement.speed,
-            );
-        }
-
-        // Shift the new branch's hue cleanly away from its parent (0.14..0.38
-        // around the wheel) so it is unmistakable both on canvas and in the Muller plot.
+        // Shift hue cleanly around the colour wheel so the new body plan is
+        // immediately recognizable across the microscope dish.
         let sign = if rng.random::<bool>() { 1.0 } else { -1.0 };
-        let shift = sign * rng.random_range(0.14..0.36);
-        let new_hue = (child_genes.appearance.hue + shift).rem_euclid(1.0);
-        child_genes.appearance.hue = new_hue;
-        child_genes.appearance.saturation = child_genes.appearance.saturation.max(0.72);
+        let shift = sign * rng.random_range(0.11..0.34);
+        child_genome.hue = (child_genome.hue + shift).rem_euclid(1.0);
 
-        let new_id = self.register_founder(child_genes.clone(), step, generation, parent_clade_id);
+        let new_id = self.register_founder(child_genome.clone(), step, generation, parent_clade_id);
         (new_id, true)
     }
 
-    pub fn get(&self, id: u32) -> Option<&CladeInfo> {
-        self.clades.get(&id)
-    }
-
-    pub fn baseline(&self) -> &BaselineTraits {
-        &self.baseline
-    }
-
-    pub fn live_count(&self, clade_id: u32) -> u32 {
-        self.live_counts.get(&clade_id).copied().unwrap_or(0)
-    }
-
-    /// Consume the most recent speciation chime hue (if a new clade just
-    /// crossed `ESTABLISHED_POP`), returning `None` if none occurred.
-    pub fn take_speciation_hue(&mut self) -> Option<f32> {
-        self.recent_speciation_hue.take()
-    }
-
-    /// Sample the current world into a rolling `EvolutionSnapshot` (for the
-    /// Muller plot, trait drift sparklines, and live clade shares).
-    pub fn record_snapshot(&mut self, world: &World, step: u32) {
-        let mut counts: HashMap<u32, u32> = HashMap::new();
-        let mut pop = 0u32;
-        let mut gen_sum = 0u64;
-        let mut max_gen = 0u32;
-        let mut speed_sum = 0.0f32;
-        let mut size_sum = 0.0f32;
-        let mut sense_sum = 0.0f32;
-        let mut diet_sum = 0.0f32;
-        let mut armor_sum = 0.0f32;
-        let mut invest_sum = 0.0f32;
-        let mut herb = 0u32;
-        let mut omni = 0u32;
-        let mut carn = 0u32;
-        let mut left_n = 0u32;
-        let mut right_n = 0u32;
-        let mut left_speed = 0.0f32;
-        let mut right_speed = 0.0f32;
-        let mut left_size = 0.0f32;
-        let mut right_size = 0.0f32;
-
-        for (pos, energy, genes, life) in world
-            .query::<(&Position, &Energy, &Genes, &LifeHistory)>()
-            .iter()
-        {
-            if energy.current <= 0.0 {
-                continue;
-            }
-            pop += 1;
-            *counts.entry(life.clade_id).or_insert(0) += 1;
-            gen_sum += life.generation as u64;
-            max_gen = max_gen.max(life.generation);
-            speed_sum += genes.speed();
-            size_sum += genes.size_factor();
-            sense_sum += genes.sense_radius();
-            diet_sum += genes.diet();
-            armor_sum += genes.armor();
-            invest_sum += genes.offspring_investment();
-
-            if genes.diet() < 0.36 {
-                herb += 1;
-            } else if genes.diet() < 0.64 {
-                omni += 1;
-            } else {
-                carn += 1;
-            }
-
-            if pos.x < 0.0 {
-                left_n += 1;
-                left_speed += genes.speed();
-                left_size += genes.size_factor();
-            } else {
-                right_n += 1;
-                right_speed += genes.speed();
-                right_size += genes.size_factor();
-            }
-        }
-
-        if pop == 0 {
+    /// Record one telemetry snapshot and preserve milestone fossil body plans.
+    pub fn record_snapshot(&mut self, samples: &[OrganismSample<'_>], step: u32) {
+        if samples.is_empty() {
             self.live_counts.clear();
+            self.ancestor_alive = 0;
             return;
         }
 
-        let inv = 1.0 / pop as f32;
-        let mean_speed = speed_sum * inv;
-        let mean_size = size_sum * inv;
-        let mean_sense = sense_sum * inv;
-        let mean_diet = diet_sum * inv;
-        let mean_armor = armor_sum * inv;
+        let mut counts: HashMap<u32, u32> = HashMap::new();
+        let mut gen_sum = 0u64;
+        let mut max_gen = 0u32;
+        let mut cell_sum = 0u32;
+        let mut photo_sum = 0u32;
+        let mut flag_sum = 0u32;
+        let mut eye_sum = 0u32;
+        let mut jaw_sum = 0u32;
+        let mut armor_sum = 0u32;
+        let mut syn_sum = 0u32;
+        let mut ancestor_alive = 0u32;
 
-        if !self.baseline_set {
-            self.baseline = BaselineTraits {
-                speed: mean_speed.max(0.1),
-                size: mean_size.max(0.1),
-                sense: mean_sense.max(1.0),
-                diet: mean_diet,
-                armor: mean_armor,
-            };
-            self.baseline_set = true;
+        for s in samples {
+            *counts.entry(s.clade_id).or_insert(0) += 1;
+            gen_sum += s.generation as u64;
+            max_gen = max_gen.max(s.generation);
+            cell_sum += s.cell_count as u32;
+            photo_sum += s.photo_count as u32;
+            flag_sum += s.flagellum_count as u32;
+            eye_sum += s.eye_count as u32;
+            jaw_sum += s.jaw_count as u32;
+            armor_sum += s.armor_count as u32;
+            syn_sum += s.genome.brain.active_synapses();
+            if s.is_ancestor {
+                ancestor_alive += 1;
+            }
         }
+        self.ancestor_alive = ancestor_alive;
 
-        // Update peak populations and detect newly established clades.
+        // Track established new clades to trigger subtle speciation audio cues.
         for (&cid, &cnt) in &counts {
             if let Some(info) = self.clades.get_mut(&cid) {
                 if cnt > info.peak_pop {
@@ -329,18 +242,18 @@ impl CladeRegistry {
             }
         }
 
-        // Rank clades by live population (deterministic tie-break by id).
+        let pop = samples.len() as u32;
+        let inv = 1.0 / pop as f32;
+        let organ_total = (photo_sum + flag_sum + eye_sum + jaw_sum + armor_sum).max(1) as f32;
+
         let mut ranked: Vec<(u32, u32)> = counts.iter().map(|(&id, &c)| (id, c)).collect();
         ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
-        let active_clades = ranked
-            .iter()
-            .filter(|&&(_, c)| c >= 5 || (c as f32 * inv) >= 0.015)
-            .count() as u32;
+        let active_clades = ranked.iter().filter(|&&(_, c)| c >= 2).count().max(1) as u32;
 
-        let mut clades = Vec::with_capacity(10);
-        let mut shown_pop = 0u32;
-        for &(cid, cnt) in ranked.iter().take(9) {
+        let mut clades = Vec::with_capacity(9);
+        let mut shown = 0u32;
+        for &(cid, cnt) in ranked.iter().take(8) {
             let (hue, parent) = self
                 .clades
                 .get(&cid)
@@ -352,78 +265,191 @@ impl CladeRegistry {
                 hue,
                 count: cnt,
             });
-            shown_pop += cnt;
+            shown += cnt;
         }
-        if pop > shown_pop {
+        if pop > shown {
             clades.push(CladeShare {
                 id: 0,
                 parent: 0,
-                hue: -1.0, // sentinel for "other minor clades"
-                count: pop - shown_pop,
+                hue: 0.62,
+                count: pop - shown,
             });
+        }
+
+        // Build live dominant specimen snapshot for the Fossil Strip ("Now") and
+        // capture milestone fossils whenever evolution crosses a meaningful step.
+        if let Some(&(dom_clade, _)) = ranked.first() {
+            if let Some(rep) = samples
+                .iter()
+                .filter(|s| s.clade_id == dom_clade)
+                .max_by_key(|s| (s.generation, s.cell_count))
+            {
+                let entry = build_fossil_entry(rep.genome, rep.clade_id, rep.generation, step);
+                self.current_dominant = Some(entry.clone());
+
+                let should_fossilize = if self.fossils.is_empty() {
+                    true
+                } else {
+                    let gen_gap = match self.fossils.len() {
+                        1 => 8,
+                        2 => 16,
+                        3 => 24,
+                        _ => 36,
+                    };
+                    let gen_elapsed = max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap;
+                    let distinct = self
+                        .fossils
+                        .last()
+                        .map(|prev| prev.cell_count != entry.cell_count || prev.role != entry.role)
+                        .unwrap_or(true);
+                    gen_elapsed
+                        && (distinct || max_gen.saturating_sub(self.last_fossil_gen) >= gen_gap * 2)
+                };
+
+                if should_fossilize {
+                    self.last_fossil_gen = max_gen;
+                    if self.fossils.len() >= MAX_FOSSILS {
+                        // Always keep index 0 (the original Gen-0 ancestor fossil!) and compact middle slots.
+                        self.fossils.remove(1);
+                    }
+                    self.fossils.push(entry);
+                }
+            }
         }
 
         self.live_counts = counts;
 
-        // Prune long-extinct non-established clades to keep memory strictly bounded.
-        if self.clades.len() > 240 {
-            let live = &self.live_counts;
-            self.clades
-                .retain(|id, info| live.contains_key(id) || info.established);
+        if self.history.len() >= MAX_HISTORY {
+            self.history.pop_front();
         }
-
-        let snap = EvolutionSnapshot {
+        self.history.push_back(EvolutionSnapshot {
             step,
             pop,
             mean_gen: gen_sum as f32 * inv,
             max_gen,
-            active_clades: active_clades.max(1),
-            mean_speed,
-            mean_size,
-            mean_sense,
-            mean_diet,
-            mean_armor,
-            mean_invest: invest_sum * inv,
-            herb_frac: herb as f32 * inv,
-            omni_frac: omni as f32 * inv,
-            carn_frac: carn as f32 * inv,
-            left_speed: if left_n > 0 {
-                left_speed / left_n as f32
-            } else {
-                mean_speed
-            },
-            right_speed: if right_n > 0 {
-                right_speed / right_n as f32
-            } else {
-                mean_speed
-            },
-            left_size: if left_n > 0 {
-                left_size / left_n as f32
-            } else {
-                mean_size
-            },
-            right_size: if right_n > 0 {
-                right_size / right_n as f32
-            } else {
-                mean_size
-            },
+            active_clades,
+            mean_cells: cell_sum as f32 * inv,
+            photo_share: photo_sum as f32 / organ_total,
+            flagellum_share: flag_sum as f32 / organ_total,
+            eye_share: eye_sum as f32 / organ_total,
+            jaw_share: jaw_sum as f32 / organ_total,
+            armor_share: armor_sum as f32 / organ_total,
+            mean_synapses: syn_sum as f32 * inv,
             clades,
-        };
-
-        if self.history.len() >= MAX_HISTORY {
-            self.history.pop_front();
-        }
-        self.history.push_back(snap);
+        });
     }
 
-    pub fn history_payload(&self) -> EvolutionHistoryPayload {
-        EvolutionHistoryPayload {
-            baseline: self.baseline.clone(),
-            snapshots: self.history.iter().cloned().collect(),
-        }
+    pub fn live_count(&self, clade_id: u32) -> u32 {
+        self.live_counts.get(&clade_id).copied().unwrap_or(0)
+    }
+
+    pub fn get(&self, clade_id: u32) -> Option<&CladeInfo> {
+        self.clades.get(&clade_id)
+    }
+
+    pub fn take_recent_speciation_hue(&mut self) -> Option<f32> {
+        self.recent_speciation_hue.take()
     }
 
     pub fn latest(&self) -> Option<&EvolutionSnapshot> {
         self.history.back()
+    }
+
+    pub fn payload(&self) -> EvolutionPayload {
+        EvolutionPayload {
+            snapshots: self.history.iter().cloned().collect(),
+            fossils: self.fossils.clone(),
+            current_dominant: self.current_dominant.clone(),
+            ancestor_alive: self.ancestor_alive,
+        }
+    }
+}
+
+/// Derive a concise, biologically accurate ecological niche label from an
+/// organism's actual evolved physical organs.
+pub fn classify_role(
+    photo: u8,
+    flagellum: u8,
+    eye: u8,
+    jaw: u8,
+    armor: u8,
+    total_cells: usize,
+) -> &'static str {
+    if total_cells <= 3 && eye == 0 && jaw == 0 && armor == 0 {
+        return "Protocell";
+    }
+    if jaw >= 2 && eye >= 1 && flagellum >= 2 {
+        return "Apex Hunter";
+    }
+    if jaw >= 1 && flagellum >= 1 {
+        return "Predator";
+    }
+    if armor >= 2 && photo >= 2 {
+        return "Armored Diatom";
+    }
+    if armor >= 2 && jaw >= 1 {
+        return "Benthic Bruiser";
+    }
+    if photo >= 3 && flagellum <= 1 {
+        return "Solar Drifter";
+    }
+    if eye >= 1 && flagellum >= 2 {
+        return "Sighted Swimmer";
+    }
+    if photo >= 2 && flagellum >= 1 {
+        return "Phototroph";
+    }
+    if armor >= 2 {
+        return "Armored Grazer";
+    }
+    if flagellum >= 2 {
+        return "Motile Grazer";
+    }
+    "Forager"
+}
+
+fn build_fossil_entry(genome: &Genome, clade_id: u32, generation: u32, step: u32) -> FossilEntry {
+    let body = genome.body.express();
+    let role = classify_role(
+        body.photo_count,
+        body.flagellum_count,
+        body.eye_count,
+        body.jaw_count,
+        body.armor_count,
+        body.cells.len(),
+    );
+    let cells = body
+        .cells
+        .iter()
+        .map(|c| FossilCell {
+            lx: c.lx,
+            ly: c.ly,
+            r: c.radius,
+            cell_type: c.cell_type as u8,
+            angle: c.local_angle,
+        })
+        .collect();
+    FossilEntry {
+        generation,
+        step,
+        clade_id,
+        hue: genome.hue,
+        cell_count: body.cells.len() as u8,
+        role: role.to_string(),
+        bounding_radius: body.bounding_radius,
+        cells,
+        bonds: body.bonds,
+    }
+}
+
+/// Colour-coded organ summary helper used by tests & UI.
+pub fn organ_label(t: CellType) -> &'static str {
+    match t {
+        CellType::Core => "Core",
+        CellType::Photo => "Chloroplast",
+        CellType::Flagellum => "Flagellum",
+        CellType::Eye => "Photoreceptor",
+        CellType::Jaw => "Mandible",
+        CellType::Armor => "Chitin Armor",
     }
 }

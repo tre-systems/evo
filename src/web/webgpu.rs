@@ -1,33 +1,42 @@
+use crate::web::postprocess::{PostProcess, HDR_FORMAT};
 use bytemuck::{Pod, Zeroable};
 use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
 
-use super::postprocess::{PostProcess, HDR_FORMAT};
-
-/// Instance data for each organism (64 bytes = 16 floats).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct Instance {
-    prev_curr_pos: [f32; 4], // xy = prev_pos, zw = curr_pos
-    radius_color: [f32; 4],  // x = radius, yzw = color (rgb)
-    traits_a: [f32; 4],      // x=health, y=diet, z=speed_norm, w=sense_norm
-    traits_b: [f32; 4],      // x=armor, y=social, z=birth_progress, w=highlight
+struct CellInstance {
+    prev_curr_pos: [f32; 4], // prev_x, prev_y, x, y
+    radius_color: [f32; 4],  // radius, r, g, b
+    organ_a: [f32; 4],       // cell_type, world_angle, health, neural_activity
+    organ_b: [f32; 4],       // phase_drive, birth_progress, highlight, ancestor_flag
 }
 
-/// Instance data for each food patch (20 bytes = 5 floats): x, y, radius, intensity, kind.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct FoodInstance {
-    data: [f32; 4],
-    kind: f32,
+struct BondInstance {
+    endpoints: [f32; 4],  // x0, y0, x1, y1
+    color_meta: [f32; 4], // r, g, b, width_highlight
 }
 
-/// Instance data for each transient effect (32 bytes = 8 floats).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RockInstance {
+    data: [f32; 4], // x, y, radius, seed
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct NutrientInstance {
+    data: [f32; 4], // x, y, radius, kind_energy
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct EffectInstance {
-    a: [f32; 4], // x, y, aux_x, aux_y
-    b: [f32; 4], // life, life_step, kind, hue
+    pos_aux: [f32; 4],
+    meta: [f32; 4],
 }
 
 #[repr(C)]
@@ -42,8 +51,8 @@ struct SimulationUniforms {
     color_mode: f32,
     aspect: f32,
     time: f32,
-    biome_mode: f32,
-    shock_famine: f32,
+    habitat_mode: f32,
+    shock_dim: f32,
     shock_mutagen: f32,
 }
 
@@ -54,36 +63,36 @@ pub struct WebGpuRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     backdrop_pipeline: wgpu::RenderPipeline,
-    wake_pipeline: wgpu::RenderPipeline,
-    render_pipeline: wgpu::RenderPipeline,
+    rock_pipeline: wgpu::RenderPipeline,
     mote_pipeline: wgpu::RenderPipeline,
-    food_pipeline: wgpu::RenderPipeline,
+    nutrient_pipeline: wgpu::RenderPipeline,
+    wake_pipeline: wgpu::RenderPipeline,
+    bond_pipeline: wgpu::RenderPipeline,
+    cell_pipeline: wgpu::RenderPipeline,
     effect_pipeline: wgpu::RenderPipeline,
-    instance_buffer: wgpu::Buffer,
-    food_buffer: wgpu::Buffer,
+    cell_buffer: wgpu::Buffer,
+    bond_buffer: wgpu::Buffer,
+    rock_buffer: wgpu::Buffer,
+    nutrient_buffer: wgpu::Buffer,
     effect_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    num_instances: u32,
-    instance_capacity: u32,
-    num_food: u32,
-    food_capacity: u32,
-    num_effects: u32,
+    cell_capacity: u32,
+    bond_capacity: u32,
+    rock_capacity: u32,
+    nutrient_capacity: u32,
     effect_capacity: u32,
     postprocess: PostProcess,
     creature_scale: f32,
     color_mode: f32,
-    biome_mode: f32,
-    shock_famine: f32,
+    habitat_mode: f32,
+    shock_dim: f32,
     shock_mutagen: f32,
 }
 
 #[wasm_bindgen]
 impl WebGpuRenderer {
-    pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<WebGpuRenderer, JsValue> {
-        let width = canvas.width();
-        let height = canvas.height();
-
+    pub async fn create(canvas: HtmlCanvasElement) -> Result<WebGpuRenderer, JsValue> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             flags: wgpu::InstanceFlags::default(),
@@ -105,7 +114,7 @@ impl WebGpuRenderer {
                     )),
                     raw_window_handle: raw_window_handle::RawWindowHandle::WebCanvas(canvas_handle),
                 })
-                .map_err(|e| JsValue::from_str(&format!("Failed to create surface: {:?}", e)))?
+                .map_err(|e| JsValue::from_str(&format!("Failed to create surface: {e:?}")))?
         };
 
         let adapter = instance
@@ -115,75 +124,67 @@ impl WebGpuRenderer {
                 force_fallback_adapter: false,
             })
             .await
-            .map_err(|e| JsValue::from_str(&format!("Failed to find adapter: {:?}", e)))?;
+            .map_err(|e| JsValue::from_str(&format!("Failed to find WebGPU adapter: {e:?}")))?;
 
         let (device, queue) = Self::request_device_with_downlevel(&adapter).await?;
         device.on_uncaptured_error(std::sync::Arc::new(|err| {
-            web_sys::console::error_1(&JsValue::from_str(&format!("WebGPU error: {err}")));
+            web_sys::console::error_1(&JsValue::from_str(&format!(
+                "WebGPU uncaptured error: {err}"
+            )));
         }));
 
-        let max_dim = device.limits().max_texture_dimension_2d.max(1);
-        let width = width.clamp(1, max_dim);
-        let height = height.clamp(1, max_dim);
-
         let surface_caps = surface.get_capabilities(&adapter);
-        let default_format = surface_caps
-            .formats
-            .first()
-            .copied()
-            .ok_or_else(|| JsValue::from_str("No compatible surface format"))?;
         let surface_format = surface_caps
             .formats
             .iter()
-            .find(|f| !f.is_srgb())
             .copied()
-            .unwrap_or(default_format);
-        let present_mode = surface_caps
-            .present_modes
-            .first()
-            .copied()
-            .unwrap_or(wgpu::PresentMode::Fifo);
-        let alpha_mode = surface_caps
-            .alpha_modes
-            .first()
-            .copied()
-            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+            .find(|f| f.is_srgb())
+            .or_else(|| surface_caps.formats.first().copied())
+            .ok_or_else(|| JsValue::from_str("WebGPU surface reports no supported formats"))?;
+
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        let width = canvas.width().max(1).min(max_dim);
+        let height = canvas.height().max(1).min(max_dim);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width,
             height,
-            present_mode,
-            alpha_mode,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
 
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Evo Microscopy Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shader.wgsl").into()),
+        });
+
         let uniforms = SimulationUniforms {
-            world_size: 1000.0,
+            world_size: 800.0,
             interpolation_factor: 0.0,
-            camera_zoom: 1.0,
+            camera_zoom: 1.32,
             camera_x: 0.0,
             camera_y: 0.0,
-            creature_scale: 0.62,
+            creature_scale: 1.0,
             color_mode: 0.0,
             aspect: width as f32 / height.max(1) as f32,
             time: 0.0,
-            biome_mode: 0.0,
-            shock_famine: 0.0,
+            habitat_mode: 0.0,
+            shock_dim: 0.0,
             shock_mutagen: 0.0,
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Simulation Uniform Buffer"),
+            label: Some("Uniform Buffer"),
             contents: bytemuck::cast_slice(&[uniforms]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Simulation Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
@@ -194,28 +195,23 @@ impl WebGpuRenderer {
                 },
                 count: None,
             }],
+            label: Some("Uniform Bind Group Layout"),
         });
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Simulation Bind Group"),
             layout: &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform_buffer.as_entire_binding(),
             }],
+            label: Some("Uniform Bind Group"),
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shader.wgsl").into()),
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Evo Pipeline Layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
-
-        let render_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Render Pipeline Layout"),
-                bind_group_layouts: &[Some(&bind_group_layout)],
-                immediate_size: 0,
-            });
 
         let additive_blend = Some(wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -223,14 +219,11 @@ impl WebGpuRenderer {
                 dst_factor: wgpu::BlendFactor::One,
                 operation: wgpu::BlendOperation::Add,
             },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
+            alpha: wgpu::BlendComponent::OVER,
         });
+        let alpha_blend = Some(wgpu::BlendState::ALPHA_BLENDING);
 
-        let instance_attributes = [
+        let cell_attributes = [
             wgpu::VertexAttribute {
                 offset: 0,
                 shader_location: 0,
@@ -252,221 +245,161 @@ impl WebGpuRenderer {
                 format: wgpu::VertexFormat::Float32x4,
             },
         ];
-
-        let backdrop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Backdrop Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("backdrop_vs"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        let vec4_attr = [wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x4,
+        }];
+        let two_vec4_attrs = [
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x4,
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("backdrop_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let wake_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Wake Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("wake_vs"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Instance>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &instance_attributes,
-                }],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x4,
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("wake_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: additive_blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        ];
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Organism Render Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Instance>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &instance_attributes,
-                }],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |label: &str,
+                             vs: &str,
+                             fs: &str,
+                             buffers: &[wgpu::VertexBufferLayout<'_>],
+                             blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    buffers,
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
 
-        let mote_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Mote Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("mote_vs"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("mote_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: additive_blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let backdrop_pipeline =
+            make_pipeline("Backdrop Pipeline", "backdrop_vs", "backdrop_fs", &[], None);
+        let rock_pipeline = make_pipeline(
+            "Rock Pipeline",
+            "rock_vs",
+            "rock_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<RockInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &vec4_attr,
+            }],
+            alpha_blend,
+        );
+        let mote_pipeline =
+            make_pipeline("Mote Pipeline", "mote_vs", "mote_fs", &[], additive_blend);
+        let nutrient_pipeline = make_pipeline(
+            "Nutrient Pipeline",
+            "nutrient_vs",
+            "nutrient_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<NutrientInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &vec4_attr,
+            }],
+            additive_blend,
+        );
+        let wake_pipeline = make_pipeline(
+            "Wake Pipeline",
+            "wake_vs",
+            "wake_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<CellInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &cell_attributes,
+            }],
+            additive_blend,
+        );
+        let bond_pipeline = make_pipeline(
+            "Bond Pipeline",
+            "bond_vs",
+            "bond_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<BondInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &two_vec4_attrs,
+            }],
+            alpha_blend,
+        );
+        let cell_pipeline = make_pipeline(
+            "Cell Pipeline",
+            "cell_vs",
+            "cell_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<CellInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &cell_attributes,
+            }],
+            alpha_blend,
+        );
+        let effect_pipeline = make_pipeline(
+            "Effect Pipeline",
+            "effect_vs",
+            "effect_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<EffectInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &two_vec4_attrs,
+            }],
+            additive_blend,
+        );
 
-        let food_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Food Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("food_vs"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<FoodInstance>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            offset: 0,
-                            shader_location: 0,
-                            format: wgpu::VertexFormat::Float32x4,
-                        },
-                        wgpu::VertexAttribute {
-                            offset: 16,
-                            shader_location: 1,
-                            format: wgpu::VertexFormat::Float32,
-                        },
-                    ],
-                }],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("food_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: additive_blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let cell_capacity = 4096u32;
+        let bond_capacity = 4096u32;
+        let rock_capacity = 32u32;
+        let nutrient_capacity = 512u32;
+        let effect_capacity = 512u32;
 
-        let effect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Effect Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("effect_vs"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<EffectInstance>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            offset: 0,
-                            shader_location: 0,
-                            format: wgpu::VertexFormat::Float32x4,
-                        },
-                        wgpu::VertexAttribute {
-                            offset: 16,
-                            shader_location: 1,
-                            format: wgpu::VertexFormat::Float32x4,
-                        },
-                    ],
-                }],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("effect_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: additive_blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        const INITIAL_INSTANCE_CAPACITY: usize = 16000;
-        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Instance Buffer"),
-            contents: bytemuck::cast_slice(&vec![Instance::zeroed(); INITIAL_INSTANCE_CAPACITY]),
+        let cell_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Cell Buffer"),
+            contents: bytemuck::cast_slice(&vec![CellInstance::zeroed(); cell_capacity as usize]),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-
-        const INITIAL_FOOD_CAPACITY: usize = 64;
-        let food_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Food Buffer"),
-            contents: bytemuck::cast_slice(&vec![FoodInstance::zeroed(); INITIAL_FOOD_CAPACITY]),
+        let bond_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Bond Buffer"),
+            contents: bytemuck::cast_slice(&vec![BondInstance::zeroed(); bond_capacity as usize]),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-
-        const INITIAL_EFFECT_CAPACITY: usize = 512;
+        let rock_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Rock Buffer"),
+            contents: bytemuck::cast_slice(&vec![RockInstance::zeroed(); rock_capacity as usize]),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let nutrient_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Nutrient Buffer"),
+            contents: bytemuck::cast_slice(&vec![
+                NutrientInstance::zeroed();
+                nutrient_capacity as usize
+            ]),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
         let effect_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Effect Buffer"),
             contents: bytemuck::cast_slice(&vec![
                 EffectInstance::zeroed();
-                INITIAL_EFFECT_CAPACITY
+                effect_capacity as usize
             ]),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
@@ -479,27 +412,30 @@ impl WebGpuRenderer {
             surface,
             config,
             backdrop_pipeline,
-            wake_pipeline,
-            render_pipeline,
+            rock_pipeline,
             mote_pipeline,
-            food_pipeline,
+            nutrient_pipeline,
+            wake_pipeline,
+            bond_pipeline,
+            cell_pipeline,
             effect_pipeline,
-            instance_buffer,
-            food_buffer,
+            cell_buffer,
+            bond_buffer,
+            rock_buffer,
+            nutrient_buffer,
             effect_buffer,
             uniform_buffer,
             bind_group,
-            num_instances: 0,
-            instance_capacity: INITIAL_INSTANCE_CAPACITY as u32,
-            num_food: 0,
-            food_capacity: INITIAL_FOOD_CAPACITY as u32,
-            num_effects: 0,
-            effect_capacity: INITIAL_EFFECT_CAPACITY as u32,
+            cell_capacity,
+            bond_capacity,
+            rock_capacity,
+            nutrient_capacity,
+            effect_capacity,
             postprocess,
-            creature_scale: 0.62,
+            creature_scale: 1.0,
             color_mode: 0.0,
-            biome_mode: 0.0,
-            shock_famine: 0.0,
+            habitat_mode: 0.0,
+            shock_dim: 0.0,
             shock_mutagen: 0.0,
         })
     }
@@ -517,7 +453,6 @@ impl WebGpuRenderer {
         if let Ok(pair) = adapter.request_device(&downlevel).await {
             return Ok(pair);
         }
-
         let webgl2_downlevel = wgpu::DeviceDescriptor {
             label: Some("Evo Device (Downlevel)"),
             required_limits: wgpu::Limits::downlevel_webgl2_defaults()
@@ -527,7 +462,7 @@ impl WebGpuRenderer {
         adapter
             .request_device(&webgl2_downlevel)
             .await
-            .map_err(|e| JsValue::from_str(&format!("Failed to get device: {:?}", e)))
+            .map_err(|e| JsValue::from_str(&format!("Failed to get device: {e:?}")))
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -552,13 +487,13 @@ impl WebGpuRenderer {
         self.color_mode = mode as f32;
     }
 
-    pub fn set_biome_mode(&mut self, biome: u32) {
-        self.biome_mode = biome as f32;
+    pub fn set_habitat_mode(&mut self, habitat: u32) {
+        self.habitat_mode = habitat as f32;
         self.postprocess.reset_trails();
     }
 
-    pub fn set_shock_visuals(&mut self, famine: f32, mutagen: f32) {
-        self.shock_famine = famine.clamp(0.0, 1.0);
+    pub fn set_shock_visuals(&mut self, dim: f32, mutagen: f32) {
+        self.shock_dim = dim.clamp(0.0, 1.0);
         self.shock_mutagen = mutagen.clamp(0.0, 1.0);
     }
 
@@ -569,11 +504,15 @@ impl WebGpuRenderer {
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
-        entities_ptr: *const f32,
-        entity_count: u32,
-        food_ptr: *const f32,
-        food_count: u32,
-        effect_ptr: *const f32,
+        cells_ptr: *const f32,
+        cell_count: u32,
+        bonds_ptr: *const f32,
+        bond_count: u32,
+        rocks_ptr: *const f32,
+        rock_count: u32,
+        nutrients_ptr: *const f32,
+        nutrient_count: u32,
+        effects_ptr: *const f32,
         effect_count: u32,
         world_size: f32,
         interpolation_factor: f32,
@@ -602,72 +541,63 @@ impl WebGpuRenderer {
             color_mode: self.color_mode,
             aspect,
             time,
-            biome_mode: self.biome_mode,
-            shock_famine: self.shock_famine,
+            habitat_mode: self.habitat_mode,
+            shock_dim: self.shock_dim,
             shock_mutagen: self.shock_mutagen,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 
-        self.num_instances = entity_count;
-        if entity_count > 0 {
-            let entity_data =
-                unsafe { std::slice::from_raw_parts(entities_ptr, (entity_count * 16) as usize) };
-            let instances: &[Instance] = bytemuck::cast_slice(entity_data);
-            if entity_count > self.instance_capacity {
-                let new_capacity = entity_count.next_power_of_two();
-                self.instance_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Instance Buffer"),
-                    size: new_capacity as u64 * std::mem::size_of::<Instance>() as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.instance_capacity = new_capacity;
-            }
-            self.queue
-                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
-        }
-
-        self.num_food = food_count;
-        if food_count > 0 {
-            if food_count > self.food_capacity {
-                let new_capacity = food_count.next_power_of_two();
-                self.food_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Food Buffer"),
-                    size: new_capacity as u64 * std::mem::size_of::<FoodInstance>() as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.food_capacity = new_capacity;
-            }
-            let food_data =
-                unsafe { std::slice::from_raw_parts(food_ptr, (food_count * 5) as usize) };
-            let food_instances: &[FoodInstance] = bytemuck::cast_slice(food_data);
-            self.queue
-                .write_buffer(&self.food_buffer, 0, bytemuck::cast_slice(food_instances));
-        }
-
-        self.num_effects = effect_count;
-        if effect_count > 0 {
-            if effect_count > self.effect_capacity {
-                let new_capacity = effect_count.next_power_of_two();
-                self.effect_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Effect Buffer"),
-                    size: new_capacity as u64 * std::mem::size_of::<EffectInstance>() as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.effect_capacity = new_capacity;
-            }
-            let effect_data =
-                unsafe { std::slice::from_raw_parts(effect_ptr, (effect_count * 8) as usize) };
-            let effect_instances: &[EffectInstance] = bytemuck::cast_slice(effect_data);
-            self.queue.write_buffer(
-                &self.effect_buffer,
-                0,
-                bytemuck::cast_slice(effect_instances),
-            );
-        }
+        upload_slice::<CellInstance>(
+            &self.device,
+            &self.queue,
+            &mut self.cell_buffer,
+            &mut self.cell_capacity,
+            "Cell Buffer",
+            cells_ptr,
+            cell_count,
+            16,
+        );
+        upload_slice::<BondInstance>(
+            &self.device,
+            &self.queue,
+            &mut self.bond_buffer,
+            &mut self.bond_capacity,
+            "Bond Buffer",
+            bonds_ptr,
+            bond_count,
+            8,
+        );
+        upload_slice::<RockInstance>(
+            &self.device,
+            &self.queue,
+            &mut self.rock_buffer,
+            &mut self.rock_capacity,
+            "Rock Buffer",
+            rocks_ptr,
+            rock_count,
+            4,
+        );
+        upload_slice::<NutrientInstance>(
+            &self.device,
+            &self.queue,
+            &mut self.nutrient_buffer,
+            &mut self.nutrient_capacity,
+            "Nutrient Buffer",
+            nutrients_ptr,
+            nutrient_count,
+            4,
+        );
+        upload_slice::<EffectInstance>(
+            &self.device,
+            &self.queue,
+            &mut self.effect_buffer,
+            &mut self.effect_capacity,
+            "Effect Buffer",
+            effects_ptr,
+            effect_count,
+            8,
+        );
 
         let output = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
@@ -681,12 +611,12 @@ impl WebGpuRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Render Encoder"),
+                label: Some("Evo Microscopy Encoder"),
             });
 
-        // Pass 1: Reproject & decay half-res world-space wake trails, then stamp soft wakes.
+        // Pass 1: World-reprojected half-res wake trails.
         self.postprocess.advance_trails(&mut encoder);
-        if self.num_instances > 0 {
+        if cell_count > 0 {
             let mut trail_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Wake Trail Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -705,14 +635,14 @@ impl WebGpuRenderer {
             });
             trail_pass.set_pipeline(&self.wake_pipeline);
             trail_pass.set_bind_group(0, &self.bind_group, &[]);
-            trail_pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-            trail_pass.draw(0..6, 0..self.num_instances);
+            trail_pass.set_vertex_buffer(0, self.cell_buffer.slice(..));
+            trail_pass.draw(0..6, 0..cell_count);
         }
 
-        // Pass 2: Freshly cleared full-res HDR scene (no body smearing, no food blowout!).
+        // Pass 2: Full-resolution HDR dark-field microscopy scene.
         {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Scene Pass"),
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Microscopy Scene Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: self.postprocess.scene_view(),
                     depth_slice: None,
@@ -728,49 +658,93 @@ impl WebGpuRenderer {
                 multiview_mask: None,
             });
 
-            // 1) World-space living seabed, caustics, current ribbons & biome gradient.
-            render_pass.set_pipeline(&self.backdrop_pipeline);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
-            render_pass.draw(0..3, 0..1);
+            // 1) Aquatic habitat backdrop (sunlight shafts, caustics, currents).
+            pass.set_pipeline(&self.backdrop_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.draw(0..3, 0..1);
 
-            // 2) Multi-depth parallax marine snow.
-            const MOTE_COUNT: u32 = 260;
-            render_pass.set_pipeline(&self.mote_pipeline);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
-            render_pass.draw(0..6, 0..MOTE_COUNT);
+            // 2) Parallax marine snow.
+            pass.set_pipeline(&self.mote_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.draw(0..6, 0..240);
 
-            // 3) Crisp FBM algae / hydrothermal vents / carrion wisps.
-            if self.num_food > 0 {
-                render_pass.set_pipeline(&self.food_pipeline);
-                render_pass.set_bind_group(0, &self.bind_group, &[]);
-                render_pass.set_vertex_buffer(0, self.food_buffer.slice(..));
-                render_pass.draw(0..6, 0..self.num_food);
+            // 3) Sculpted basalt reef obstacles.
+            if rock_count > 0 {
+                pass.set_pipeline(&self.rock_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.rock_buffer.slice(..));
+                pass.draw(0..6, 0..rock_count);
             }
 
-            // 4) Silky world-space wakes composited softly underneath organisms.
-            self.postprocess.draw_trails_into_scene(&mut render_pass);
-
-            // 5) Razor-sharp, continuous-morphology organisms on top.
-            if self.num_instances > 0 {
-                render_pass.set_pipeline(&self.render_pipeline);
-                render_pass.set_bind_group(0, &self.bind_group, &[]);
-                render_pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-                render_pass.draw(0..6, 0..self.num_instances);
+            // 4) Drifting organic nutrient particles.
+            if nutrient_count > 0 {
+                pass.set_pipeline(&self.nutrient_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.nutrient_buffer.slice(..));
+                pass.draw(0..6, 0..nutrient_count);
             }
 
-            // 6) Biological events: predation strikes, fission tethers, mutation glints, shocks.
-            if self.num_effects > 0 {
-                render_pass.set_pipeline(&self.effect_pipeline);
-                render_pass.set_bind_group(0, &self.bind_group, &[]);
-                render_pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
-                render_pass.draw(0..6, 0..self.num_effects);
+            // 5) Soft hue-preserving compressed fluid wakes.
+            self.postprocess.draw_trails_into_scene(&mut pass);
+
+            // 6) Translucent cytoplasmic membrane bridges connecting multi-cell bodies.
+            if bond_count > 0 {
+                pass.set_pipeline(&self.bond_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.bond_buffer.slice(..));
+                pass.draw(0..6, 0..bond_count);
+            }
+
+            // 7) High-res organ-specific cells (Core / Photo / Flagellum / Eye / Jaw / Armor).
+            if cell_count > 0 {
+                pass.set_pipeline(&self.cell_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.cell_buffer.slice(..));
+                pass.draw(0..6, 0..cell_count);
+            }
+
+            // 8) Biological events (bites, mitosis tethers, armor deflections, speciation bursts).
+            if effect_count > 0 {
+                pass.set_pipeline(&self.effect_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
+                pass.draw(0..6, 0..effect_count);
             }
         }
 
-        // Pass 3: 3-tier Karis/Jimenez/Gaussian bloom + AgX tonemap into swapchain.
+        // Pass 3: 3-tier multi-scale bloom + AgX Punchy filmic tonemap.
         self.postprocess.run(&mut encoder, &view);
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upload_slice<T: Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &mut wgpu::Buffer,
+    capacity: &mut u32,
+    label: &str,
+    ptr: *const f32,
+    count: u32,
+    floats_per_item: u32,
+) {
+    if count == 0 || ptr.is_null() {
+        return;
+    }
+    if count > *capacity {
+        let new_cap = count.next_power_of_two();
+        *buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: new_cap as u64 * std::mem::size_of::<T>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *capacity = new_cap;
+    }
+    let data = unsafe { std::slice::from_raw_parts(ptr, (count * floats_per_item) as usize) };
+    let typed: &[T] = bytemuck::cast_slice(data);
+    queue.write_buffer(buffer, 0, bytemuck::cast_slice(typed));
 }

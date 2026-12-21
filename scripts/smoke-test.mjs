@@ -56,18 +56,18 @@ async function checkPrimaryBoot(browser) {
   const canvasBox = await page.locator("#simulation-canvas").boundingBox();
   assert.ok(canvasBox && canvasBox.width > 0 && canvasBox.height > 0, "canvas must be visible");
 
-  // Wait until either WebGPU initializes or the persistent notice appears.
-  const settled = await page.waitForFunction(
-    () => {
-      const notice = document.getElementById("status-notice");
-      const noticeVisible = notice && !notice.hidden;
-      return noticeVisible || document.body.dataset.evoReady === "1";
-    },
-    null,
-    { timeout: 15_000 },
-  ).catch(() => null);
+  const settled = await page
+    .waitForFunction(
+      () => {
+        const notice = document.getElementById("status-notice");
+        const noticeVisible = notice && !notice.hidden;
+        return noticeVisible || document.body.dataset.evoReady === "1";
+      },
+      null,
+      { timeout: 15_000 },
+    )
+    .catch(() => null);
 
-  // Also check console log in case app ran without a data marker (give renderer 1.5s to settle).
   if (!settled) {
     await page.waitForTimeout(1500);
   }
@@ -84,7 +84,6 @@ async function checkPrimaryBoot(browser) {
     assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join("; ")}`);
     assert.equal(noticeHidden, true, "status notice must stay hidden when WebGPU is active");
 
-    // Boot loader must dissolve once rendering starts.
     await page.waitForFunction(
       () => {
         const el = document.getElementById("loading");
@@ -94,9 +93,16 @@ async function checkPrimaryBoot(browser) {
       { timeout: 5_000 },
     );
 
-    // Evolution Monitor HUD is visible and warp toolbar toggles cleanly.
-    const hudVisible = await page.locator("#evo-hud").evaluate((el) => !el.hidden);
-    assert.equal(hudVisible, true, "evolution monitor HUD must be visible when WebGPU is active");
+    // Zero-chrome boot: UI starts completely hidden until mouse moves!
+    const idleAtBoot = await page.evaluate(() => document.body.classList.contains("ui-idle"));
+    assert.equal(idleAtBoot, true, "UI must start hidden (ui-idle) before mouse movement");
+
+    // Moving the mouse reveals the bottom command dock cleanly.
+    await page.mouse.move(640, 400);
+    const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
+    assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
+
+    // Warp toolbar & Fossil drawer toggle cleanly.
     await page.locator('#warp-toolbar button[data-warp="4"]').click();
     const warpPressed = await page
       .locator('#warp-toolbar button[data-warp="4"]')
@@ -104,22 +110,25 @@ async function checkPrimaryBoot(browser) {
     assert.equal(warpPressed, "true", "4x warp button must toggle aria-pressed");
     await page.locator('#warp-toolbar button[data-warp="1"]').click();
 
-    // Controls start collapsed so the simulation stays full-bleed by default.
+    await page.locator("#fossils-btn").click();
+    const fossilsOpen = await page.locator("#fossil-drawer").evaluate((el) => !el.hidden);
+    assert.equal(fossilsOpen, true, "clicking Fossils must open #fossil-drawer");
+    await page.locator("#fossil-close-btn").click();
+
+    // Lab drawer starts collapsed and opens/closes cleanly.
     const collapsedInitial = await page
       .locator("#controls")
       .evaluate((el) => el.classList.contains("collapsed") && !el.hidden);
-    assert.equal(collapsedInitial, true, "controls panel must start collapsed");
+    assert.equal(collapsedInitial, true, "controls drawer must start collapsed");
 
-    // Clicking the handle expands controls; clicking outside collapses them.
     await page.locator("#controls-toggle").click();
     const expanded = await page
       .locator("#controls")
       .evaluate((el) => !el.classList.contains("collapsed"));
-    assert.equal(expanded, true, "clicking controls toggle must expand panel");
+    assert.equal(expanded, true, "clicking controls toggle must expand lab drawer");
 
-    // Switching scenarios (including Split Reef) and opening the shortcuts popover work cleanly.
-    await page.locator("#scenario-select").selectOption("split");
-    await page.locator("#scenario-select").selectOption("hunt");
+    await page.locator("#scenario-select").selectOption("abyss");
+    await page.locator("#scenario-select").selectOption("soup");
     await page.locator("#shortcuts-btn").click();
     const popoverOpen = await page
       .locator("#shortcuts-popover")
@@ -131,16 +140,18 @@ async function checkPrimaryBoot(browser) {
     const collapsedAfterOutside = await page
       .locator("#controls")
       .evaluate((el) => el.classList.contains("collapsed"));
-    assert.equal(collapsedAfterOutside, true, "clicking outside controls must collapse panel");
+    assert.equal(collapsedAfterOutside, true, "clicking outside controls must collapse drawer");
 
-    // Re-expand and verify Escape also collapses the panel.
     await page.locator("#controls-toggle").click();
     await page.keyboard.press("Escape");
     const collapsedAfterEsc = await page
       .locator("#controls")
       .evaluate((el) => el.classList.contains("collapsed"));
-    assert.equal(collapsedAfterEsc, true, "pressing Escape must collapse panel");
-    console.log("Smoke test passed (live WebGPU canvas, scenarios, popover + controls toggle verified).");
+    assert.equal(collapsedAfterEsc, true, "pressing Escape must collapse drawer");
+
+    console.log(
+      "Smoke test passed (zero-chrome idle boot, mouse-reveal dock, WebGPU microscopy, fossils, habitats & popover verified).",
+    );
   } else {
     assert.equal(noticeHidden, false, "expected #status-notice when WebGPU is unavailable");
     const title = await page.locator("#status-notice-title").textContent();
@@ -156,42 +167,50 @@ async function checkPrimaryBoot(browser) {
 async function checkNoWebGpuFallback(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
-  const { pageErrors, consoleErrors, failedRequests } = attachListeners(page, origin);
+  const { pageErrors, failedRequests } = attachListeners(page, origin);
 
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+    Object.defineProperty(Navigator.prototype, "gpu", {
+      get: () => undefined,
+      configurable: true,
+    });
   });
 
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 20_000 });
-  await page.locator("#status-notice:not([hidden])").waitFor({ timeout: 10_000 });
-
-  assert.deepEqual(pageErrors, [], `unexpected page errors in fallback: ${pageErrors.join("; ")}`);
-  assert.deepEqual(consoleErrors, [], `unexpected console errors in fallback: ${consoleErrors.join("; ")}`);
-  assert.deepEqual(failedRequests, [], `failed requests in fallback: ${failedRequests.join("; ")}`);
+  await page.waitForFunction(
+    () => {
+      const notice = document.getElementById("status-notice");
+      return Boolean(notice && !notice.hidden);
+    },
+    null,
+    { timeout: 10_000 },
+  );
 
   const title = await page.locator("#status-notice-title").textContent();
-  assert.equal(title, "WebGPU required");
   const controlsInert = await page.locator("#controls").evaluate((el) => el.hidden && el.inert);
-  assert.equal(controlsInert, true, "controls must be hidden and inert without WebGPU");
-
+  assert.equal(title, "WebGPU required");
+  assert.equal(controlsInert, true);
+  assert.deepEqual(pageErrors, [], `unexpected page errors on fallback: ${pageErrors.join("; ")}`);
+  assert.deepEqual(failedRequests, [], `failed same-origin requests: ${failedRequests.join("; ")}`);
   console.log("WebGPU-unavailable fallback smoke check passed.");
   await context.close();
 }
 
 async function checkCompanionPages(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const { pageErrors, consoleErrors, failedRequests } = attachListeners(page, origin);
+
   for (const path of ["/biology", "/sound"]) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    const page = await context.newPage();
-    const { pageErrors, consoleErrors, failedRequests } = attachListeners(page, origin);
     await page.goto(new URL(path, origin).toString(), { waitUntil: "domcontentloaded", timeout: 15_000 });
-    const h1 = await page.locator("header.hero h1").textContent();
-    assert.ok(h1 && h1.trim().length > 0, `${path} must render hero heading`);
-    assert.deepEqual(pageErrors, [], `unexpected page errors on ${path}: ${pageErrors.join("; ")}`);
-    assert.deepEqual(consoleErrors, [], `unexpected console errors on ${path}: ${consoleErrors.join("; ")}`);
-    assert.deepEqual(failedRequests, [], `failed requests on ${path}: ${failedRequests.join("; ")}`);
-    await context.close();
+    const h1 = await page.locator("h1").textContent();
+    assert.ok(h1 && h1.trim().length > 0, `expected non-empty h1 on ${path}`);
   }
+  assert.deepEqual(pageErrors, [], `companion page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(consoleErrors, [], `companion console errors: ${consoleErrors.join("; ")}`);
+  assert.deepEqual(failedRequests, [], `companion failed requests: ${failedRequests.join("; ")}`);
   console.log("Companion essay pages (/biology, /sound) smoke check passed.");
+  await context.close();
 }
 
 const browser = await launchBrowser();

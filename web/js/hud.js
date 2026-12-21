@@ -1,312 +1,467 @@
-// Live Evolution HUD: HiDPI Muller plot (clade streamgraph), trait-drift
-// sparklines, biome divergence readout, and interactive organism inspector.
+// Microscope Fossil Record, Muller Ribbon, and Live CTRNN Neural + Anatomy Inspector.
 
-function hueToCss(hue, sat = 82, light = 58, alpha = 1) {
-  if (hue < 0) return `rgba(148, 163, 198, ${alpha})`;
-  const deg = Math.round((((hue % 1) + 1) % 1) * 360);
-  return `hsla(${deg}, ${sat}%, ${light}%, ${alpha})`;
+const ORGAN_META = [
+  { key: "core", label: "Core", color: "#67d2eb" },
+  { key: "photo", label: "Photo", color: "#2bf08a" },
+  { key: "flagellum", label: "Flagella", color: "#42dcff" },
+  { key: "eye", label: "Eyes", color: "#ffd248" },
+  { key: "jaw", label: "Jaws", color: "#ff4e56" },
+  { key: "armor", label: "Armor", color: "#c2adf9" },
+];
+
+const INPUT_LABELS = ["Food", "Ahead", "Other", "Threat", "Rock", "Light", "Energy", "CPG"];
+const OUTPUT_LABELS = ["Drive", "Turn", "Burst"];
+
+function hueToCss(h, s = 82, l = 58, a = 1) {
+  const deg = (((h % 1) + 1) % 1) * 360;
+  return `hsla(${deg.toFixed(1)}, ${s}%, ${l}%, ${a})`;
 }
 
-function fmtPctDelta(pct) {
-  if (!Number.isFinite(pct)) return "0%";
-  const rounded = Math.round(pct);
-  return `${rounded >= 0 ? "+" : ""}${rounded}%`;
+/**
+ * Render a crisp vector cellular anatomy miniature of any expressed organism or
+ * preserved fossil onto a HiDPI 2D canvas.
+ */
+function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false } = {}) {
+  if (!canvas || !cells || cells.length === 0) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(48, Math.round(rect.width || canvas.width));
+  const h = Math.max(48, Math.round(rect.height || canvas.height));
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const bound = Math.max(bounding_radius || 14, 11);
+  const scale = (Math.min(w, h) * 0.36) / bound;
+
+  if (showAxes) {
+    ctx.strokeStyle = "rgba(154, 212, 240, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, 6);
+    ctx.lineTo(cx, h - 6);
+    ctx.moveTo(6, cy);
+    ctx.lineTo(w - 6, cy);
+    ctx.stroke();
+  }
+
+  // Rotate anterior (+x in organism frame) upward (-y on canvas) for clean textbook orientation!
+  const toCanvas = (lx, ly) => [cx + ly * scale, cy - lx * scale];
+
+  // 1. Cytoplasmic bridges
+  ctx.strokeStyle = hueToCss(hue, 72, 62, 0.58);
+  ctx.lineCap = "round";
+  for (const [pIdx, cIdx] of bonds || []) {
+    const a = cells[pIdx];
+    const b = cells[cIdx];
+    if (!a || !b) continue;
+    const [x0, y0] = toCanvas(a.lx, a.ly);
+    const [x1, y1] = toCanvas(b.lx, b.ly);
+    ctx.lineWidth = Math.max(2, Math.min(a.r, b.r) * scale * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+
+  // 2. Specialized cells
+  for (const c of cells) {
+    const [x, y] = toCanvas(c.lx, c.ly);
+    const r = Math.max(2.6, c.r * scale);
+    const meta = ORGAN_META[c.cell_type] || ORGAN_META[0];
+    // Outward organ direction in canvas coords (since +lx maps to -cy, angle rotates by -PI/2)
+    const dirX = Math.sin(c.angle || 0);
+    const dirY = -Math.cos(c.angle || 0);
+
+    // Flagellum undulating tail
+    if (c.cell_type === 2) {
+      ctx.strokeStyle = "#5ee7ff";
+      ctx.lineWidth = Math.max(1.3, r * 0.32);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      const midX = x + dirX * r * 1.4 - dirY * r * 0.45;
+      const midY = y + dirY * r * 1.4 + dirX * r * 0.45;
+      const tipX = x + dirX * r * 2.55;
+      const tipY = y + dirY * r * 2.55;
+      ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+      ctx.stroke();
+    }
+
+    // Jaw twin pincers
+    if (c.cell_type === 4) {
+      ctx.strokeStyle = "#ff6870";
+      ctx.lineWidth = Math.max(1.4, r * 0.30);
+      for (const s of [-1, 1]) {
+        const px = -dirY * s;
+        const py = dirX * s;
+        ctx.beginPath();
+        ctx.moveTo(x + px * r * 0.35, y + py * r * 0.35);
+        ctx.quadraticCurveTo(
+          x + dirX * r * 1.15 + px * r * 0.75,
+          y + dirY * r * 1.15 + py * r * 0.75,
+          x + dirX * r * 1.65 + px * r * 0.22,
+          y + dirY * r * 1.65 + py * r * 0.22
+        );
+        ctx.stroke();
+      }
+    }
+
+    // Cell body
+    ctx.beginPath();
+    if (c.cell_type === 5) {
+      // Hexagonal armor plate
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        const hx = x + Math.cos(a) * r * 1.08;
+        const hy = y + Math.sin(a) * r * 1.08;
+        if (k === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+    } else {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+
+    ctx.fillStyle = c.cell_type === 0 ? hueToCss(hue, 78, 56, 0.85) : meta.color;
+    ctx.globalAlpha = c.cell_type === 0 ? 0.92 : 0.78;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Inner nucleus or eye pupil
+    if (c.cell_type === 0) {
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.34, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.fill();
+    } else if (c.cell_type === 3) {
+      ctx.beginPath();
+      ctx.arc(x + dirX * r * 0.32, y + dirY * r * 0.32, r * 0.36, 0, Math.PI * 2);
+      ctx.fillStyle = "#080c16";
+      ctx.fill();
+    }
+  }
 }
 
-function dietRole(diet) {
-  if (diet < 0.36) return { label: "Grazer", cls: "role-herb" };
-  if (diet < 0.64) return { label: "Omnivore", cls: "role-omni" };
-  return { label: "Hunter", cls: "role-carn" };
+/**
+ * Draw the live firing 8→6→3 CTRNN + Braitenberg skip-connection neural network.
+ */
+function drawLiveBrain(canvas, brain) {
+  if (!canvas || !brain) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(120, Math.round(rect.width || canvas.width));
+  const h = Math.max(90, Math.round(rect.height || canvas.height));
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const inputs = brain.inputs || [];
+  const hidden = brain.hidden || [];
+  const outputs = brain.outputs || [];
+
+  const padY = 10;
+  const xCols = [44, w * 0.54, w - 38];
+  const layerPos = (count, col) => {
+    const out = [];
+    const span = h - padY * 2;
+    for (let i = 0; i < count; i++) {
+      const y = count === 1 ? h * 0.5 : padY + (i / (count - 1)) * span;
+      out.push([xCols[col], y]);
+    }
+    return out;
+  };
+
+  const pos = [
+    layerPos(inputs.length, 0),
+    layerPos(hidden.length, 1),
+    layerPos(outputs.length, 2),
+  ];
+  const acts = [inputs, hidden, outputs];
+
+  // 1. Synapses (green = excitatory +, coral = inhibitory -, brighter when presynaptic fires!)
+  for (const [fl, fi, tl, ti, weight] of brain.synapses || []) {
+    const p0 = pos[fl]?.[fi];
+    const p1 = pos[tl]?.[ti];
+    if (!p0 || !p1) continue;
+    const preAct = Math.abs(acts[fl]?.[fi] ?? 0);
+    const strength = Math.min(1, Math.abs(weight) / 2.2);
+    const alpha = 0.14 + strength * 0.34 + preAct * strength * 0.45;
+    ctx.strokeStyle =
+      weight >= 0
+        ? `rgba(86, 224, 200, ${alpha.toFixed(2)})`
+        : `rgba(255, 102, 114, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 0.65 + strength * 1.45;
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]);
+    if (fl === 0 && tl === 2) {
+      // Subtle curve for direct Braitenberg skip links so they don't hide behind hidden nodes
+      ctx.quadraticCurveTo(w * 0.56, (p0[1] + p1[1]) * 0.5 - 10, p1[0], p1[1]);
+    } else {
+      ctx.lineTo(p1[0], p1[1]);
+    }
+    ctx.stroke();
+  }
+
+  // 2. Neuron nodes + compact labels
+  ctx.font = '9px "JetBrains Mono", monospace';
+  ctx.textBaseline = "middle";
+  for (let l = 0; l < 3; l++) {
+    for (let i = 0; i < pos[l].length; i++) {
+      const [x, y] = pos[l][i];
+      const v = acts[l][i] ?? 0;
+      const mag = Math.min(1, Math.abs(v));
+      const r = l === 2 ? 4.2 : 3.3;
+
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle =
+        v >= 0
+          ? `rgba(98, 238, 214, ${(0.22 + mag * 0.78).toFixed(2)})`
+          : `rgba(255, 112, 122, ${(0.22 + mag * 0.78).toFixed(2)})`;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      if (l === 0) {
+        ctx.fillStyle = "rgba(206, 226, 244, 0.68)";
+        ctx.textAlign = "right";
+        ctx.fillText(INPUT_LABELS[i] || `S${i}`, x - 6, y);
+      } else if (l === 2) {
+        ctx.fillStyle = "rgba(206, 226, 244, 0.82)";
+        ctx.textAlign = "left";
+        ctx.fillText(OUTPUT_LABELS[i] || `M${i}`, x + 6, y);
+      }
+    }
+  }
 }
 
 export class EvolutionHud {
-  constructor({ onSelectClade, onClearInspect, onToggleFollow }) {
+  constructor({ onSelectClade, onClearInspection, onToggleFollow }) {
     this.onSelectClade = onSelectClade;
-    this.onClearInspect = onClearInspect;
+    this.onClearInspection = onClearInspection;
     this.onToggleFollow = onToggleFollow;
 
-    this.root = document.getElementById("evo-hud");
-    this.toggleBtn = document.getElementById("hud-collapse-btn");
+    this.dockGen = document.getElementById("hud-gen");
+    this.dockPop = document.getElementById("hud-pop");
+    this.dockCells = document.getElementById("hud-cells");
+
+    this.fossilDrawer = document.getElementById("fossil-drawer");
+    this.fossilSummary = document.getElementById("fossil-summary");
+    this.fossilStrip = document.getElementById("fossil-strip");
+    this.organPills = document.getElementById("organ-mix-pills");
     this.mullerCanvas = document.getElementById("muller-canvas");
-    this.traitCanvas = document.getElementById("trait-canvas");
+    this.mullerCaption = document.getElementById("muller-caption");
+    this.fossilsBtn = document.getElementById("fossils-btn");
+    this.dockStatusBtn = document.getElementById("dock-status-btn");
 
-    this.genEl = document.getElementById("hud-gen");
-    this.popEl = document.getElementById("hud-pop");
-    this.cladesEl = document.getElementById("hud-clades");
-    this.shockBadge = document.getElementById("hud-shock-badge");
-    this.traitLegendEl = document.getElementById("hud-trait-delta");
-    this.biomeDeltaEl = document.getElementById("hud-biome-delta");
-    this.mullerHintEl = document.getElementById("muller-hover-label");
-
-    // Organism inspector elements
     this.inspectorCard = document.getElementById("inspector-card");
     this.inspectSwatch = document.getElementById("inspect-swatch");
     this.inspectTitle = document.getElementById("inspect-title");
     this.inspectRole = document.getElementById("inspect-role");
-    this.inspectCladeMeta = document.getElementById("inspect-clade-meta");
-    this.inspectDrift = document.getElementById("inspect-drift");
+    this.inspectMeta = document.getElementById("inspect-meta");
+    this.inspectSynCount = document.getElementById("inspect-syn-count");
+    this.inspectOrgans = document.getElementById("inspect-organs");
+    this.inspectEnergy = document.getElementById("inspect-energy");
+    this.inspectAge = document.getElementById("inspect-age");
+    this.inspectOffspring = document.getElementById("inspect-offspring");
+    this.inspectKills = document.getElementById("inspect-kills");
     this.inspectFollowBtn = document.getElementById("inspect-follow-btn");
-    this.inspectCloseBtn = document.getElementById("inspect-close-btn");
-    this.inspectBars = {
-      speed: document.getElementById("bar-speed"),
-      size: document.getElementById("bar-size"),
-      sense: document.getElementById("bar-sense"),
-      diet: document.getElementById("bar-diet"),
-      armor: document.getElementById("bar-armor"),
-      invest: document.getElementById("bar-invest"),
-    };
-    this.inspectVals = {
-      speed: document.getElementById("val-speed"),
-      size: document.getElementById("val-size"),
-      sense: document.getElementById("val-sense"),
-      diet: document.getElementById("val-diet"),
-      armor: document.getElementById("val-armor"),
-      invest: document.getElementById("val-invest"),
-      energy: document.getElementById("inspect-energy"),
-      age: document.getElementById("inspect-age"),
-      offspring: document.getElementById("inspect-offspring"),
-      kills: document.getElementById("inspect-kills"),
-    };
+    this.anatomyCanvas = document.getElementById("anatomy-canvas");
+    this.brainCanvas = document.getElementById("brain-canvas");
 
-    this.collapsed = false;
-    this.history = null;
     this.highlightedClade = 0;
-    this.hoveredClade = null;
-    this.lastColumnBands = []; // [{ x, bands: [{ id, hue, y0, y1, share }] }]
+    this.lastColumnBands = [];
+    this.lastFossilSig = "";
+    this.lastAnatomyId = -1;
 
-    this.setupEvents();
+    this.bindEvents();
   }
 
-  setupEvents() {
-    if (this.toggleBtn && this.root) {
-      this.toggleBtn.addEventListener("click", () => this.setCollapsed(!this.collapsed));
-    }
+  bindEvents() {
+    const toggleDrawer = () => this.toggleFossils();
+    this.fossilsBtn?.addEventListener("click", toggleDrawer);
+    this.dockStatusBtn?.addEventListener("click", toggleDrawer);
+    document.getElementById("fossil-close-btn")?.addEventListener("click", () => this.setFossilsOpen(false));
 
-    if (this.inspectCloseBtn) {
-      this.inspectCloseBtn.addEventListener("click", () => this.onClearInspect?.());
-    }
+    document.getElementById("inspect-close-btn")?.addEventListener("click", () => {
+      this.onClearInspection?.();
+    });
+    this.inspectFollowBtn?.addEventListener("click", () => {
+      this.onToggleFollow?.();
+    });
 
-    if (this.inspectFollowBtn) {
-      this.inspectFollowBtn.addEventListener("click", () => this.onToggleFollow?.());
-    }
-
-    if (this.mullerCanvas) {
-      this.mullerCanvas.addEventListener("pointermove", (e) => {
-        const hit = this.hitTestMuller(e.clientX, e.clientY);
-        this.hoveredClade = hit;
-        if (this.mullerHintEl) {
-          if (hit && hit.id > 0) {
-            this.mullerHintEl.textContent = `Clade #${hit.id} · ${Math.round(hit.share * 100)}%`;
-            this.mullerCanvas.style.cursor = "pointer";
-          } else {
-            this.mullerHintEl.textContent = "Clades over time (click to highlight)";
-            this.mullerCanvas.style.cursor = "default";
-          }
-        }
-      });
-      this.mullerCanvas.addEventListener("pointerleave", () => {
-        this.hoveredClade = null;
-        if (this.mullerHintEl) {
-          this.mullerHintEl.textContent =
-            this.highlightedClade > 0
-              ? `Highlighting Clade #${this.highlightedClade} (click to clear)`
-              : "Clades over time (click to highlight)";
-        }
-      });
-      this.mullerCanvas.addEventListener("click", (e) => {
-        const hit = this.hitTestMuller(e.clientX, e.clientY);
-        if (hit && hit.id > 0) {
-          const next = this.highlightedClade === hit.id ? 0 : hit.id;
-          this.onSelectClade?.(next);
-        } else if (this.highlightedClade > 0) {
-          this.onSelectClade?.(0);
-        }
-      });
-    }
+    this.mullerCanvas?.addEventListener("click", (e) => {
+      const hit = this.hitTestMuller(e.clientX, e.clientY);
+      if (!hit || hit.id === 0) {
+        this.onSelectClade?.(0);
+      } else {
+        const next = hit.id === this.highlightedClade ? 0 : hit.id;
+        this.onSelectClade?.(next);
+      }
+    });
   }
 
-  setCollapsed(collapsed) {
-    this.collapsed = collapsed;
-    if (!this.root) return;
-    this.root.classList.toggle("hud-collapsed", collapsed);
-    if (this.toggleBtn) {
-      this.toggleBtn.setAttribute("aria-expanded", String(!collapsed));
-      this.toggleBtn.setAttribute(
-        "aria-label",
-        collapsed ? "Expand evolution monitor" : "Collapse evolution monitor"
-      );
-    }
+  isFossilsOpen() {
+    return Boolean(this.fossilDrawer && !this.fossilDrawer.hidden);
   }
 
-  toggle() {
-    this.setCollapsed(!this.collapsed);
+  isInspectorOpen() {
+    return Boolean(this.inspectorCard && !this.inspectorCard.hidden);
   }
 
-  setHiddenInert(hidden) {
-    if (this.root) {
-      this.root.hidden = hidden;
-      this.root.inert = hidden;
-    }
-    if (this.inspectorCard && hidden) {
-      this.inspectorCard.hidden = true;
-      this.inspectorCard.inert = true;
+  toggleFossils() {
+    this.setFossilsOpen(!this.isFossilsOpen());
+  }
+
+  setFossilsOpen(open) {
+    if (!this.fossilDrawer) return;
+    this.fossilDrawer.hidden = !open;
+    this.fossilsBtn?.setAttribute("aria-pressed", String(open));
+    this.dockStatusBtn?.setAttribute("aria-expanded", String(open));
+    if (open && this.lastPayload) {
+      this.renderFossilStrip(this.lastPayload);
+      this.drawMuller(this.lastPayload.snapshots || []);
     }
   }
 
   setFollowState(following) {
-    if (!this.inspectFollowBtn) return;
-    this.inspectFollowBtn.setAttribute("aria-pressed", String(Boolean(following)));
+    this.inspectFollowBtn?.setAttribute("aria-pressed", String(Boolean(following)));
   }
 
-  update({ history, highlightedClade, inspected, biomeMode, shocks }) {
-    this.history = history;
+  update({ payload, highlightedClade, inspected }) {
     this.highlightedClade = highlightedClade || 0;
+    this.lastPayload = payload;
 
-    if (history && history.snapshots && history.snapshots.length > 0) {
-      const latest = history.snapshots[history.snapshots.length - 1];
-      const base = history.baseline || { speed: 2.3, size: 1.15, sense: 68, diet: 0.3 };
+    const snaps = payload?.snapshots || [];
+    if (snaps.length > 0) {
+      const latest = snaps[snaps.length - 1];
+      if (this.dockGen) this.dockGen.textContent = `Gen ${latest.max_gen}`;
+      if (this.dockPop) this.dockPop.textContent = `${latest.pop}`;
+      if (this.dockCells) this.dockCells.textContent = `${latest.mean_cells.toFixed(1)} cells`;
 
-      if (this.genEl) this.genEl.textContent = `Gen ${latest.max_gen}`;
-      if (this.popEl) this.popEl.textContent = `${latest.pop}`;
-      if (this.cladesEl) {
-        const n = latest.active_clades;
-        this.cladesEl.textContent = `${n} ${n === 1 ? "clade" : "clades"}`;
-      }
-
-      if (this.shockBadge) {
-        const famineTicks = shocks ? shocks[0] : 0;
-        const mutagenTicks = shocks ? shocks[1] : 0;
-        if (famineTicks > 0) {
-          this.shockBadge.textContent = `Famine · ${Math.ceil(famineTicks / 30)}s`;
-          this.shockBadge.dataset.shock = "famine";
-          this.shockBadge.hidden = false;
-        } else if (mutagenTicks > 0) {
-          this.shockBadge.textContent = `Mutagen · ${Math.ceil(mutagenTicks / 30)}s`;
-          this.shockBadge.dataset.shock = "mutagen";
-          this.shockBadge.hidden = false;
-        } else {
-          this.shockBadge.hidden = true;
+      if (this.isFossilsOpen()) {
+        if (this.fossilSummary) {
+          const anc = payload.ancestor_alive > 0 ? ` · ${payload.ancestor_alive} Gen-0 alive` : "";
+          this.fossilSummary.textContent = `${latest.active_clades} clades · ${latest.mean_synapses.toFixed(0)} syn${anc}`;
         }
-      }
-
-      if (this.traitLegendEl) {
-        const spdDelta = base.speed > 0.01 ? ((latest.mean_speed - base.speed) / base.speed) * 100 : 0;
-        const szDelta = base.size > 0.01 ? ((latest.mean_size - base.size) / base.size) * 100 : 0;
-        const hunterPct = Math.round(((latest.carn_frac || 0) + (latest.omni_frac || 0)) * 100);
-        this.traitLegendEl.innerHTML =
-          `<span class="td-speed">Spd ${fmtPctDelta(spdDelta)}</span>` +
-          `<span class="td-size">Size ${fmtPctDelta(szDelta)}</span>` +
-          `<span class="td-diet">Hunters ${hunterPct}%</span>`;
-      }
-
-      if (this.biomeDeltaEl) {
-        if (biomeMode === 1 && latest.left_speed > 0.01 && latest.left_size > 0.01) {
-          const spdGap = ((latest.right_speed - latest.left_speed) / latest.left_speed) * 100;
-          const szGap = ((latest.right_size - latest.left_size) / latest.left_size) * 100;
-          this.biomeDeltaEl.textContent = `Abyss vs Lagoon: Spd ${fmtPctDelta(spdGap)} · Size ${fmtPctDelta(szGap)}`;
-          this.biomeDeltaEl.hidden = false;
-        } else {
-          this.biomeDeltaEl.hidden = true;
+        if (this.organPills) {
+          this.organPills.innerHTML =
+            `<span class="organ-dot"><i style="background:#2bf08a"></i>${Math.round(latest.photo_share * 100)}%</span>` +
+            `<span class="organ-dot"><i style="background:#42dcff"></i>${Math.round(latest.flagellum_share * 100)}%</span>` +
+            `<span class="organ-dot"><i style="background:#ffd248"></i>${Math.round(latest.eye_share * 100)}%</span>` +
+            `<span class="organ-dot"><i style="background:#ff4e56"></i>${Math.round(latest.jaw_share * 100)}%</span>` +
+            `<span class="organ-dot"><i style="background:#c2adf9"></i>${Math.round(latest.armor_share * 100)}%</span>`;
         }
-      }
-
-      if (!this.collapsed) {
-        this.drawMuller(history.snapshots);
-        this.drawTraitSparklines(history.snapshots, base);
+        this.renderFossilStrip(payload);
+        this.drawMuller(snaps);
       }
     }
 
-    if (this.mullerHintEl && !this.hoveredClade) {
-      this.mullerHintEl.textContent =
+    if (this.mullerCaption) {
+      this.mullerCaption.textContent =
         this.highlightedClade > 0
-          ? `Highlighting Clade #${this.highlightedClade} (click to clear)`
-          : "Clades over time (click to highlight)";
+          ? `Isolating Clade #${this.highlightedClade} · click to clear`
+          : "Lineages over time · click any band to isolate";
     }
 
     this.renderInspector(inspected);
   }
 
-  hitTestMuller(clientX, clientY) {
-    if (!this.mullerCanvas || this.lastColumnBands.length === 0) return null;
-    const rect = this.mullerCanvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-    if (x < 0 || x > rect.width || y < 0 || y > rect.height) return null;
+  renderFossilStrip(payload) {
+    if (!this.fossilStrip) return;
+    const items = [...(payload.fossils || [])];
+    const live = payload.current_dominant;
+    const sig =
+      items.map((f) => `${f.generation}:${f.clade_id}:${f.cell_count}`).join("|") +
+      "#" +
+      (live ? `${live.generation}:${live.clade_id}:${live.cell_count}` : "");
+    if (sig === this.lastFossilSig) return;
+    this.lastFossilSig = sig;
 
-    const cols = this.lastColumnBands;
-    const idx = Math.min(
-      cols.length - 1,
-      Math.max(0, Math.round((x / Math.max(rect.width, 1)) * (cols.length - 1)))
-    );
-    const col = cols[idx];
-    for (const band of col.bands) {
-      if (y >= band.y0 && y <= band.y1) return band;
+    this.fossilStrip.innerHTML = "";
+    const list = items.map((f, idx) => ({ ...f, isLive: false, label: idx === 0 ? "Gen 0" : `Gen ${f.generation}` }));
+    if (live && (list.length === 0 || list[list.length - 1].generation !== live.generation || list[list.length - 1].clade_id !== live.clade_id)) {
+      list.push({ ...live, isLive: true, label: `Now · G${live.generation}` });
     }
-    return null;
-  }
 
-  prepareCanvas(canvas) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(1, Math.round(rect.width || canvas.width));
-    const cssH = Math.max(1, Math.round(rect.height || canvas.height));
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
+    for (const f of list) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "fossil-card" + (f.isLive ? " is-live" : "");
+      card.title = `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id}`;
+      card.addEventListener("click", () => {
+        const next = f.clade_id === this.highlightedClade ? 0 : f.clade_id;
+        this.onSelectClade?.(next);
+      });
+
+      const cv = document.createElement("canvas");
+      cv.width = 58;
+      cv.height = 58;
+      const genEl = document.createElement("span");
+      genEl.className = "fossil-gen";
+      genEl.textContent = f.label;
+      const roleEl = document.createElement("span");
+      roleEl.className = "fossil-role";
+      roleEl.textContent = `${f.cell_count}c · ${f.role}`;
+
+      card.append(cv, genEl, roleEl);
+      this.fossilStrip.appendChild(card);
+      drawSpecimenAnatomy(cv, f);
     }
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, w: cssW, h: cssH };
   }
 
   drawMuller(snapshots) {
-    if (!this.mullerCanvas || snapshots.length === 0) return;
-    const { ctx, w, h } = this.prepareCanvas(this.mullerCanvas);
+    if (!this.mullerCanvas || snapshots.length < 2) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = this.mullerCanvas.getBoundingClientRect();
+    const w = Math.max(160, Math.round(rect.width || 520));
+    const h = Math.max(36, Math.round(rect.height || 44));
+    if (this.mullerCanvas.width !== Math.round(w * dpr) || this.mullerCanvas.height !== Math.round(h * dpr)) {
+      this.mullerCanvas.width = Math.round(w * dpr);
+      this.mullerCanvas.height = Math.round(h * dpr);
+    }
+    const ctx = this.mullerCanvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // Collect ordered clade IDs (ordered by first appearance so bands flow smoothly
-    // like a classic phylogenetic Muller plot without jittering vertically!).
     const cladeMeta = new Map();
     const cladeOrder = [];
-    for (const snap of snapshots) {
-      for (const c of snap.clades) {
+    for (const s of snapshots) {
+      for (const c of s.clades || []) {
         if (!cladeMeta.has(c.id)) {
-          cladeMeta.set(c.id, { hue: c.hue, parent: c.parent });
-          // Insert child clade right beside its parent band for authentic nested branching!
-          if (c.id !== 0 && c.parent > 0) {
-            const pIdx = cladeOrder.indexOf(c.parent);
-            if (pIdx >= 0) {
-              cladeOrder.splice(pIdx + 1, 0, c.id);
-              continue;
-            }
-          }
-          if (c.id === 0) {
-            cladeOrder.push(0);
-          } else {
-            const otherIdx = cladeOrder.indexOf(0);
-            if (otherIdx >= 0) cladeOrder.splice(otherIdx, 0, c.id);
-            else cladeOrder.push(c.id);
-          }
+          cladeMeta.set(c.id, { hue: c.hue });
+          cladeOrder.push(c.id);
         }
       }
     }
+    cladeOrder.sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
 
-    const n = snapshots.length;
-    const colCount = Math.max(n, 2);
+    const colCount = snapshots.length;
     const series = new Map();
     for (const id of cladeOrder) {
       series.set(id, { y0: new Float32Array(colCount), y1: new Float32Array(colCount) });
     }
-
     this.lastColumnBands = [];
-    for (let i = 0; i < colCount; i++) {
-      const snap = snapshots[Math.min(i, n - 1)];
-      const total = Math.max(snap.pop, 1);
-      const map = new Map();
-      for (const c of snap.clades) map.set(c.id, c.count);
 
+    for (let i = 0; i < colCount; i++) {
+      const snap = snapshots[i];
+      const total = Math.max(1, snap.pop);
+      const map = new Map();
+      for (const c of snap.clades || []) map.set(c.id, c.count);
       let cursor = 0;
       const bands = [];
       for (const id of cladeOrder) {
@@ -317,9 +472,7 @@ export class EvolutionHud {
         const s = series.get(id);
         s.y0[i] = y0;
         s.y1[i] = y1;
-        if (share > 0.004) {
-          bands.push({ id, hue: cladeMeta.get(id).hue, y0, y1, share });
-        }
+        if (share > 0.004) bands.push({ id, y0, y1 });
       }
       this.lastColumnBands.push({ bands });
     }
@@ -328,10 +481,9 @@ export class EvolutionHud {
     for (const id of cladeOrder) {
       const meta = cladeMeta.get(id);
       const s = series.get(id);
-      const isHighlight = this.highlightedClade > 0 && id === this.highlightedClade;
-      const isDimmed = this.highlightedClade > 0 && id !== this.highlightedClade;
-      const alpha = id === 0 ? 0.32 : isHighlight ? 0.96 : isDimmed ? 0.24 : 0.78;
-      const light = isHighlight ? 64 : 52;
+      const isHi = this.highlightedClade > 0 && id === this.highlightedClade;
+      const isDim = this.highlightedClade > 0 && id !== this.highlightedClade;
+      const alpha = id === 0 ? 0.28 : isHi ? 0.95 : isDim ? 0.20 : 0.78;
 
       ctx.beginPath();
       ctx.moveTo(xAt(0), s.y0[0]);
@@ -339,125 +491,101 @@ export class EvolutionHud {
       for (let i = colCount - 1; i >= 0; i--) ctx.lineTo(xAt(i), s.y1[i]);
       ctx.closePath();
 
-      ctx.fillStyle = hueToCss(meta.hue, 82, light, alpha);
+      ctx.fillStyle = hueToCss(meta.hue, 80, isHi ? 62 : 52, alpha);
       ctx.fill();
-
-      if (isHighlight) {
+      if (isHi) {
         ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-      } else if (id !== 0) {
-        ctx.strokeStyle = hueToCss(meta.hue, 90, 74, isDimmed ? 0.14 : 0.36);
-        ctx.lineWidth = 0.65;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
     }
   }
 
-  drawTraitSparklines(snapshots, base) {
-    if (!this.traitCanvas || snapshots.length < 2) return;
-    const { ctx, w, h } = this.prepareCanvas(this.traitCanvas);
-    ctx.clearRect(0, 0, w, h);
-
-    // Subtle Gen-0 reference midline.
-    ctx.strokeStyle = "rgba(199, 210, 254, 0.14)";
-    ctx.setLineDash([2, 3]);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, h * 0.5);
-    ctx.lineTo(w, h * 0.5);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const n = snapshots.length;
-    const padY = 4;
-    const spanY = h - padY * 2;
-    const drawCurve = (vals, color) => {
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const x = (i / (n - 1)) * w;
-        const y = padY + (1 - Math.max(0, Math.min(1, vals[i]))) * spanY;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
-      ctx.lineJoin = "round";
-      ctx.stroke();
-    };
-
-    // Normalise Speed & Size around Gen-0 baseline (0.5 = Gen 0, ±65% fills height);
-    // Diet directly shows 0..1 active hunter share (diet >= 0.36).
-    const speedVals = snapshots.map(
-      (s) => 0.5 + ((s.mean_speed - base.speed) / Math.max(base.speed * 0.75, 0.4)) * 0.45
+  hitTestMuller(clientX, clientY) {
+    if (!this.mullerCanvas || this.lastColumnBands.length === 0) return null;
+    const rect = this.mullerCanvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (x < 0 || x > rect.width || y < 0 || y > rect.height) return null;
+    const idx = Math.min(
+      this.lastColumnBands.length - 1,
+      Math.max(0, Math.round((x / Math.max(rect.width, 1)) * (this.lastColumnBands.length - 1)))
     );
-    const sizeVals = snapshots.map(
-      (s) => 0.5 + ((s.mean_size - base.size) / Math.max(base.size * 0.75, 0.3)) * 0.45
-    );
-    const dietVals = snapshots.map((s) => (s.carn_frac || 0) + (s.omni_frac || 0));
-
-    drawCurve(speedVals, "#56d4ff");
-    drawCurve(sizeVals, "#f7c96e");
-    drawCurve(dietVals, "#ff6b7a");
+    for (const b of this.lastColumnBands[idx].bands) {
+      if (y >= b.y0 && y <= b.y1) return b;
+    }
+    return null;
   }
 
-  renderInspector(data) {
+  renderInspector(spec) {
     if (!this.inspectorCard) return;
-    if (!data || !data.alive) {
+    if (!spec || !spec.alive) {
       this.inspectorCard.hidden = true;
+      this.lastAnatomyId = -1;
       return;
     }
     this.inspectorCard.hidden = false;
-    this.inspectorCard.inert = false;
 
-    const deg = Math.round((((data.hue % 1) + 1) % 1) * 360);
+    const cssCol = hueToCss(spec.hue, 84, 60);
     if (this.inspectSwatch) {
-      this.inspectSwatch.style.setProperty("--clade-hue", String(deg));
+      this.inspectSwatch.style.background = cssCol;
+      this.inspectSwatch.style.color = cssCol;
     }
     if (this.inspectTitle) {
-      this.inspectTitle.textContent = `Clade #${data.clade_id} · Gen ${data.generation}`;
+      this.inspectTitle.textContent = spec.is_ancestor
+        ? `Gen-0 Ancestor · Clade #${spec.clade_id}`
+        : `Clade #${spec.clade_id} · Gen ${spec.generation}`;
     }
     if (this.inspectRole) {
-      const role = dietRole(data.diet);
-      this.inspectRole.textContent = role.label;
-      this.inspectRole.className = `inspect-role ${role.cls}`;
+      this.inspectRole.textContent = spec.is_ancestor ? "Gen-0 Founder" : spec.role;
+      this.inspectRole.className =
+        "inspect-role" +
+        (spec.is_ancestor ? " is-ancestor" : spec.jaw_count > 0 ? " is-predator" : "");
     }
-    if (this.inspectCladeMeta) {
-      const sharePct = Math.max(1, Math.round(data.clade_share * 100));
-      const parentTxt = data.parent_clade > 0 ? ` · branched from #${data.parent_clade}` : " · founder";
-      this.inspectCladeMeta.textContent = `${data.clade_pop} living (${sharePct}%)${parentTxt}`;
+    if (this.inspectMeta) {
+      const share = Math.round(spec.clade_share * 100);
+      const branch = spec.parent_clade > 0 ? ` · from #${spec.parent_clade}` : "";
+      this.inspectMeta.textContent = `${spec.cell_count} cells · ${spec.clade_pop} alive (${share}%)${branch}`;
     }
-    if (this.inspectDrift) {
-      this.inspectDrift.textContent =
-        `vs Gen 0: Spd ${fmtPctDelta(data.speed_delta_pct)} · Size ${fmtPctDelta(data.size_delta_pct)} · Sense ${fmtPctDelta(data.sense_delta_pct)}`;
+    if (this.inspectSynCount) {
+      this.inspectSynCount.textContent = `${spec.brain?.active_synapses ?? 0} syn`;
     }
 
-    const setBar = (key, norm, text) => {
-      const bar = this.inspectBars[key];
-      const val = this.inspectVals[key];
-      if (bar) bar.style.setProperty("--pct", `${Math.round(Math.max(0, Math.min(1, norm)) * 100)}%`);
-      if (val) val.textContent = text;
-    };
+    // Re-draw magnified anatomy when organism changes
+    if (this.lastAnatomyId !== spec.id) {
+      this.lastAnatomyId = spec.id;
+      drawSpecimenAnatomy(this.anatomyCanvas, spec, { showAxes: true });
+    }
+    // Always update the live firing neural network diagram!
+    drawLiveBrain(this.brainCanvas, spec.brain);
 
-    setBar("speed", (data.speed - 0.25) / 6.25, data.speed.toFixed(1));
-    setBar("size", (data.size_factor - 0.25) / 2.95, `${data.size_factor.toFixed(2)}×`);
-    setBar("sense", (data.sense - 10) / 170, `${Math.round(data.sense)}`);
-    setBar("diet", data.diet, `${Math.round(data.diet * 100)}%`);
-    setBar("armor", data.armor, `${Math.round(data.armor * 100)}%`);
-    setBar("invest", (data.offspring_investment - 0.22) / 0.46, `${Math.round(data.offspring_investment * 100)}%`);
+    if (this.inspectOrgans) {
+      const counts = [
+        [1, spec.photo_count],
+        [2, spec.flagellum_count],
+        [3, spec.eye_count],
+        [4, spec.jaw_count],
+        [5, spec.armor_count],
+      ].filter(([, c]) => c > 0);
+      this.inspectOrgans.innerHTML = counts
+        .map(([idx, cnt]) => {
+          const m = ORGAN_META[idx];
+          return `<span class="organ-chip"><i style="background:${m.color}"></i>${cnt} ${m.label}</span>`;
+        })
+        .join("");
+    }
 
-    if (this.inspectVals.energy) {
-      const pct = data.energy_max > 0 ? Math.round((data.energy / data.energy_max) * 100) : 0;
-      this.inspectVals.energy.textContent = `${pct}%`;
+    if (this.inspectEnergy) {
+      this.inspectEnergy.textContent = `${Math.round((spec.energy / Math.max(1, spec.max_energy)) * 100)}%`;
     }
-    if (this.inspectVals.age) {
-      this.inspectVals.age.textContent = `${data.age}/${data.max_age}`;
+    if (this.inspectAge) {
+      this.inspectAge.textContent = `${spec.age}/${spec.max_age}`;
     }
-    if (this.inspectVals.offspring) {
-      this.inspectVals.offspring.textContent = String(data.offspring_count);
+    if (this.inspectOffspring) {
+      this.inspectOffspring.textContent = `${spec.offspring_count}`;
     }
-    if (this.inspectVals.kills) {
-      this.inspectVals.kills.textContent = String(data.kills);
+    if (this.inspectKills) {
+      this.inspectKills.textContent = `${spec.kills}`;
     }
   }
 }

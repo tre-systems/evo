@@ -17,10 +17,10 @@ assert.equal(home.headers.get("cross-origin-opener-policy"), "same-origin");
 assert.equal(home.headers.get("cross-origin-embedder-policy"), "require-corp");
 
 const biology = await check("/biology", 200);
-assert.match(await biology.text(), /How Evo[’']s Ecosystem Evolves/);
+assert.match(await biology.text(), /From Protocell to Reef/);
 
 const sound = await check("/sound", 200);
-assert.match(await sound.text(), /How Evo[’']s Soundscape Works/);
+assert.match(await sound.text(), /A Score That Evolves With Life/);
 
 const manifestRes = await check("/manifest.json", 200);
 const manifest = await manifestRes.json();
