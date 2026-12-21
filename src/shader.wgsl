@@ -748,23 +748,25 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         let base_bulb = smoothstep(0.92, 0.72, r);
         let base_rim = smoothstep(0.18, 0.0, abs(r - 0.80));
 
-        // Twin articulated pincers opening & snapping subtly with neural drive!
-        let snap = 0.08 * sin(uniforms.time * 7.0 + phase_drive * 6.28);
-        let px = p.x - 0.35;
+        // Twin articulated pincers: idle gentle breathing, snapping sharply shut on real bites!
+        let bite_clamp = clamp(phase_drive, 0.0, 1.0);
+        let idle_snap = 0.06 * sin(uniforms.time * 6.5 + neural * 4.0);
+        let clamp_close = bite_clamp * 0.42;
+        let px = p.x - 0.32;
         let py = abs(p.y);
-        let t_jaw = clamp(px / 1.45, 0.0, 1.0);
-        // Arch outward then hook sharply inward at the fang tip.
-        let arch = (0.58 - snap) * sin(t_jaw * 2.55) + 0.10 * (1.0 - t_jaw);
-        let fang_w = mix(0.24, 0.04, t_jaw);
-        let in_fang = step(0.0, px) * step(px, 1.50);
-        let fang = smoothstep(fang_w, fang_w * 0.25, abs(py - arch)) * in_fang;
+        let t_jaw = clamp(px / 1.50, 0.0, 1.0);
+        // Arch outward then hook sharply inward at the fang tips (closing tight on contact!).
+        let arch = max(0.06, (0.60 - idle_snap - clamp_close) * sin(t_jaw * 2.55) + 0.08 * (1.0 - t_jaw));
+        let fang_w = mix(0.24, 0.045, t_jaw);
+        let in_fang = step(0.0, px) * step(px, 1.54);
+        let fang = smoothstep(fang_w, fang_w * 0.22, abs(py - arch)) * in_fang;
 
         let crimson = mix(col, vec3<f32>(1.00, 0.28, 0.32), 0.65);
-        let tip_hot = mix(crimson, vec3<f32>(1.00, 0.84, 0.68), t_jaw * 0.75);
-        rgb = (crimson * 0.48 * base_bulb
+        let tip_hot = mix(crimson, vec3<f32>(1.00, 0.90, 0.74), t_jaw * 0.72 + bite_clamp * 0.35);
+        rgb = (crimson * (0.48 + bite_clamp * 0.35) * base_bulb
             + mix(crimson, white, 0.35) * base_rim * 0.82
-            + tip_hot * fang * 1.25) * lum;
-        alpha = clamp(max(base_bulb * 0.88, fang * 0.95), 0.0, 0.98);
+            + tip_hot * fang * (1.25 + bite_clamp * 0.55)) * lum;
+        alpha = clamp(max(base_bulb * 0.88, fang * 0.96), 0.0, 0.98);
     } else {
         // 5: ARMOR (Chitin Carapace) — iridescent faceted hexagonal shell plate!
         let q = abs(p);
@@ -788,11 +790,12 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Biological Event Effects (Bites, Nutrients, Shocks, Speciation, Fission, Armor)
+// 9. Organic Microscopic Events (Phagocytosis Siphon, Cytoplasmic Lysis Spray,
+//    Membrane Rupture, Chitin Deflection, Mitotic Fission, Speciation)
 // ---------------------------------------------------------------------------
 
 struct EffectInput {
-    @location(0) pos_aux: vec4<f32>, // x, y, aux_x (radius or x2), aux_y (y2)
+    @location(0) pos_aux: vec4<f32>, // x, y, aux_x (radius or x2), aux_y (angle or y2)
     @location(1) params: vec4<f32>,  // life, life_step, kind, hue
 }
 
@@ -802,6 +805,7 @@ struct EffectOut {
     @location(1) life: f32,
     @location(2) kind: f32,
     @location(3) hue: f32,
+    @location(4) seed_ang: f32,
 }
 
 @vertex
@@ -812,23 +816,31 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
     let life = clamp(inst.params.x + inst.params.y * uniforms.interpolation_factor, 0.0, 1.0);
     let kind = inst.params.z;
 
-    if (kind > 3.5 && kind < 4.5) {
-        // 4 = Mitotic division tether from (x, y) to (aux_x, aux_y)
+    let is_strand = (kind > 3.5 && kind < 4.5) || (kind > 5.5 && kind < 6.5);
+    if (is_strand) {
+        // 4 = Mitotic division tether | 6 = Cytoplasmic feeding siphon (prey -> predator jaw)
         let p0 = inst.pos_aux.xy;
         let p1 = inst.pos_aux.zw;
         let mid = (p0 + p1) * 0.5;
         let d = p1 - p0;
-        let len = max(length(d), 1.0);
+        let len = max(length(d), 4.0);
         let dir = d / len;
         let perp = vec2<f32>(-dir.y, dir.x);
-        let half_w = 5.5 * (1.0 - life * 0.45);
-        let wp = mid + dir * (q.x * len * 0.55) + perp * (q.y * half_w);
+        let half_w = select(5.5 * (1.0 - life * 0.45), 7.5 * (1.0 - life * 0.30), kind > 5.5);
+        let wp = mid + dir * (q.x * (len * 0.58 + 3.0)) + perp * (q.y * half_w);
         out.pos = vec4<f32>(world_to_screen(wp, ascale), 0.0, 1.0);
+        out.seed_ang = fract(p0.x * 0.037 + p0.y * 0.071);
     } else {
         let sc = world_to_screen(inst.pos_aux.xy, ascale);
-        let expand = 0.25 + 0.75 * pow(life, 0.55);
+        let expand = select(0.28 + 0.72 * pow(life, 0.55), 0.42 + 0.58 * pow(life, 0.45), kind < 0.5 || kind > 6.5);
         let sr = (inst.pos_aux.z * expand) / uniforms.world_size * 2.0 * uniforms.camera_zoom;
-        out.pos = vec4<f32>(sc + q * sr * ascale, 0.0, 1.0);
+        let ang = inst.pos_aux.w;
+        // Rotate directional spray & chitin deflection along the exact impact angle!
+        let ca = cos(ang);
+        let sa = sin(ang);
+        let rq = select(q, vec2<f32>(q.x * ca - q.y * sa, q.x * sa + q.y * ca), kind < 0.5 || (kind > 4.5 && kind < 5.5) || kind > 6.5);
+        out.pos = vec4<f32>(sc + rq * sr * ascale, 0.0, 1.0);
+        out.seed_ang = ang;
     }
     out.uv = q;
     out.life = life;
@@ -843,8 +855,8 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
     let fade = (1.0 - life) * (1.0 - life);
     let kind = in.kind;
 
+    // 4 = Mitotic division tether filament
     if (kind > 3.5 && kind < 4.5) {
-        // Mitotic tether filament
         let pinch = 0.35 + 0.65 * in.uv.x * in.uv.x;
         let d = abs(in.uv.y) / pinch;
         let strand = exp(-d * d * 8.0) * smoothstep(1.0, 0.72, abs(in.uv.x)) * fade;
@@ -852,35 +864,151 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col * strand * 0.95, strand);
     }
 
-    let r = length(in.uv);
+    // 6 = Phagocytosis / Cytoplasmic feeding siphon pulling luminous organelles from prey (-x) into jaw (+x)!
+    if (kind > 5.5 && kind < 6.5) {
+        let u = in.uv.x * 0.5 + 0.5; // 0 = prey cell, 1 = predator jaw
+        let wave = sin(u * 9.0 - life * 12.0 + in.seed_ang * 12.0) * 0.14 * sin(u * 3.14159);
+        let dy = abs(in.uv.y - wave);
+        let taper = 0.52 - 0.24 * u;
+        let env_x = smoothstep(0.0, 0.14, u) * smoothstep(1.0, 0.86, u);
+        let mucus = exp(-(dy * dy) / max(taper * taper * 0.55, 0.015)) * env_x * 0.55;
+
+        // Streaming luminous ingested vesicles travelling from prey (u=0) straight into jaw (u=1)!
+        var beads = 0.0;
+        for (var k = 0; k < 4; k++) {
+            let kf = f32(k);
+            let bu = fract(kf * 0.26 + life * 1.45 + in.seed_ang);
+            let b_wave = sin(bu * 9.0 - life * 12.0 + in.seed_ang * 12.0) * 0.14 * sin(bu * 3.14159);
+            let bd = length(vec2<f32>((u - bu) * 3.2, in.uv.y - b_wave));
+            beads += smoothstep(0.28, 0.04, bd) * smoothstep(0.0, 0.12, bu) * smoothstep(1.0, 0.85, bu);
+        }
+
+        let prey_col = hsv2rgb(in.hue, 0.80, 1.0);
+        let hot = mix(prey_col, vec3<f32>(1.00, 0.95, 0.85), 0.60);
+        let rgb = (prey_col * mucus + hot * beads * 1.15) * fade;
+        let a = clamp((mucus + beads) * fade, 0.0, 0.95);
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(rgb, a);
+    }
+
+    let p = in.uv;
+    let r = length(p);
     if (r >= 1.0) {
         discard;
     }
 
-    if (kind > 4.5) {
-        // 5 = Armor deflection iridescent shield pulse
-        let ring = smoothstep(0.18, 0.0, abs(r - 0.78)) * fade;
-        let col = vec3<f32>(0.76, 0.84, 1.00);
-        return vec4<f32>(col * ring * 1.1, ring);
-    }
-    if (kind > 2.5) {
-        // 3 = Speciation / structural breakthrough starburst
-        let ang = atan2(in.uv.y, in.uv.x);
-        let rays = pow(abs(cos(ang * 4.0 + life * 2.0)), 6.0) * exp(-r * 3.0);
-        let ring = smoothstep(0.11, 0.0, abs(r - 0.82)) * 0.9;
-        let col = mix(hsv2rgb(in.hue, 0.82, 1.0), vec3<f32>(1.0, 0.97, 0.88), 0.45);
-        let a = (rays * 0.95 + ring) * fade;
-        return vec4<f32>(col * a * 1.25, a);
+    // 0 = Organic cytoplasmic puncture micro-spray (ruptured vesicles + translucent mist, NO radar ring!)
+    if (kind < 0.5) {
+        let prey_col = hsv2rgb(in.hue, 0.78, 1.0);
+        let shear_col = mix(prey_col, vec3<f32>(1.00, 0.42, 0.44), 0.38);
+        let bright = mix(prey_col, vec3<f32>(1.00, 0.96, 0.90), 0.58);
+
+        // Soft irregular mist cloud right at the puncture site
+        let n = fbm2(p * 3.5 + vec2<f32>(in.seed_ang * 3.1 + life * 1.4, -life * 1.1));
+        let mist = exp(-r * r * 5.2) * (0.35 + 0.65 * n) * (1.0 - life) * 0.48;
+
+        // 8 distinct microscopic cytoplasmic vesicles scattering outward in an organic fan
+        var droplets = 0.0;
+        var cores = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let fi = f32(i);
+            let h1 = hash21(vec2<f32>(fi * 3.17 + in.seed_ang, 11.7));
+            let h2 = hash21(vec2<f32>(fi * 5.41 + in.seed_ang, 29.3));
+            // Mostly spray laterally & away from the jaw bite axis
+            let ang = (h1 - 0.5) * 4.4 + (fi - 3.5) * 0.42;
+            let dist = (0.12 + (0.35 + 0.52 * h2) * pow(life, 0.62));
+            let center = vec2<f32>(cos(ang), sin(ang)) * dist;
+            let vr = mix(0.11, 0.045, life) * (0.72 + 0.55 * h2);
+            let d = length(p - center);
+            droplets += smoothstep(vr * 1.45, vr * 0.25, d) * (0.65 + 0.35 * h1);
+            cores += smoothstep(vr * 0.65, 0.0, d);
+        }
+
+        let a = clamp((mist + droplets * 0.95) * fade, 0.0, 0.95);
+        if (a < 0.004) {
+            discard;
+        }
+        let rgb = (shear_col * mist + prey_col * droplets * 0.85 + bright * cores * 0.90) * fade;
+        return vec4<f32>(rgb, a);
     }
 
-    let ring_w = select(0.14, 0.07, kind > 1.5);
-    let ring = smoothstep(ring_w, 0.0, abs(r - 0.84)) * fade;
-    var col = vec3<f32>(1.00, 0.36, 0.34); // 0 = jaw bite spark
-    if (kind > 1.5) {
-        col = hsv2rgb(in.hue, 0.75, 1.0);  // 2 = selection shockwave
-    } else if (kind > 0.5) {
-        col = vec3<f32>(0.26, 0.94, 0.68); // 1 = nutrient bloom ripple
+    // 7 = Full cellular lysis & membrane rupture when a creature is killed/eaten!
+    if (kind > 6.5) {
+        let prey_col = hsv2rgb(in.hue, 0.82, 1.0);
+        let hot = mix(prey_col, vec3<f32>(1.00, 0.97, 0.90), 0.62);
+        let ang = atan2(p.y, p.x);
+
+        // Tearing, dissolving outer membrane wisps (broken by angular noise — NOT a solid circle!)
+        let tear = fbm2(vec2<f32>(cos(ang) * 2.4 + in.seed_ang, sin(ang) * 2.4 + life * 1.6));
+        let mem_r = 0.22 + 0.62 * pow(life, 0.55) + (tear - 0.5) * 0.26;
+        let gap = smoothstep(0.42, 0.64, tear); // tears open into drifting fragments
+        let wisp = smoothstep(0.14, 0.0, abs(r - mem_r)) * gap * (1.0 - life) * 0.72;
+
+        // Soft dispersing cytoplasmic cloud
+        let cloud_n = fbm2(p * 3.8 + vec2<f32>(in.seed_ang * 2.3, life * 1.8));
+        let cloud = exp(-r * r * 3.6) * cloud_n * fade * 0.55;
+
+        // 12 tumbling released organelle granules dispersing into the water
+        var granules = 0.0;
+        var glints = 0.0;
+        for (var i = 0; i < 12; i++) {
+            let fi = f32(i);
+            let h1 = hash21(vec2<f32>(fi * 2.31 + in.seed_ang, 7.1));
+            let h2 = hash21(vec2<f32>(fi * 4.73 + in.seed_ang, 19.9));
+            let g_ang = fi * 0.5236 + (h1 - 0.5) * 0.45;
+            let g_dist = 0.08 + (0.28 + 0.62 * h2) * pow(life, 0.58);
+            let c = vec2<f32>(cos(g_ang), sin(g_ang)) * g_dist;
+            let gr = mix(0.095, 0.038, life) * (0.65 + 0.65 * h1);
+            let d = length(p - c);
+            granules += smoothstep(gr * 1.4, gr * 0.2, d);
+            glints += smoothstep(gr * 0.55, 0.0, d);
+        }
+
+        let rgb = (prey_col * (cloud + wisp * 0.9 + granules * 0.85) + hot * glints * 0.95) * fade;
+        let a = clamp((cloud + wisp + granules * 0.88) * fade, 0.0, 0.96);
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(rgb, a);
     }
-    let burst = select(0.0, exp(-r * r * 10.0) * fade * 0.65, kind < 0.5);
-    return vec4<f32>(col * (ring * 1.15 + burst), clamp(ring + burst, 0.0, 1.0));
+
+    // 5 = Chitin armor crystalline deflection crescent + tiny glint flecks
+    if (kind > 4.5) {
+        let arc_mask = smoothstep(-0.15, 0.55, p.x / max(r, 0.001));
+        let crescent = smoothstep(0.14, 0.0, abs(r - (0.35 + 0.45 * life))) * arc_mask;
+        var flecks = 0.0;
+        for (var i = 0; i < 4; i++) {
+            let fi = f32(i);
+            let fa = (fi - 1.5) * 0.55;
+            let fc = vec2<f32>(cos(fa), sin(fa)) * (0.28 + 0.58 * life);
+            flecks += smoothstep(0.09, 0.015, length(p - fc));
+        }
+        let col = vec3<f32>(0.80, 0.86, 1.00);
+        let a = (crescent * 0.85 + flecks * 0.90) * fade;
+        return vec4<f32>(col * a * 1.15, clamp(a, 0.0, 0.95));
+    }
+
+    // 3 = Speciation / structural breakthrough soft cellular bloom
+    if (kind > 2.5) {
+        let ang = atan2(p.y, p.x);
+        let rays = pow(abs(cos(ang * 4.0 + life * 1.8)), 5.0) * exp(-r * 3.2);
+        let halo = exp(-pow((r - 0.55 * life) * 5.0, 2.0)) * 0.45;
+        let col = mix(hsv2rgb(in.hue, 0.82, 1.0), vec3<f32>(1.0, 0.97, 0.88), 0.45);
+        let a = (rays * 0.85 + halo) * fade;
+        return vec4<f32>(col * a * 1.15, clamp(a, 0.0, 0.92));
+    }
+
+    // 1 = Nutrient dispersal plume | 2 = Ecological selection wave
+    if (kind > 1.5) {
+        let ring = smoothstep(0.08, 0.0, abs(r - 0.86)) * fade * 0.65;
+        let col = hsv2rgb(in.hue, 0.72, 1.0);
+        return vec4<f32>(col * ring, ring);
+    }
+
+    let n = fbm2(p * 4.2 + vec2<f32>(life * 1.5, -life * 1.2));
+    let plume = exp(-r * r * 3.4) * (0.4 + 0.6 * n) * fade * 0.72;
+    let col = vec3<f32>(0.24, 0.94, 0.68);
+    return vec4<f32>(col * plume, clamp(plume, 0.0, 0.85));
 }

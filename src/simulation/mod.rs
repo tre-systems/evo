@@ -85,12 +85,14 @@ pub struct RenderNutrient {
 
 /// Packed transient effect tuple:
 /// `(x, y, aux_x, aux_y, life, life_step, kind, hue)`.
-/// - `kind = 0.0`: jaw bite spark / ripple
-/// - `kind = 1.0`: nutrient / photosynthesis pulse ring
-/// - `kind = 2.0`: selection shockwave
-/// - `kind = 3.0`: speciation / structural breakthrough starburst
-/// - `kind = 4.0`: mitotic division tether
-/// - `kind = 5.0`: armor deflection shimmer
+/// - `kind = 0.0`: cytoplasmic puncture micro-spray (vesicles + dispersing mist, `aux_x` = radius, `aux_y` = impact angle)
+/// - `kind = 1.0`: organic nutrient dispersal plume
+/// - `kind = 2.0`: ecological selection wave
+/// - `kind = 3.0`: speciation / structural breakthrough radiance
+/// - `kind = 4.0`: mitotic division tether from `(x, y)` to `(aux_x, aux_y)`
+/// - `kind = 5.0`: chitin armor crystalline deflection crescent (`aux_x` = radius, `aux_y` = contact angle)
+/// - `kind = 6.0`: cytoplasmic feeding siphon strand pulled from prey `(x, y)` into predator jaw `(aux_x, aux_y)`
+/// - `kind = 7.0`: full cellular lysis & membrane rupture burst on kill (`aux_x` = radius, `aux_y` = seed angle)
 pub type EffectRenderTuple = (f32, f32, f32, f32, f32, f32, f32, f32);
 
 #[derive(Clone)]
@@ -164,6 +166,10 @@ pub struct Organism {
     pub repro_cooldown: u32,
     pub offspring_count: u16,
     pub kills: u16,
+    /// Decaying mandible-snap & digestion glow timer (`0..1`) triggered on jaw strike.
+    pub bite_flash: f32,
+    /// Decaying cellular trauma shudder (`0..1`) triggered when bitten.
+    pub hurt_flash: f32,
     pub genome: Genome,
     pub body: ExpressedBody,
     pub brain: BrainState,
@@ -214,6 +220,8 @@ impl Organism {
             repro_cooldown: 36,
             offspring_count: 0,
             kills: 0,
+            bite_flash: 0.0,
+            hurt_flash: 0.0,
             genome,
             body,
             brain: BrainState::new_with_phase(phase),
@@ -525,6 +533,8 @@ impl Simulation {
             if org.repro_cooldown > 0 {
                 org.repro_cooldown -= 1;
             }
+            org.bite_flash *= 0.84;
+            org.hurt_flash *= 0.82;
 
             let inv_mass = 1.0 / org.body.total_mass.max(0.5);
             let inv_inertia = 1.0 / org.body.inertia.max(12.0);
@@ -683,8 +693,18 @@ impl Simulation {
         }
 
         // 5. Cell-to-cell physical collisions & Jaw-vs-Armor predation!
+        struct BiteEvent {
+            attacker: usize,
+            victim: usize,
+            dmg: f32,
+            jx: f32,
+            jy: f32,
+            px: f32,
+            py: f32,
+            blocked: bool,
+        }
         let n = self.organisms.len();
-        let mut bite_events: Vec<(usize, usize, f32, f32, f32, bool)> = Vec::new();
+        let mut bite_events: Vec<BiteEvent> = Vec::new();
         for i in 0..n {
             for j in (i + 1)..n {
                 let dx_o = self.organisms[j].x - self.organisms[i].x;
@@ -733,15 +753,22 @@ impl Simulation {
                             hit_count += 1;
 
                             if !same_clade {
-                                let mx = (ax + bx) * 0.5;
-                                let my = (ay + by) * 0.5;
                                 // Organism i bites organism j with a Jaw cell!
                                 if ta == CellType::Jaw {
                                     let blocked = tb == CellType::Armor;
                                     let base =
                                         (9.5 + ar * 1.45 + rel_spd * 2.6) * self.config.predation;
                                     let dmg = if blocked { base * 0.18 } else { base };
-                                    bite_events.push((i, j, dmg, mx, my, blocked));
+                                    bite_events.push(BiteEvent {
+                                        attacker: i,
+                                        victim: j,
+                                        dmg,
+                                        jx: ax,
+                                        jy: ay,
+                                        px: bx,
+                                        py: by,
+                                        blocked,
+                                    });
                                 }
                                 // Organism j bites organism i with a Jaw cell!
                                 if tb == CellType::Jaw {
@@ -749,7 +776,16 @@ impl Simulation {
                                     let base =
                                         (9.5 + br * 1.45 + rel_spd * 2.6) * self.config.predation;
                                     let dmg = if blocked { base * 0.18 } else { base };
-                                    bite_events.push((j, i, dmg, mx, my, blocked));
+                                    bite_events.push(BiteEvent {
+                                        attacker: j,
+                                        victim: i,
+                                        dmg,
+                                        jx: bx,
+                                        jy: by,
+                                        px: ax,
+                                        py: ay,
+                                        blocked,
+                                    });
                                 }
                             }
                         }
@@ -772,8 +808,18 @@ impl Simulation {
             }
         }
 
-        // Apply bite damage & energy transfer cleanly.
-        for (attacker, victim, dmg, mx, my, blocked) in bite_events {
+        // Apply bite damage, physical recoil, cytoplasmic feeding siphon, and cellular lysis!
+        for BiteEvent {
+            attacker,
+            victim,
+            dmg,
+            jx,
+            jy,
+            px,
+            py,
+            blocked,
+        } in bite_events
+        {
             if self.organisms[attacker].energy <= 0.0 || self.organisms[victim].energy <= 0.0 {
                 continue;
             }
@@ -781,16 +827,42 @@ impl Simulation {
             self.organisms[victim].energy -= stolen;
             self.organisms[attacker].energy = (self.organisms[attacker].energy + stolen * 0.78)
                 .min(self.organisms[attacker].body.max_energy);
-            if self.organisms[victim].energy <= 0.0 {
+            self.organisms[attacker].bite_flash = 1.0;
+
+            let mx = (jx + px) * 0.5;
+            let my = (jy + py) * 0.5;
+            let impact_ang = (py - jy).atan2(px - jx);
+            let victim_hue = self.organisms[victim].genome.hue;
+            let killed = self.organisms[victim].energy <= 0.0;
+
+            if killed {
                 self.organisms[attacker].kills = self.organisms[attacker].kills.saturating_add(1);
+                let lysis_r =
+                    (self.organisms[victim].body.bounding_radius * 2.15).clamp(24.0, 64.0);
+                let vx = self.organisms[victim].x;
+                let vy = self.organisms[victim].y;
+                self.add_effect(vx, vy, lysis_r, impact_ang, 36, 7.0, victim_hue);
+            } else if !blocked {
+                self.organisms[victim].hurt_flash = 1.0;
+                // Subtle physical bite pull / shudder impulse
+                let nx = impact_ang.cos();
+                let ny = impact_ang.sin();
+                self.organisms[attacker].vx += nx * 0.22;
+                self.organisms[attacker].vy += ny * 0.22;
+                self.organisms[victim].vx += nx * 0.35;
+                self.organisms[victim].vy += ny * 0.35;
             }
+
             self.recent_bites += 1;
             self.recent_event_pan = (mx / half).clamp(-1.0, 1.0);
-            let hue = self.organisms[attacker].genome.hue;
             if blocked {
-                self.add_effect(mx, my, 18.0, 0.0, 16, 5.0, 0.72);
+                // Tight directional chitin deflection crescent + crystalline flecks
+                self.add_effect(mx, my, 15.0, impact_ang, 14, 5.0, 0.72);
             } else {
-                self.add_effect(mx, my, 24.0, 0.0, 18, 0.0, hue);
+                // 1) Organic ruptured cytoplasmic vesicle spray from puncture point
+                self.add_effect(mx, my, 20.0, impact_ang, 22, 0.0, victim_hue);
+                // 2) Translucent feeding siphon pulling luminescent cytoplasm from prey into jaw!
+                self.add_effect(px, py, jx, jy, 18, 6.0, victim_hue);
             }
         }
 
@@ -1355,9 +1427,18 @@ impl Simulation {
             for (ci, c) in org.body.cells.iter().enumerate() {
                 let (wx, wy, rad, wa) = org.world_cells[ci];
                 let (px, py) = org.prev_world_cells[ci];
-                // Pack CPG phase & flagellar drive smoothly for undulating tail animation.
+                // Pack organ animation parameter cleanly:
+                // - Flagellum: CPG wave phase + motor drive
+                // - Jaw: live bite-snap clamp (0..1) so pincers physically snap shut on strikes!
+                // - Core: digestive flush when just fed + hurt shudder when bitten
                 let wave_phase = org.brain.cpg_phase + c.phase;
-                let phase_drive = (wave_phase.sin() * 0.5 + 0.5) * 0.6 + drive * 0.4;
+                let phase_drive = match c.cell_type {
+                    CellType::Jaw => org.bite_flash.clamp(0.0, 1.0),
+                    CellType::Core => (wave_phase.sin() * 0.5 + 0.5) * 0.5 + org.bite_flash * 0.5,
+                    _ => (wave_phase.sin() * 0.5 + 0.5) * 0.6 + drive * 0.4,
+                };
+                let cell_health =
+                    (health + org.bite_flash * 0.25 - org.hurt_flash * 0.35).clamp(0.08, 1.25);
                 let cell_highlight = if ci == 0 {
                     highlight
                 } else if highlight > 0.75 {
@@ -1376,7 +1457,7 @@ impl Simulation {
                     b,
                     cell_type: c.cell_type.as_f32(),
                     world_angle: wa,
-                    health,
+                    health: cell_health,
                     neural_activity: neural_act,
                     phase_drive,
                     birth_progress,
