@@ -469,6 +469,23 @@
                     <p class="hint-micro">Double-click any slider to reset to its habitat default.</p>
                   </div>
                 </details>
+
+                <details class="group">
+                  <summary>
+                    <span>Snapshots</span>
+                    <svg class="summary-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </summary>
+                  <div class="details-inner snapshot-panel">
+                    <div class="snapshot-actions">
+                      <button id="snapshot-save-btn" type="button" class="btn" title="Bookmark the exact current population to this browser">Bookmark</button>
+                      <button id="snapshot-export-btn" type="button" class="btn" title="Download a lossless JSON snapshot file">Export</button>
+                      <button id="snapshot-import-btn" type="button" class="btn" title="Restore a saved JSON snapshot file">Import</button>
+                      <input id="snapshot-import-input" type="file" accept=".json,application/json" hidden />
+                    </div>
+                    <div id="snapshot-list" class="snapshot-list" role="list" aria-label="Saved simulation bookmarks"></div>
+                    <p id="snapshot-empty" class="hint-micro">Bookmark evolved populations locally or export JSON snapshots to resume bit-for-bit.</p>
+                  </div>
+                </details>
               </div>
             </div>
 

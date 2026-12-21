@@ -722,6 +722,7 @@ class EvoApp {
 
     document.getElementById("share-seed-btn")?.addEventListener("click", () => this.shareSeed());
     document.getElementById("save-poster-btn")?.addEventListener("click", () => this.savePoster());
+    this.setupSnapshots();
     this.setupWakeLock();
     this.setupCanvasInteraction(isPanelOpen, setPanelOpen);
 
@@ -1102,6 +1103,248 @@ class EvoApp {
     this.clearingInspection = false;
     this.renderer?.set_focus_active?.(false);
     this.refreshHud(true);
+  }
+
+  setupSnapshots() {
+    this.snapshotIndexKey = "evo:snapshots:v1";
+    this.snapshotPrefix = "evo:snapshot:v1:";
+    this.maxSnapshots = 8;
+    document.getElementById("snapshot-save-btn")?.addEventListener("click", () => this.saveBookmark());
+    document.getElementById("snapshot-export-btn")?.addEventListener("click", () => this.exportSnapshotFile());
+    const importInput = document.getElementById("snapshot-import-input");
+    document.getElementById("snapshot-import-btn")?.addEventListener("click", () => {
+      importInput?.click();
+    });
+    importInput?.addEventListener("change", async () => {
+      const file = importInput.files?.[0];
+      importInput.value = "";
+      if (!file) return;
+      if (file.size > 8 * 1024 * 1024) {
+        this.showToast("Snapshot exceeds 8 MB limit");
+        return;
+      }
+      try {
+        const text = await file.text();
+        this.restoreSnapshotJson(text, file.name.replace(/\.json$/i, ""));
+      } catch (err) {
+        this.showToast(`Import failed: ${err?.message || err}`);
+      }
+    });
+    this.renderSnapshotList();
+  }
+
+  readSnapshotIndex() {
+    try {
+      const raw = localStorage.getItem(this.snapshotIndexKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  writeSnapshotIndex(list) {
+    localStorage.setItem(this.snapshotIndexKey, JSON.stringify(list));
+  }
+
+  saveBookmark() {
+    if (!this.simulation) return;
+    let json = "";
+    try {
+      json = this.simulation.export_snapshot_json();
+    } catch (err) {
+      this.showToast(`Snapshot failed: ${err}`);
+      return;
+    }
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const habNames = ["Tidal Pool", "Abyssal", "Open Pelagic", "Soup"];
+    const habName = habNames[this.habitatMode] || "Habitat";
+    const gen = this.simulation.get_max_generation();
+    const pop = this.simulation.get_organism_count();
+    const entry = {
+      id,
+      name: `${habName} · G${gen}`,
+      sub: `${pop} orgs · seed ${this.seed}`,
+      savedAt: Date.now(),
+      bytes: json.length,
+    };
+    const list = this.readSnapshotIndex();
+    try {
+      localStorage.setItem(this.snapshotPrefix + id, json);
+      list.unshift(entry);
+      while (list.length > this.maxSnapshots) {
+        const dropped = list.pop();
+        if (dropped?.id) localStorage.removeItem(this.snapshotPrefix + dropped.id);
+      }
+      this.writeSnapshotIndex(list);
+      this.renderSnapshotList();
+      this.showToast(`Bookmarked ${entry.name}`);
+    } catch {
+      try {
+        localStorage.removeItem(this.snapshotPrefix + id);
+      } catch {}
+      this.showToast("Storage full — export JSON or delete a bookmark");
+    }
+  }
+
+  exportSnapshotFile() {
+    if (!this.simulation) return;
+    try {
+      const json = this.simulation.export_snapshot_json();
+      const habKeys = ["tidal", "abyss", "pelagic", "soup"];
+      const hab = habKeys[this.habitatMode] || "evo";
+      const gen = this.simulation.get_max_generation();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `evo-${hab}-g${gen}-s${this.seed}.evo.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showToast("Exported snapshot JSON");
+    } catch (err) {
+      this.showToast(`Export failed: ${err}`);
+    }
+  }
+
+  restoreSnapshotJson(json, label = "snapshot") {
+    let nextSim;
+    try {
+      nextSim = WebSimulation.from_snapshot_json(json);
+    } catch (err) {
+      this.showToast(`Invalid snapshot: ${err}`);
+      return false;
+    }
+    if (this.pendingRestoreSim) {
+      try {
+        this.pendingRestoreSim.free();
+      } catch {}
+      this.pendingRestoreSim = null;
+    }
+    this.pendingRestoreSim = nextSim;
+    this.transitionResetWorld(() => {
+      const sim = this.pendingRestoreSim;
+      this.pendingRestoreSim = null;
+      if (!sim) return;
+      this.burstActive = false;
+      this.burstTicksLeft = 0;
+      this.burstTargetGen = 0;
+      const burstBtn = document.getElementById("burst-evolve-btn");
+      if (burstBtn) {
+        burstBtn.disabled = false;
+        burstBtn.classList.remove("busy");
+        burstBtn.textContent = "+25 Gen";
+      }
+      if (this.simulation) this.simulation.free();
+      this.simulation = sim;
+      this.seed = Number(sim.get_seed()) || DEFAULT_SEED;
+      this.habitatMode = sim.get_habitat_mode();
+      const habKeys = ["tidal", "abyss", "pelagic", "soup"];
+      this.habitatKey = habKeys[this.habitatMode] || "tidal";
+      const select = document.getElementById("scenario-select");
+      if (select) select.value = this.habitatKey;
+      try {
+        const cfg = JSON.parse(sim.get_config_json());
+        const keyMap = {
+          sunlight: "sunlight",
+          nutrients: "nutrients",
+          mutation: "mutation_scale",
+          predation: "predation",
+          currents: "current_strength",
+        };
+        for (const s of PARAM_SLIDERS) {
+          const val = cfg[keyMap[s.key]];
+          if (typeof val !== "number" || !Number.isFinite(val)) continue;
+          const el = document.getElementById(s.id);
+          const lbl = document.getElementById(s.valId);
+          if (el) {
+            el.value = String(val);
+            syncSliderVisual(el);
+          }
+          if (lbl) lbl.textContent = val.toFixed(s.decimals);
+        }
+      } catch {}
+      this.followInspected = false;
+      this.hud.setFollowState(false);
+      this.hud.reset?.();
+      this.audio?.reset?.();
+      this.audio?.setInspectedPulse?.(false);
+      this.renderer?.set_habitat_mode(this.habitatMode);
+      this.syncVents();
+      this.audio?.setHabitat?.(this.habitatMode);
+      this.renderer?.reset_trails();
+      this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
+      this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
+      this.shockDimVisual = 0;
+      this.shockMutagenVisual = 0;
+      this.clearInspectionSeq++;
+      this.clearingInspection = false;
+      this.renderer?.set_focus_active?.(false);
+      this.syncUrlParams();
+      this.refreshHud(true);
+      this.showToast(`Restored ${label}`);
+    });
+    return true;
+  }
+
+  renderSnapshotList() {
+    const listEl = document.getElementById("snapshot-list");
+    const emptyEl = document.getElementById("snapshot-empty");
+    if (!listEl) return;
+    const list = this.readSnapshotIndex();
+    listEl.innerHTML = "";
+    if (emptyEl) emptyEl.hidden = list.length > 0;
+    for (const item of list) {
+      const row = document.createElement("div");
+      row.className = "snapshot-item";
+      row.setAttribute("role", "listitem");
+
+      const meta = document.createElement("div");
+      meta.className = "snapshot-meta";
+      const name = document.createElement("span");
+      name.className = "snapshot-name";
+      name.textContent = item.name || "Bookmark";
+      const sub = document.createElement("span");
+      sub.className = "snapshot-sub";
+      sub.textContent = item.sub || "";
+      meta.append(name, sub);
+
+      const btns = document.createElement("div");
+      btns.className = "snapshot-item-btns";
+      const loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "btn snapshot-load-btn";
+      loadBtn.textContent = "Load";
+      loadBtn.addEventListener("click", () => {
+        try {
+          const json = localStorage.getItem(this.snapshotPrefix + item.id);
+          if (!json) {
+            this.showToast("Bookmark data missing");
+            return;
+          }
+          this.restoreSnapshotJson(json, item.name || "bookmark");
+        } catch (err) {
+          this.showToast(`Restore failed: ${err?.message || err}`);
+        }
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "snapshot-del-btn";
+      delBtn.setAttribute("aria-label", `Delete ${item.name || "bookmark"}`);
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", () => {
+        try {
+          localStorage.removeItem(this.snapshotPrefix + item.id);
+          this.writeSnapshotIndex(this.readSnapshotIndex().filter((x) => x.id !== item.id));
+        } catch {}
+        this.renderSnapshotList();
+      });
+      btns.append(loadBtn, delBtn);
+      row.append(meta, btns);
+      listEl.append(row);
+    }
   }
 
   applyHabitatSettings(key) {

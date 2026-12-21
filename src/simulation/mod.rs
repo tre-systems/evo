@@ -12,6 +12,7 @@ mod physics;
 mod reproduction;
 pub mod rng;
 mod sense_eval;
+pub mod snapshot;
 
 use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
 use crate::genes::Genome;
@@ -255,6 +256,10 @@ impl Simulation {
 
     pub fn step(&self) -> u32 {
         self.step
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
     }
 
     pub fn organism_count(&self) -> usize {

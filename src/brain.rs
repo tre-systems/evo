@@ -243,7 +243,7 @@ impl BrainGenome {
 }
 
 /// Live recurrent runtime state of one organism's neural controller.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrainState {
     pub inputs: [f32; NUM_INPUTS],
     pub hidden: [f32; NUM_HIDDEN],

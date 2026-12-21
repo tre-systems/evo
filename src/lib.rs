@@ -287,6 +287,31 @@ impl WebSimulation {
     pub fn audio_features(&mut self) -> Vec<f32> {
         self.simulation.audio_features()
     }
+
+    pub fn get_config_json(&self) -> String {
+        serde_json::to_string(self.simulation.config()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    pub fn export_snapshot_json(&self) -> Result<String, JsValue> {
+        self.simulation
+            .export_snapshot_json()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn from_snapshot_json(json: &str) -> Result<WebSimulation, JsValue> {
+        let simulation =
+            simulation::Simulation::from_snapshot_json(json).map_err(|e| JsValue::from_str(&e))?;
+        let seed = simulation.seed();
+        Ok(WebSimulation {
+            simulation,
+            seed,
+            cell_buffer: Vec::with_capacity(28_800),
+            bond_buffer: Vec::with_capacity(12_000),
+            rock_buffer: Vec::with_capacity(64),
+            nutrient_buffer: Vec::with_capacity(1_600),
+            effect_buffer: Vec::with_capacity(3_000),
+        })
+    }
 }
 
 impl WebSimulation {

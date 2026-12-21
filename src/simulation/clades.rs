@@ -5,7 +5,7 @@
 
 use crate::genes::{ExpressedBody, Genome};
 use rand::Rng;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_HISTORY: usize = 160;
@@ -13,7 +13,7 @@ const MAX_FOSSILS: usize = 6;
 const ESTABLISHED_POP: u32 = 6;
 
 /// Minimal geometric description of one cell in a preserved fossil miniature.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FossilCell {
     pub lx: f32,
     pub ly: f32,
@@ -23,7 +23,7 @@ pub struct FossilCell {
 }
 
 /// Snapshot of a dominant evolved body plan captured for the Fossil Strip.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FossilEntry {
     pub generation: u32,
     pub step: u32,
@@ -58,7 +58,7 @@ pub struct CladeInfo {
 }
 
 /// One clade's headcount in a rolling Muller-plot snapshot.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CladeShare {
     pub id: u32,
     pub parent: u32,
@@ -67,7 +67,7 @@ pub struct CladeShare {
 }
 
 /// One time slice of population-wide morphological & behavioral evolution.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvolutionSnapshot {
     pub step: u32,
     pub pop: u32,
@@ -585,6 +585,100 @@ impl CladeRegistry {
     pub fn history_len(&self) -> usize {
         self.history.len()
     }
+
+    pub(crate) fn export_state(&self) -> CladeRegistrySnap {
+        let clades = self
+            .clades
+            .iter()
+            .map(|(&id, info)| CladeInfoSnap {
+                id,
+                parent_clade: info.parent_clade,
+                founder_hue: info.founder_hue,
+                born_step: info.born_step,
+                founder_gen: info.founder_gen,
+                founder_genome: info.founder_genome.clone(),
+                peak_pop: info.peak_pop,
+                established: info.established,
+                extinct_counted: info.extinct_counted,
+            })
+            .collect();
+        CladeRegistrySnap {
+            next_id: self.next_id,
+            clades,
+            pinned_founders: self.pinned_founders.iter().copied().collect(),
+            history: self.history.iter().cloned().collect(),
+            fossils: self.fossils.clone(),
+            live_counts: self.live_counts.iter().map(|(&k, &v)| (k, v)).collect(),
+            last_fossil_gen: self.last_fossil_gen,
+            recent_speciation_hue: self.recent_speciation_hue,
+            current_dominant: self.current_dominant.clone(),
+            ancestor_alive: self.ancestor_alive,
+            extinction_count: self.extinction_count,
+        }
+    }
+
+    pub(crate) fn from_state(snap: CladeRegistrySnap) -> Self {
+        let mut clades = BTreeMap::new();
+        for c in snap.clades {
+            let founder_body = c.founder_genome.body.express();
+            clades.insert(
+                c.id,
+                CladeInfo {
+                    id: c.id,
+                    parent_clade: c.parent_clade,
+                    founder_hue: c.founder_hue,
+                    born_step: c.born_step,
+                    founder_gen: c.founder_gen,
+                    founder_genome: c.founder_genome,
+                    founder_body,
+                    peak_pop: c.peak_pop,
+                    established: c.established,
+                    extinct_counted: c.extinct_counted,
+                },
+            );
+        }
+        Self {
+            next_id: snap.next_id.max(1),
+            clades,
+            pinned_founders: snap.pinned_founders.into_iter().collect(),
+            history: snap.history.into_iter().collect(),
+            fossils: snap.fossils,
+            live_counts: snap.live_counts.into_iter().collect(),
+            last_fossil_gen: snap.last_fossil_gen,
+            recent_speciation_hue: snap.recent_speciation_hue,
+            current_dominant: snap.current_dominant,
+            ancestor_alive: snap.ancestor_alive,
+            extinction_count: snap.extinction_count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CladeInfoSnap {
+    pub id: u32,
+    pub parent_clade: u32,
+    pub founder_hue: f32,
+    pub born_step: u32,
+    pub founder_gen: u32,
+    pub founder_genome: Genome,
+    pub peak_pop: u32,
+    pub established: bool,
+    pub extinct_counted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CladeRegistrySnap {
+    pub next_id: u32,
+    pub clades: Vec<CladeInfoSnap>,
+    pub pinned_founders: Vec<u32>,
+    pub history: Vec<EvolutionSnapshot>,
+    pub fossils: Vec<FossilEntry>,
+    pub live_counts: Vec<(u32, u32)>,
+    pub last_fossil_gen: u32,
+    pub recent_speciation_hue: Option<f32>,
+    pub current_dominant: Option<FossilEntry>,
+    pub ancestor_alive: u32,
+    pub extinction_count: u32,
 }
 
 fn medoid_dist_sq(s: &OrganismSample<'_>, mean: &[f32; 6]) -> f32 {

@@ -3,7 +3,7 @@
 use crate::brain::{BrainSnapshot, BrainState};
 use crate::genes::{ExpressedBody, Genome};
 use crate::simulation::clades::FossilCell;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 pub(crate) const BIRTH_ANIM_TICKS: f32 = 26.0;
@@ -44,7 +44,7 @@ pub struct RenderCell {
 }
 
 /// Active mandible grapple lock held by a predator jaw cell onto a prey cell.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize)]
 pub struct GrappleState {
     pub victim_id: u32,
     pub att_cell: u8,
@@ -53,7 +53,7 @@ pub struct GrappleState {
 }
 
 /// Detached, tumbling ruptured cell corpse spawned when prey is dismembered or killed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct DebrisCell {
     pub prev_x: f32,
     pub prev_y: f32,
@@ -137,7 +137,7 @@ pub(crate) struct PendingChild {
     pub ticks: u16,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Effect {
     pub x: f32,
     pub y: f32,

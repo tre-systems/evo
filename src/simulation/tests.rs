@@ -1260,3 +1260,67 @@ fn test_camouflage_reduces_eye_detection_and_breaks_with_motion() {
         hidden.next_brain.inputs[2]
     );
 }
+
+#[test]
+fn test_snapshot_roundtrip_is_bit_exact_deterministic() {
+    let mut sim_a = Simulation::new_with_config_seeded(
+        800.0,
+        SimulationConfig {
+            habitat: HabitatMode::AbyssalGradient,
+            ..SimulationConfig::default()
+        },
+        202612,
+    );
+    for _ in 0..90 {
+        sim_a.update();
+    }
+    sim_a.trigger_shock(2);
+    sim_a.drop_food(10.0, -40.0);
+    for _ in 0..20 {
+        sim_a.update();
+    }
+
+    let json = sim_a
+        .export_snapshot_json()
+        .expect("snapshot export should succeed");
+    let mut sim_b = Simulation::from_snapshot_json(&json).expect("snapshot restore should succeed");
+
+    for _ in 0..60 {
+        sim_a.update();
+        sim_b.update();
+    }
+
+    assert_eq!(sim_a.step(), sim_b.step());
+    assert_eq!(sim_a.seed(), sim_b.seed());
+    assert_eq!(sim_a.shock_state(), sim_b.shock_state());
+    assert_eq!(sim_a.organism_count(), sim_b.organism_count());
+    let (cells_a, bonds_a) = sim_a.build_render_geometry();
+    let (cells_b, bonds_b) = sim_b.build_render_geometry();
+    assert_eq!(cells_a.len(), cells_b.len());
+    assert_eq!(bonds_a.len(), bonds_b.len());
+    for (ca, cb) in cells_a.iter().zip(cells_b.iter()) {
+        assert_eq!(ca.x.to_bits(), cb.x.to_bits());
+        assert_eq!(ca.y.to_bits(), cb.y.to_bits());
+        assert_eq!(ca.health.to_bits(), cb.health.to_bits());
+        assert_eq!(ca.toxin.to_bits(), cb.toxin.to_bits());
+        assert_eq!(ca.camouflage.to_bits(), cb.camouflage.to_bits());
+    }
+}
+
+#[test]
+fn test_snapshot_rejects_corrupt_and_version_mismatch() {
+    assert!(Simulation::from_snapshot_json("not json").is_err());
+    let sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 55);
+    let json = sim.export_snapshot_json().unwrap();
+    let mut val: serde_json::Value = serde_json::from_str(&json).unwrap();
+    val["version"] = serde_json::json!(99);
+    assert!(Simulation::from_snapshot_json(&val.to_string()).is_err());
+
+    let mut bad_plume: serde_json::Value = serde_json::from_str(&json).unwrap();
+    bad_plume["habitat"]["food_plume"] = serde_json::json!([0.0]);
+    assert!(Simulation::from_snapshot_json(&bad_plume.to_string()).is_err());
+
+    let mut bad_cell: serde_json::Value = serde_json::from_str(&json).unwrap();
+    bad_cell["organisms"][0]["cell_hp"] = serde_json::json!([]);
+    assert!(Simulation::from_snapshot_json(&bad_cell.to_string()).is_err());
+}

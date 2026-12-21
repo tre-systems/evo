@@ -26,7 +26,7 @@ src/
 │   └── tests.rs           # 4 config unit tests
 ├── genes/
 │   ├── mod.rs             # CellType, CellModule, BodyPlan, ExpressedBody, Genome, srgb_to_linear
-│   └── tests.rs           # 8 unit tests + 1 proptest invariant test
+│   └── tests.rs           # 9 unit tests + 1 proptest invariant test
 ├── habitat.rs             # Rocks, vents, 24×24 rock-masked plumes, diurnal cycle, ray-occlusion, nutrient fades
 ├── simulation/
 │   ├── mod.rs             # Simulation struct, constructor, update() orchestrator, inspection
@@ -37,12 +37,13 @@ src/
 │   ├── export.rs          # Zero-alloc GPU buffer writers, 29-float audio telemetry, specimen/evolution JSON
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
-│   └── tests.rs           # 18 active tests + 2 #[ignore] soak tests
+│   ├── snapshot.rs        # Versioned lossless JSON snapshot export/restore (8 MB cap, finite checks)
+│   └── tests.rs           # 22 active tests + 2 #[ignore] soak tests
 ├── web/
 │   ├── mod.rs             # wasm32-only module exports
 │   ├── webgpu.rs          # WebGpuRenderer: 8 scene pipelines, static rock cache, growable buffers
 │   └── postprocess.rs     # Rgba16Float HDR targets, ping-pong wake trails, 3-tier bloom pyramid
-├── shader.wgsl            # Backdrop, rocks, motes, nutrients, wakes, bonds, DIC cells, 8 effect kinds
+├── shader.wgsl            # Backdrop, rocks, motes, nutrients, wakes, bonds, DIC cells, 9 effect kinds
 └── post.wgsl              # Reprojected trails, Karis bright-pass, Jimenez tent, Gaussian blur, AgX, IGN dither
 web/                       # Cloudflare Pages deploy root (index.html, biology.html, sound.html, css/, js/, sw.js, _headers)
 scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, render/check-diagrams.mjs

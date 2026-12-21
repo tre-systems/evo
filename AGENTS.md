@@ -46,8 +46,8 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 
 ## Code Map
 
-- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `audio_features` (29 floats), `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_selected_position`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `reset_trails`).
-- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,reproduction,export,clades,rng,tests}.rs`.
+- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`/`from_snapshot_json`, `export_snapshot_json`, `get_config_json`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `audio_features` (29 floats), `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_selected_position`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `reset_trails`).
+- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,reproduction,export,clades,rng,snapshot,tests}.rs`.
 - Neural controller (`10-6-3` CTRNN): `src/brain.rs`.
 - Habitat, vents, rocks, nutrients, and `24×24` rock-masked diffusing plumes: `src/habitat.rs`.
 - Genomes (bilateral body plans, organ expression, mutation): `src/genes/mod.rs`.
@@ -58,7 +58,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite (34 active unit tests + 2 ignored soak tests, covering determinism, rock occlusion, strict mitosis conservation, grappling/debris, toxin/resistance & camouflage coevolution, organic transitions, and plume stability).
+- `cargo test` runs the full suite (36 active unit tests + 2 ignored soak tests, covering determinism, snapshot round-trips, rock occlusion, strict mitosis conservation, grappling/debris, toxin/resistance & camouflage coevolution, organic transitions, and plume stability).
 - `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 
 ## Commits

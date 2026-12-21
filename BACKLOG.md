@@ -26,7 +26,7 @@ The public URL is the custom domain `https://evo.tre.systems` (in the README). T
 
 ## Roadmap — simulation depth
 
-Longer-horizon mechanics, in rough order of appeal: aging and disease/parasites, mating rituals and territorial behaviour, save/bookmark snapshots, and multi-species symbiosis / food webs. Each extends the modules in `src/simulation/` and the gene model in `src/genes/`.
+Longer-horizon mechanics, in rough order of appeal: aging and disease/parasites, mating rituals and territorial behaviour, and multi-species symbiosis / food webs. Each extends the modules in `src/simulation/` and the gene model in `src/genes/`.
 
 ## Definition of Done
 

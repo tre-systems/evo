@@ -9,10 +9,11 @@
 use crate::config::HabitatMode;
 use crate::simulation::FastRng;
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 /// Smooth basalt rock outcrop in the reef terrain. Organisms physically
 /// collide with rocks and evolve eyes/steering to navigate around them.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RockObstacle {
     pub x: f32,
     pub y: f32,
@@ -21,7 +22,7 @@ pub struct RockObstacle {
 }
 
 /// Hydrothermal mineral vent emitting drifting organic/mineral nutrient plumes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ThermalVent {
     pub x: f32,
     pub y: f32,
@@ -30,7 +31,7 @@ pub struct ThermalVent {
 }
 
 /// Kind of discrete drifting nutrient particle in the water column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum NutrientKind {
     /// Sunlit phytoplankton / algae droplet (emerald-cyan).
@@ -48,7 +49,7 @@ impl NutrientKind {
 }
 
 /// Discrete organic nutrient droplet drifting along ocean currents.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct NutrientParticle {
     pub x: f32,
     pub y: f32,
@@ -106,7 +107,7 @@ pub fn diurnal_factor(step: u32) -> f32 {
 }
 
 /// Complete physical aquatic environment for one simulation world.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Habitat {
     pub world_size: f32,
     pub mode: HabitatMode,
@@ -116,8 +117,11 @@ pub struct Habitat {
     pub max_nutrients: usize,
     food_plume: Vec<f32>,
     alarm_plume: Vec<f32>,
+    #[serde(skip)]
     scratch_food: Vec<f32>,
+    #[serde(skip)]
     scratch_alarm: Vec<f32>,
+    #[serde(skip)]
     rock_mask: Vec<bool>,
 }
 
@@ -397,6 +401,48 @@ impl Habitat {
                 self.rock_mask[iy * PLUME_N + ix] = self.inside_rock(cx, cy, 0.0);
             }
         }
+    }
+
+    /// Validate deserialized habitat fields and rebuild skipped scratch/mask buffers.
+    pub(crate) fn rehydrate(&mut self) -> Result<(), String> {
+        let n2 = PLUME_N * PLUME_N;
+        if !self.world_size.is_finite()
+            || !(crate::config::MIN_WORLD_SIZE..=crate::config::MAX_WORLD_SIZE)
+                .contains(&self.world_size)
+        {
+            return Err("Snapshot world_size is out of range".to_string());
+        }
+        if self.food_plume.len() != n2 || self.alarm_plume.len() != n2 {
+            return Err("Snapshot plume grid size mismatch".to_string());
+        }
+        if self.rocks.len() > 64 || self.vents.len() > 16 || self.nutrients.len() > 1200 {
+            return Err("Snapshot habitat entity count exceeds safe bounds".to_string());
+        }
+        if self.rocks.iter().any(|r| {
+            !r.x.is_finite() || !r.y.is_finite() || !r.radius.is_finite() || !r.seed.is_finite()
+        }) || self.vents.iter().any(|v| {
+            !v.x.is_finite() || !v.y.is_finite() || !v.strength.is_finite() || !v.phase.is_finite()
+        }) || self.nutrients.iter().any(|n| {
+            !n.x.is_finite()
+                || !n.y.is_finite()
+                || !n.vx.is_finite()
+                || !n.vy.is_finite()
+                || !n.energy.is_finite()
+                || !n.radius.is_finite()
+                || !n.phase.is_finite()
+                || !n.absorb_x.is_finite()
+                || !n.absorb_y.is_finite()
+        }) || self.food_plume.iter().any(|v| !v.is_finite())
+            || self.alarm_plume.iter().any(|v| !v.is_finite())
+        {
+            return Err("Snapshot habitat contains non-finite numbers".to_string());
+        }
+        self.max_nutrients = self.max_nutrients.clamp(20, 1200);
+        self.scratch_food = vec![0.0; n2];
+        self.scratch_alarm = vec![0.0; n2];
+        self.rock_mask = vec![false; n2];
+        self.rebuild_rock_mask();
+        Ok(())
     }
 
     fn plume_coords_f(&self, x: f32, y: f32) -> (f32, f32) {
