@@ -18,11 +18,9 @@ mod web;
 
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-const FLOATS_PER_CELL: usize = 24;
-const FLOATS_PER_BOND: usize = 12;
-const FLOATS_PER_ROCK: usize = 4;
-const FLOATS_PER_NUTRIENT: usize = 4;
-const FLOATS_PER_EFFECT: usize = 8;
+use simulation::{
+    FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT, FLOATS_PER_ROCK,
+};
 
 /// Convert a JS `f64` seed cleanly into a `u64` (note: JS `Number` retains 53 bits of precision).
 fn sanitize_seed(seed: f64) -> u64 {

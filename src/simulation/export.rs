@@ -16,6 +16,13 @@ pub const FLOATS_PER_NUTRIENT: usize = 4;
 pub const FLOATS_PER_EFFECT: usize = 8;
 pub const AUDIO_FEATURE_COUNT: usize = 35;
 
+const _: () = {
+    assert!(std::mem::size_of::<RenderCell>() == FLOATS_PER_CELL * 4);
+    assert!(std::mem::size_of::<RenderBond>() == FLOATS_PER_BOND * 4);
+    assert!(std::mem::size_of::<RenderRock>() == FLOATS_PER_ROCK * 4);
+    assert!(std::mem::size_of::<RenderNutrient>() == FLOATS_PER_NUTRIENT * 4);
+};
+
 impl Simulation {
     /// Write packed linear-light cell (20 floats) and bond (12 floats) GPU buffers
     /// directly into caller-owned slices with zero intermediate heap allocations.

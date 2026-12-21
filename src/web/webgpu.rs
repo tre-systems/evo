@@ -1,3 +1,6 @@
+use crate::simulation::{
+    FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT, FLOATS_PER_ROCK,
+};
 use crate::web::postprocess::{PostProcess, HDR_FORMAT};
 use bytemuck::{Pod, Zeroable};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,12 +8,6 @@ use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
-
-const FLOATS_PER_CELL: u32 = 28;
-const FLOATS_PER_BOND: u32 = 12;
-const FLOATS_PER_ROCK: u32 = 4;
-const FLOATS_PER_NUTRIENT: u32 = 4;
-const FLOATS_PER_EFFECT: u32 = 8;
 
 /// Cell instance layout (28 floats / 112 bytes).
 /// `color` is already linear RGB.
@@ -64,7 +61,7 @@ struct EffectInstance {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<CellInstance>() == (FLOATS_PER_CELL as usize) * 4);
+    assert!(std::mem::size_of::<CellInstance>() == FLOATS_PER_CELL * 4);
     assert!(std::mem::size_of::<CellInstance>() == 112);
     assert!(std::mem::offset_of!(CellInstance, prev_pos) == 0);
     assert!(std::mem::offset_of!(CellInstance, curr_pos) == 8);
@@ -82,15 +79,15 @@ const _: () = {
     assert!(std::mem::offset_of!(CellInstance, traits) == 80);
     assert!(std::mem::offset_of!(CellInstance, ecology) == 96);
 
-    assert!(std::mem::size_of::<BondInstance>() == (FLOATS_PER_BOND as usize) * 4);
+    assert!(std::mem::size_of::<BondInstance>() == FLOATS_PER_BOND * 4);
     assert!(std::mem::size_of::<BondInstance>() == 48);
     assert!(std::mem::offset_of!(BondInstance, prev_endpoints) == 0);
     assert!(std::mem::offset_of!(BondInstance, curr_endpoints) == 16);
     assert!(std::mem::offset_of!(BondInstance, color_meta) == 32);
 
-    assert!(std::mem::size_of::<RockInstance>() == (FLOATS_PER_ROCK as usize) * 4);
-    assert!(std::mem::size_of::<NutrientInstance>() == (FLOATS_PER_NUTRIENT as usize) * 4);
-    assert!(std::mem::size_of::<EffectInstance>() == (FLOATS_PER_EFFECT as usize) * 4);
+    assert!(std::mem::size_of::<RockInstance>() == FLOATS_PER_ROCK * 4);
+    assert!(std::mem::size_of::<NutrientInstance>() == FLOATS_PER_NUTRIENT * 4);
+    assert!(std::mem::size_of::<EffectInstance>() == FLOATS_PER_EFFECT * 4);
 };
 
 #[repr(C)]
@@ -805,7 +802,7 @@ impl WebGpuRenderer {
             "Cell Buffer",
             cells_ptr,
             cell_count,
-            FLOATS_PER_CELL,
+            FLOATS_PER_CELL as u32,
         );
         upload_slice::<BondInstance>(
             &self.device,
@@ -815,11 +812,12 @@ impl WebGpuRenderer {
             "Bond Buffer",
             bonds_ptr,
             bond_count,
-            FLOATS_PER_BOND,
+            FLOATS_PER_BOND as u32,
         );
         // Cache static rock buffer contents to skip redundant queue uploads every frame.
         if rock_count > 0 && !rocks_ptr.is_null() {
-            let byte_len = (rock_count * FLOATS_PER_ROCK) as usize * std::mem::size_of::<f32>();
+            let byte_len =
+                (rock_count * FLOATS_PER_ROCK as u32) as usize * std::mem::size_of::<f32>();
             let raw_bytes = unsafe { std::slice::from_raw_parts(rocks_ptr as *const u8, byte_len) };
             if rock_count > self.rock_capacity || self.rock_cache.as_slice() != raw_bytes {
                 upload_slice::<RockInstance>(
@@ -830,7 +828,7 @@ impl WebGpuRenderer {
                     "Rock Buffer",
                     rocks_ptr,
                     rock_count,
-                    FLOATS_PER_ROCK,
+                    FLOATS_PER_ROCK as u32,
                 );
                 self.rock_cache.clear();
                 self.rock_cache.extend_from_slice(raw_bytes);
@@ -844,7 +842,7 @@ impl WebGpuRenderer {
             "Nutrient Buffer",
             nutrients_ptr,
             nutrient_count,
-            FLOATS_PER_NUTRIENT,
+            FLOATS_PER_NUTRIENT as u32,
         );
         upload_slice::<EffectInstance>(
             &self.device,
@@ -854,7 +852,7 @@ impl WebGpuRenderer {
             "Effect Buffer",
             effects_ptr,
             effect_count,
-            FLOATS_PER_EFFECT,
+            FLOATS_PER_EFFECT as u32,
         );
 
         let mut reconfigure_after_present = false;
