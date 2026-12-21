@@ -10,6 +10,7 @@ use crate::config::{SimulationConfig, MAX_POPULATION_LIMIT};
 use crate::genes::Genome;
 use crate::habitat::Habitat;
 use crate::simulation::clades::{CladeRegistry, CladeRegistrySnap};
+use crate::simulation::family_watch::FamilyWatch;
 use crate::simulation::organism::{DebrisCell, Effect, GrappleState, Organism, PendingChild};
 use crate::simulation::{Simulation, DEBRIS_CAP, EFFECT_CAP};
 use serde::{Deserialize, Serialize};
@@ -453,6 +454,7 @@ impl Simulation {
             recent_displays: 0,
             recent_spores: 0,
             rescued_spores: 0,
+            family_watch: FamilyWatch::default(),
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),

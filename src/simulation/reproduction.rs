@@ -225,6 +225,7 @@ impl Simulation {
             self.recent_divisions += 1;
             self.recent_event_pan = (fx / half).clamp(-1.0, 1.0);
             self.has_recent_event = true;
+            self.family_watch.birth(child_id, &[parent_id]);
             self.newborns_buf.push(child);
         }
 

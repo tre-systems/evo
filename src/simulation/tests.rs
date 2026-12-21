@@ -1,3 +1,4 @@
+use super::clades::EvolutionSnapshot;
 use super::*;
 use crate::config::{HabitatMode, SimulationConfig};
 
@@ -932,6 +933,66 @@ fn test_payload_counts_organ_carriers_and_rescues() {
     assert!(
         after > rescued,
         "spores hatched below the floor are counted"
+    );
+}
+
+#[test]
+fn test_history_reaches_back_to_the_start() {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
+    let sample = sim.evolution_payload().snapshots[0].clone();
+    let mut history = super::history::History::restore(vec![sample.clone()]);
+    for i in 1..=1000 {
+        let step = i * HISTORY_STRIDE;
+        history.push(EvolutionSnapshot {
+            step,
+            ..sample.clone()
+        });
+        let steps: Vec<u32> = history.to_vec().iter().map(|s| s.step).collect();
+        assert!(steps.len() <= 160);
+        assert_eq!((steps[0], steps[steps.len() - 1]), (0, step));
+        let even = &steps[..steps.len() - 1];
+        assert!(even.windows(3).all(|w| w[1] - w[0] == w[2] - w[1]));
+    }
+    // A saved world carries on at the same spacing.
+    let resumed = super::history::History::restore(history.to_vec());
+    assert_eq!(format!("{resumed:?}"), format!("{history:?}"));
+
+    for _ in 0..HISTORY_STRIDE * 200 {
+        sim.update();
+    }
+    let snapshots = sim.evolution_payload().snapshots;
+    assert_eq!(snapshots[0].step, 0);
+    assert_eq!(snapshots.last().unwrap().step, sim.step());
+}
+
+#[test]
+fn test_jump_summary_traces_the_largest_family_without_changing_the_world() {
+    let new_world =
+        || Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 12345);
+    let (mut watched, mut plain) = (new_world(), new_world());
+    watched.watch_families();
+    let elders = watched.organism_count() as u32;
+    for _ in 0..1500 {
+        watched.update();
+        plain.update();
+    }
+    let summary = watched.jump_summary().expect("the tank is alive");
+    assert_eq!(summary.elders, elders);
+    assert!(summary.surviving > 0 && summary.surviving < elders);
+    assert_eq!(summary.population, watched.organism_count() as u32);
+    assert_eq!(summary.founder.generation, 0);
+    let size_of = |id| {
+        let members = watched.organisms().iter().filter(|o| o.clade_id == id);
+        members.count() as u32
+    };
+    assert_eq!(summary.family_size, size_of(summary.typical.clade_id));
+    assert!(watched
+        .organisms()
+        .iter()
+        .all(|o| size_of(o.clade_id) <= summary.family_size));
+    assert_eq!(
+        watched.export_snapshot_json().unwrap(),
+        plain.export_snapshot_json().unwrap()
     );
 }
 

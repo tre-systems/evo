@@ -71,6 +71,9 @@ patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\
 patch_file "s|from \"\./instruments\.js?v=[^\"]*\"|from \"./instruments.js?v=$CACHE_VERSION\"|g" web/js/audio.js
 patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/instruments.js
 patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./jump\.js?v=[^\"]*\"|from \"./jump.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./then-now\.js?v=[^\"]*\"|from \"./then-now.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/then-now.js
 patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html

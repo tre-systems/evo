@@ -572,6 +572,38 @@ async function checkWakingTap(browser) {
   await context.close();
 }
 
+/** Leap ahead on a desktop and a phone, and read the card that follows. */
+async function checkJump(browser, viewport) {
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  const { pageErrors } = attachListeners(page, origin);
+  if (await openPausedTank(page)) {
+    await page.keyboard.press("g");
+    assert.equal(await page.locator("#jump-veil").isVisible(), true, "a jump must dim the tank");
+    const before = Number(await page.locator("#jump-count").textContent());
+    await page.locator("#then-now").waitFor({ state: "visible", timeout: 90_000 });
+    assert.equal(await page.locator("#jump-veil").isVisible(), false, "the veil must lift when the card opens");
+    assert.ok(Number(await page.locator("#jump-count").textContent()) > before, "the generation count must rise");
+    assert.match(await page.locator("#then-now-fact").textContent(), /of the \d+ creatures alive when you jumped still/);
+    assert.match(await page.locator("#then-side").textContent(), /Then.*Generation 0.*The founder/s);
+    const box = await page.locator("#then-now").boundingBox();
+    assert.ok(
+      box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+      `the card must fit in ${viewport.width}x${viewport.height}: ${JSON.stringify(box)}`,
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#then-now").isVisible(), false, "Escape must close the card");
+
+    await page.keyboard.press("g");
+    await page.keyboard.press("Escape");
+    await page.locator("#then-now").waitFor({ state: "visible", timeout: 10_000 });
+    assert.match(await page.locator("#then-now").textContent(), /The jump stopped early/);
+    assert.deepEqual(pageErrors, [], `jump page errors: ${pageErrors.join("; ")}`);
+    console.log(`Jump check passed at ${viewport.width}x${viewport.height} (count, card, stop early).`);
+  }
+  await context.close();
+}
+
 async function checkCompanionPages(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -595,6 +627,8 @@ try {
   await checkMobileDock(browser);
   await checkSelection(browser);
   await checkWakingTap(browser);
+  await checkJump(browser, { width: 1440, height: 900 });
+  await checkJump(browser, { width: 390, height: 844 });
   await checkNoWebGpuFallback(browser);
   await checkCompanionPages(browser);
 } finally {

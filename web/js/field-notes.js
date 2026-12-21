@@ -8,13 +8,16 @@ const NOTE_VISIBLE_MS = 11_000;
 const INTRO_MS = 16_000;
 // News waits until there has been time to read the opening line.
 const INTRO_READING_MS = 9_000;
+// The leap ahead is offered on screen early on, while the dock may still be undiscovered.
+const OFFER_FROM_MS = 22_000;
+const OFFER_UNTIL_MS = 120_000;
 
 const el = (id) => document.getElementById(id);
 const hueCss = (hue) => `hsl(${(hue * 360).toFixed(0)} 82% 64%)`;
 
 export class FieldNotes {
-  /** @param {{onSelectClade: (id:number)=>void, onListen: ()=>void}} actions */
-  constructor({ onSelectClade, onListen }) {
+  /** @param {{onSelectClade: (id:number)=>void, onListen: ()=>void, onJump: ()=>void}} actions */
+  constructor({ onSelectClade, onListen, onJump }) {
     this.naturalist = new Naturalist({ touch: window.matchMedia?.("(pointer: coarse)")?.matches });
     this.onSelectClade = onSelectClade;
     this.region = el("field-notes");
@@ -23,6 +26,8 @@ export class FieldNotes {
     this.noteText = el("field-note-text");
     this.band = el("field-band");
     this.label = el("creature-label");
+    this.offer = el("jump-offer");
+    this.offer?.addEventListener("click", onJump);
     this.chips = new Map();
     el("intro-listen")?.addEventListener("click", () => {
       onListen();
@@ -39,6 +44,23 @@ export class FieldNotes {
     this.region.hidden = false;
     this.introUntil = performance.now() + INTRO_READING_MS;
     this.introTimer = setTimeout(() => this.dismissIntro(), INTRO_MS);
+    this.offerTimers = [
+      setTimeout(() => this.showOffer(true), OFFER_FROM_MS),
+      setTimeout(() => this.showOffer(false), OFFER_UNTIL_MS),
+    ];
+  }
+
+  showOffer(visible) {
+    if (this.offer) this.offer.hidden = !visible;
+  }
+
+  /** The viewer has found the leap, so stop offering it. */
+  jumpStarted() {
+    this.offerTimers?.forEach(clearTimeout);
+    this.showOffer(false);
+    this.dismissIntro();
+    this.note?.classList.remove("is-visible");
+    this.naturalist.leaptAhead();
   }
 
   dismissIntro() {

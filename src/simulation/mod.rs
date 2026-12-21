@@ -8,6 +8,8 @@
 pub mod clades;
 mod ecology;
 pub mod export;
+mod family_watch;
+mod history;
 pub mod organism;
 mod physics;
 mod reproduction;
@@ -19,7 +21,8 @@ pub mod viewer;
 use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
 use crate::genes::Genome;
 use crate::habitat::Habitat;
-use clades::{CladeRegistry, OrganismSample};
+use clades::{CladeRegistry, JumpSummary, OrganismSample};
+use family_watch::FamilyWatch;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -98,6 +101,8 @@ pub struct Simulation {
     recent_spores: u32,
     /// Narration-only count of rescue spores hatched since this world was opened.
     rescued_spores: u32,
+    /// Narration-only record of whose families outlast a leap ahead.
+    family_watch: FamilyWatch,
     recent_event_pan: f32,
     has_recent_event: bool,
 
@@ -250,6 +255,7 @@ impl Simulation {
             recent_displays: 0,
             recent_spores: 0,
             rescued_spores: 0,
+            family_watch: FamilyWatch::default(),
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),
@@ -621,8 +627,37 @@ impl Simulation {
     }
 
     fn record_telemetry(&mut self) {
-        let samples: Vec<OrganismSample<'_>> = self
-            .organisms
+        self.family_watch
+            .forget_dead(self.organisms.iter().map(|o| o.id));
+        let samples = Self::samples(&self.organisms);
+        self.clades.record_snapshot(&samples, self.step);
+    }
+
+    /// Start watching which of the creatures alive now leave family behind.
+    pub fn watch_families(&mut self) {
+        let living: Vec<u32> = self.organisms.iter().map(|o| o.id).collect();
+        self.family_watch.begin(&living);
+    }
+
+    /// What has changed since `watch_families`, or `None` if the tank is empty.
+    pub fn jump_summary(&mut self) -> Option<JumpSummary> {
+        let surviving = self
+            .family_watch
+            .surviving(self.organisms.iter().map(|o| o.id));
+        let samples = Self::samples(&self.organisms);
+        let (founder, typical, family_size) = self.clades.largest_family(&samples, self.step)?;
+        Some(JumpSummary {
+            elders: self.family_watch.elders(),
+            surviving,
+            population: self.organisms.len() as u32,
+            family_size,
+            founder,
+            typical,
+        })
+    }
+
+    fn samples(organisms: &[Organism]) -> Vec<OrganismSample<'_>> {
+        organisms
             .iter()
             .map(|o| OrganismSample {
                 clade_id: o.clade_id,
@@ -639,8 +674,7 @@ impl Simulation {
                 infection: o.infection,
                 has_symbiont: o.symbiont_id != 0,
             })
-            .collect();
-        self.clades.record_snapshot(&samples, self.step);
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]

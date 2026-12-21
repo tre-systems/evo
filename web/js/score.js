@@ -294,6 +294,11 @@ export class Score {
     return [role, ...UNDERSTUDIES[role]].find((i) => !taken.has(i)) ?? role;
   }
 
+  /** The tunes of lineages already met. A founder composes its own if it was never heard. */
+  tunesOf(clades) {
+    return clades.map((id) => this.motifFor(id, 0));
+  }
+
   /** What is sounding, for display. */
   ensemble() {
     return this.parts.map(({ id, hue, role, share, instrument }) => ({

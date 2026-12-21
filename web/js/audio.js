@@ -16,6 +16,9 @@ const LOOKAHEAD_SEC = 0.4;
 const START_DELAY_SEC = 0.12;
 const MAX_VOICES = 26;
 const CUE_HEADROOM = 6;
+// A family's tune before and after a leap is played on the vibraphone, with a breath between.
+const TUNE_INSTRUMENT = 3;
+const TUNE_GAP_STEPS = 3;
 const HALL_SEC = 7.5;
 
 // Colour of the water in each habitat: bed level, pad brightness, hall wetness, echo share.
@@ -112,6 +115,8 @@ export class AudioEngine {
     this.view = { zoom: 1.2, cameraX: 0, halfWorld: 400 };
     this.voiceEnds = [];
     this.sung = [];
+    this.tunesUntil = 0;
+    this.tuneStrip = null;
     this.cueAt = {};
     this.solo = null;
     this.nextStepTime = 0;
@@ -273,6 +278,7 @@ export class AudioEngine {
   reset() {
     this.score.reset();
     this.sung.length = 0;
+    this.stopTunes();
     this.solo = null;
   }
 
@@ -306,7 +312,7 @@ export class AudioEngine {
     glide(this.bedTone.frequency, 170 + 260 * this.light + 220 * f(F.speed), now, 1.2);
 
     this.voiceEnds = this.voiceEnds.filter((end) => end > now);
-    if (!paused) this.answerEvents(f, now);
+    if (!paused && now >= this.tunesUntil) this.answerEvents(f, now);
     this.schedule(now, paused, f(F.population));
   }
 
@@ -324,12 +330,42 @@ export class AudioEngine {
     }
   }
 
+  /** Play tunes one after another while the lineages hold back. Returns when each starts and ends, in ms. */
+  playTunes(motifs) {
+    if (!this.ready("tunes", 0)) return null;
+    this.stopTunes();
+    const { play, space } = INSTRUMENTS[TUNE_INSTRUMENT];
+    const step = this.score.stepSec;
+    const begin = this.ctx.currentTime;
+    this.tuneStrip = this.place(0, space, 0.8);
+    let at = this.nextBeat();
+    const spans = motifs.map((motif) => {
+      const start = at;
+      motif.forEach((degree, i) => {
+        if (degree === null) return;
+        const midi = this.score.cueMidi(degree);
+        this.track(play(this.kit(), this.tuneStrip, start + i * step, midi, i ? 0.52 : 0.66, step * 1.4));
+      });
+      at += (motif.length + TUNE_GAP_STEPS) * step;
+      return [start, at - step].map((t) => (t - begin) * 1000);
+    });
+    this.tunesUntil = at;
+    return spans;
+  }
+
+  /** Let the lineages play again, fading any tune still sounding. */
+  stopTunes() {
+    this.tunesUntil = 0;
+    if (this.tuneStrip) glide(this.tuneStrip.gain, 0, this.ctx.currentTime, 0.12);
+    this.tuneStrip = null;
+  }
+
   perform(event, time, paused) {
     if (event.type === "pad") {
       pad(this.kit(), this.padBus, time, event.midis, event.seconds, this.light ?? 0.6, event.level);
     } else if (event.type === "bass") {
       bass(this.kit(), this.mix, time, event.midi, event.seconds, 0.14);
-    } else if (!paused && this.voiceEnds.length < MAX_VOICES - CUE_HEADROOM) {
+    } else if (!paused && time >= this.tunesUntil && this.voiceEnds.length < MAX_VOICES - CUE_HEADROOM) {
       const instrument = INSTRUMENTS[event.instrument];
       const human = time + Math.random() * 0.014;
       const out = this.place(this.worldToPan(event.x) * 0.6, instrument.space, 0.62);

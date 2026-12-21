@@ -9,13 +9,14 @@ import { AudioEngine } from "./audio.js?v=dev";
 import { Score } from "./score.js?v=dev";
 import { FieldNotes } from "./field-notes.js?v=dev";
 import { EvolutionHud } from "./hud.js?v=dev";
+import { describeJump, Jump } from "./jump.js?v=dev";
+import { ThenNow } from "./then-now.js?v=dev";
 
 const WORLD_SIZE = 800.0;
 const DEFAULT_SEED = 12345;
 const DEFAULT_VOLUME = 0.50;
 const DEFAULT_ZOOM = 1.25;
 const UI_IDLE_MS = 3000;
-const BURST_MAX_TICKS = 4000;
 
 const HABITATS = {
   tidal: {
@@ -160,11 +161,10 @@ class EvoApp {
     this.lastShockUiUpdate = 0;
     this.renderLoopId = null;
 
-    // Chunked hyper-lapse burst-evolve state (`+25 Gen`)
-    this.burstStartGen = 0;
-    this.burstTargetGen = 0;
-    this.burstTicksLeft = 0;
-    this.burstActive = false;
+    // The leap ahead in progress (`+25 Gen`), if any
+    this.jump = null;
+    this.jumpNeedsFrame = false;
+    this.jumpTunes = null;
 
     this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
     this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
@@ -243,6 +243,14 @@ class EvoApp {
       onListen: () => {
         if (!this.soundOn) this.toggleSound();
       },
+      onJump: () => this.startJump(),
+    });
+
+    this.thenNow = new ThenNow({
+      onStop: () => this.jump?.stop(),
+      onHear: () => this.hearJumpTunes(),
+      onHistory: () => this.hud.setFossilsOpen(true),
+      onClose: () => this.audio?.stopTunes(),
     });
 
     const initial = this.resolveInitialWorld();
@@ -352,7 +360,7 @@ class EvoApp {
         this.pointerOverChrome ||
         panelOpen ||
         popoverOpen ||
-        this.burstActive ||
+        Boolean(this.jump) ||
         (this.hud && (this.hud.isFossilsOpen() || this.hud.isInspectorOpen()))
       );
     };
@@ -446,6 +454,7 @@ class EvoApp {
       this.canvas.width = w;
       this.canvas.height = h;
       if (this.renderer) this.renderer.resize(w, h);
+      this.jumpNeedsFrame = true;
     }
     this.syncDockOverflow();
   }
@@ -583,7 +592,7 @@ class EvoApp {
       setPanelOpen(false, { restoreFocus: false });
     });
 
-    // Warp toolbar & `+25 Gen` hyper-lapse burst
+    // Warp toolbar & `+25 Gen` leap
     const warpBar = document.getElementById("warp-toolbar");
     installToolbarKeyboardFallback(warpBar);
     warpBar?.querySelectorAll("button[data-warp]").forEach((btn) => {
@@ -594,7 +603,7 @@ class EvoApp {
     });
 
     document.getElementById("burst-evolve-btn")?.addEventListener("click", () => {
-      this.startBurstEvolve(25);
+      this.startJump();
     });
 
     document.getElementById("ancestors-btn")?.addEventListener("click", () => {
@@ -733,10 +742,16 @@ class EvoApp {
     window.addEventListener("keydown", (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      if (this.jump) {
+        if (e.key !== "Escape" && e.key !== " ") return;
+        e.preventDefault();
+        this.jump.stop();
+        return;
+      }
 
       const inOpenDrawer = Boolean(
         e.target instanceof Element &&
-          e.target.closest("#controls, #fossil-drawer, #inspector-card, #shortcuts-popover")
+          e.target.closest("#controls, #fossil-drawer, #inspector-card, #shortcuts-popover, #then-now")
       );
 
       if (e.key === "h" || e.key === "H" || e.key === "l" || e.key === "L") {
@@ -751,7 +766,7 @@ class EvoApp {
         this.hud.toggleFossils();
         this.revealUi();
       } else if (e.key === "g" || e.key === "G") {
-        this.startBurstEvolve(25);
+        this.startJump();
       } else if (e.key === "b" || e.key === "B") {
         this.dropAncestors();
       } else if (e.key === "1") {
@@ -781,7 +796,8 @@ class EvoApp {
       } else if (e.key === "Escape") {
         const popover = document.getElementById("shortcuts-popover");
         if (popover && popover.matches(":popover-open")) return;
-        if (isPanelOpen()) setPanelOpen(false, { restoreFocus: true });
+        if (this.thenNow.isOpen) this.thenNow.close();
+        else if (isPanelOpen()) setPanelOpen(false, { restoreFocus: true });
         else if (this.hud.isFossilsOpen()) this.hud.setFossilsOpen(false);
         else this.clearInspection();
       }
@@ -867,7 +883,8 @@ class EvoApp {
         downY = e.clientY;
         moved = false;
         multiTouch = false;
-        dismissedPanel = isPanelOpen();
+        dismissedPanel = isPanelOpen() || this.thenNow.isOpen;
+        this.thenNow.close();
         wokeFromIdle = e.pointerType === "touch" && this.touchWokeFromIdle;
         this.touchWokeFromIdle = false;
         if (dismissedPanel) setPanelOpen(false, { restoreFocus: false });
@@ -998,45 +1015,59 @@ class EvoApp {
   }
 
   // -------------------------------------------------------------------------
-  // Actions: Burst-Evolve (+25 Gen), Ancestors, Warp, Habitats
+  // Actions: Leap ahead (+25 Gen), Ancestors, Warp, Habitats
   // -------------------------------------------------------------------------
-  startBurstEvolve(deltaGen = 25) {
-    if (!this.simulation || this.burstActive) return;
+  startJump() {
+    if (!this.simulation || this.jump) return;
     if (this.paused) this.togglePause();
-    const cur = this.simulation.get_max_generation();
-    this.burstStartGen = cur;
-    this.burstTargetGen = cur + deltaGen;
-    this.burstTicksLeft = BURST_MAX_TICKS;
-    this.burstActive = true;
-    const btn = document.getElementById("burst-evolve-btn");
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add("busy");
-      btn.textContent = "Evolving…";
-    }
+    this.setPanelOpen?.(false);
+    this.hud.setFossilsOpen(false);
+    this.clearInspection({ restoreFocus: false });
+    this.simulation.clear_inspection();
+    this.jump = new Jump(this.simulation);
+    this.jumpNeedsFrame = true;
+    this.notes.jumpStarted();
+    this.thenNow.depart(this.jump.from);
     this.audio?.burstChime();
-    this.revealUi();
   }
 
-  finishBurstEvolve() {
-    this.burstActive = false;
-    const capped = this.burstTicksLeft <= 0 && this.simulation && this.simulation.get_max_generation() < this.burstTargetGen;
-    this.burstTicksLeft = 0;
-    const btn = document.getElementById("burst-evolve-btn");
-    if (btn) {
-      btn.disabled = false;
-      btn.classList.remove("busy");
-      btn.textContent = "+25 Gen";
+  /** One frame of a leap. The tank holds still, so nothing strobes and the time goes to evolving. */
+  advanceJump(now) {
+    if (this.jumpNeedsFrame) {
+      this.jumpNeedsFrame = false;
+      this.renderCurrentFrame(now);
+      return;
     }
-    const gen = this.simulation ? this.simulation.get_max_generation() : 0;
-    if (capped) {
-      const gained = Math.max(0, gen - this.burstStartGen);
-      this.showToast(`Reached Gen ${gen} (+${gained}, step cap reached)`);
-    } else {
-      this.showToast(`Reached Gen ${gen}`);
-    }
+    const over = this.jump.advance();
+    this.thenNow.showGeneration(this.jump.generation);
+    this.score.learn(this.simulation.get_chorus());
+    if (over) this.landJump();
+  }
+
+  landJump() {
+    const jump = this.jump;
+    this.jump = null;
+    this.simAccumulator = 0;
+    this.renderer?.reset_trails();
     this.refreshHud(true);
-    this.scheduleUiHide();
+    const summary = JSON.parse(this.simulation.jump_summary_json());
+    this.jumpTunes = summary && this.score.tunesOf([summary.founder.clade_id, summary.typical.clade_id]);
+    this.thenNow.arrive(describeJump(jump, summary), summary);
+    if (this.soundOn) this.hearJumpTunes();
+  }
+
+  /** The family's tune as its founder had it, then as it is now. */
+  async hearJumpTunes() {
+    if (!this.soundOn) await this.toggleSound();
+    if (!this.soundOn || !this.jumpTunes || !this.thenNow.isOpen) return;
+    const spans = this.audio.playTunes(this.jumpTunes);
+    if (spans) this.thenNow.followTunes(spans);
+  }
+
+  /** Abandon a leap, or its card, because the world is being replaced. */
+  cancelJump() {
+    this.jump = null;
+    this.thenNow.cancel();
   }
 
   dropAncestors() {
@@ -1098,15 +1129,7 @@ class EvoApp {
   }
 
   resetWorld() {
-    this.burstActive = false;
-    this.burstTicksLeft = 0;
-    this.burstTargetGen = 0;
-    const burstBtn = document.getElementById("burst-evolve-btn");
-    if (burstBtn) {
-      burstBtn.disabled = false;
-      burstBtn.classList.remove("busy");
-      burstBtn.textContent = "+25 Gen";
-    }
+    this.cancelJump();
     this.followInspected = false;
     this.pointerOverChrome = false;
     this.hud.setFollowState(false);
@@ -1253,15 +1276,7 @@ class EvoApp {
       const sim = this.pendingRestoreSim;
       this.pendingRestoreSim = null;
       if (!sim) return;
-      this.burstActive = false;
-      this.burstTicksLeft = 0;
-      this.burstTargetGen = 0;
-      const burstBtn = document.getElementById("burst-evolve-btn");
-      if (burstBtn) {
-        burstBtn.disabled = false;
-        burstBtn.classList.remove("busy");
-        burstBtn.textContent = "+25 Gen";
-      }
+      this.cancelJump();
       if (this.simulation) this.simulation.free();
       this.simulation = sim;
       this.seed = Number(sim.get_seed()) || DEFAULT_SEED;
@@ -1699,33 +1714,26 @@ class EvoApp {
         const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
         this.lastFrameTime = now;
 
+        if (this.jump) {
+          this.advanceJump(now);
+          this.updateNarration(now, dt);
+          return;
+        }
+
         if (!this.paused) {
-          if (this.burstActive) {
-            // Chunked hyper-lapse burst: 90 ticks/frame up to 4000-tick safety cap
-            const chunk = Math.min(90, this.burstTicksLeft);
-            this.simulation.step_many(chunk);
-            this.burstTicksLeft -= chunk;
-            if (
-              this.simulation.get_max_generation() >= this.burstTargetGen ||
-              this.burstTicksLeft <= 0
-            ) {
-              this.finishBurstEvolve();
-            }
-          } else {
-            const stepDt = 1 / (this.baseTPS * this.warp);
-            this.simAccumulator = Math.min(this.simAccumulator + dt, stepDt * 8);
-            let steps = 0;
-            while (this.simAccumulator >= stepDt && steps < 8) {
-              this.simAccumulator -= stepDt;
-              steps++;
-            }
-            if (steps > 0) this.simulation.step_many(steps);
+          const stepDt = 1 / (this.baseTPS * this.warp);
+          this.simAccumulator = Math.min(this.simAccumulator + dt, stepDt * 8);
+          let steps = 0;
+          while (this.simAccumulator >= stepDt && steps < 8) {
+            this.simAccumulator -= stepDt;
+            steps++;
           }
+          if (steps > 0) this.simulation.step_many(steps);
         }
 
         this.updateCamera(now, dt);
 
-        const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
+        const interp = this.paused ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
         const shocks = this.renderCurrentFrame(now, interp, dt);
 
         const controls = document.getElementById("controls");
@@ -1734,7 +1742,7 @@ class EvoApp {
           this.hud?.updateShockButtons?.(shocks);
         }
 
-        if (now - this.lastHudUpdate >= (this.hud.isInspectorOpen() || this.burstActive ? 90 : 280)) {
+        if (now - this.lastHudUpdate >= (this.hud.isInspectorOpen() ? 90 : 280)) {
           this.lastHudUpdate = now;
           this.refreshHud(false);
         }
@@ -1799,7 +1807,7 @@ class EvoApp {
         const halfWorld = WORLD_SIZE * 0.5;
         this.audio.update(this.simulation.audio_features(), this.simulation.get_chorus(), {
           zoom: this.camera.zoom,
-          paused: this.paused,
+          paused: this.paused || Boolean(this.jump),
           cameraX: -this.camera.x * halfWorld,
           halfWorld,
         });
@@ -1810,13 +1818,12 @@ class EvoApp {
         this.notes.pulse(cladeId, strength);
       }
     }
-    // Lineages come and go fastest during a leap ahead, so listen on every frame of one.
-    if (this.burstActive || now - this.lastTuning >= 250) {
+    if (now - this.lastTuning >= 250) {
       this.lastTuning = now;
       this.score.learn(this.simulation.get_chorus());
     }
     this.simulation.fade_voices(dt);
-    if (now - this.lastNarration >= 1000 && !this.paused && !this.burstActive) {
+    if (now - this.lastNarration >= 1000 && !this.paused && !this.jump && !this.thenNow.isOpen) {
       this.lastNarration = now;
       let payload = null;
       try {
@@ -1834,7 +1841,7 @@ class EvoApp {
   refreshPeek() {
     const p = this.hoverPoint;
     let peek = null;
-    if (p && !document.body.classList.contains("ui-idle") && !this.burstActive) {
+    if (p && !document.body.classList.contains("ui-idle") && !this.jump) {
       const { worldX, worldY } = this.screenToWorld(p.x, p.y);
       const raw = this.simulation.peek_at(worldX, worldY, 10 / Math.max(this.camera.zoom, 0.6));
       if (raw) peek = JSON.parse(raw);
@@ -1964,6 +1971,8 @@ class EvoApp {
   }
 
   showUnsupportedNotice({ title, body, hint, detail }) {
+    this.jump = null;
+    this.thenNow?.cancel();
     if (this.renderLoopId !== null) {
       cancelAnimationFrame(this.renderLoopId);
       this.renderLoopId = null;

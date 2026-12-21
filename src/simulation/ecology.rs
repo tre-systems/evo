@@ -651,6 +651,8 @@ impl Simulation {
             self.recent_matings = self.recent_matings.saturating_add(1);
             self.recent_event_pan = (fx / half).clamp(-1.0, 1.0);
             self.has_recent_event = true;
+            self.family_watch
+                .birth(child_id, &[self.organisms[i].id, self.organisms[j].id]);
             newborns.push(child);
         }
 

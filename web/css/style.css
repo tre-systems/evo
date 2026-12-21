@@ -223,7 +223,8 @@ body.ui-idle .ui-chrome:focus-within {
 
 /* Open panels own the lower left; the notes step aside. */
 body:has(#fossil-drawer:not([hidden])) .field-notes,
-body:has(#controls:not(.collapsed):not([hidden])) .field-notes {
+body:has(#controls:not(.collapsed):not([hidden])) .field-notes,
+body:has(#then-now:not([hidden])) .field-notes {
   opacity: 0;
   visibility: hidden;
 }
@@ -284,6 +285,26 @@ body:has(#controls:not(.collapsed):not([hidden])) .field-notes {
 
 .field-listen:hover {
   background: #7aeed9;
+}
+
+.field-offer {
+  justify-self: start;
+  padding: 8px 15px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  font: 500 14px/1.4 var(--font-ui);
+  color: var(--accent);
+  background: var(--glass);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.field-offer:hover {
+  background: var(--accent-soft);
+}
+
+.field-offer[hidden] {
+  display: none;
 }
 
 .field-note {
@@ -430,6 +451,165 @@ body:has(#controls:not(.collapsed):not([hidden])) .field-notes {
   }
 }
 
+/* The leap ahead. The veil covers the controls, so the only choice is to stop. */
+.jump-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  background: rgba(3, 7, 17, 0.74);
+  animation: jump-dim 0.3s ease;
+}
+
+.jump-label {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.jump-count {
+  margin-bottom: 20px;
+  font-size: clamp(76px, 15vw, 132px);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.then-now {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 28;
+  display: grid;
+  gap: 18px;
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 26px 28px 24px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--glass-elevated);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+  animation: jump-dim 0.4s ease;
+}
+
+:is(.jump-veil, .then-now, .then-now-pair, .then-now-btn)[hidden] {
+  display: none;
+}
+
+@keyframes jump-dim {
+  from {
+    opacity: 0;
+  }
+}
+
+.then-now h2 {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.then-now-lead {
+  margin-top: -12px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.then-now-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.then-now-pair figure {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px 14px 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background: rgba(255, 255, 255, 0.035);
+  transition: border-color 0.25s ease, background 0.25s ease;
+}
+
+.then-now-pair figure.is-sounding {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.then-now-pair canvas {
+  justify-self: center;
+  width: 180px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 180 / 168;
+}
+
+.then-now-pair strong {
+  font-weight: 600;
+}
+
+:is(.specimen-generation, .specimen-role) {
+  color: var(--muted);
+}
+
+.then-now-fact {
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.then-now-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.then-now-btn {
+  padding: 9px 16px;
+  border: 1px solid var(--border-hi);
+  border-radius: 999px;
+  font: 500 14px/1.4 var(--font-ui);
+  color: var(--text);
+  background: none;
+  cursor: pointer;
+}
+
+.then-now-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.then-now-btn.is-primary {
+  border-color: transparent;
+  color: #04211d;
+  background: var(--accent);
+}
+
+.then-now-btn.is-primary:hover {
+  background: #7aeed9;
+}
+
+@media (max-width: 520px) {
+  .then-now {
+    gap: 14px;
+    padding: 20px 18px 18px;
+  }
+
+  .then-now-pair canvas {
+    width: 130px;
+  }
+
+  .then-now-btn {
+    padding: 11px 16px;
+  }
+}
+
 .dock {
   position: fixed;
   left: 50%;
@@ -539,19 +719,10 @@ body.ui-idle .dock:focus-within {
   border-color: rgba(103, 200, 255, 0.26);
 }
 
-.dock-pill.pill-burst:hover:not(:disabled) {
+.dock-pill.pill-burst:hover {
   background: rgba(103, 200, 255, 0.22);
   border-color: rgba(103, 200, 255, 0.48);
   color: #fff;
-}
-
-.dock-pill.pill-burst.busy,
-.dock-pill.pill-burst:disabled {
-  background: rgba(86, 224, 200, 0.22);
-  border-color: rgba(86, 224, 200, 0.56);
-  color: #e6fffb;
-  cursor: progress;
-  opacity: 0.92;
 }
 
 .dock-icon-btn {

@@ -91,7 +91,39 @@
               <span class="field-swatch" aria-hidden="true"></span><span id="field-note-text"></span>
             </button>
           </div>
+          <button id="jump-offer" type="button" class="field-offer" hidden>Leap ahead 25 generations</button>
           <div id="field-band" class="field-band" role="group" aria-label="Lineages now playing" hidden></div>
+        </section>
+
+        <!-- The leap ahead: a running count over the held tank, then founder and descendant side by side -->
+        <div id="jump-veil" class="jump-veil" hidden>
+          <p class="jump-label">Generation</p>
+          <p id="jump-count" class="jump-count">0</p>
+          <button id="jump-stop" type="button" class="then-now-btn">Stop here</button>
+        </div>
+        <section id="then-now" class="then-now" role="dialog" aria-labelledby="then-now-title" aria-describedby="then-now-lead then-now-fact" hidden>
+          <h2 id="then-now-title"></h2>
+          <p id="then-now-lead" class="then-now-lead"></p>
+          <div id="then-now-pair" class="then-now-pair">
+            <figure id="then-side">
+              <figcaption><strong>Then</strong> <span class="specimen-generation"></span></figcaption>
+              <canvas width="180" height="168" aria-hidden="true"></canvas>
+              <p class="specimen-body"></p>
+              <p class="specimen-role"></p>
+            </figure>
+            <figure id="now-side">
+              <figcaption><strong>Now</strong> <span class="specimen-generation"></span></figcaption>
+              <canvas width="180" height="168" aria-hidden="true"></canvas>
+              <p class="specimen-body"></p>
+              <p class="specimen-role"></p>
+            </figure>
+          </div>
+          <p id="then-now-fact" class="then-now-fact"></p>
+          <div class="then-now-actions">
+            <button id="then-now-close" type="button" class="then-now-btn is-primary">Keep watching</button>
+            <button id="then-now-hear" type="button" class="then-now-btn">Hear both tunes</button>
+            <button id="then-now-history" type="button" class="then-now-btn">Show the history</button>
+          </div>
         </section>
         <div id="creature-label" class="creature-label" aria-hidden="true" hidden>
           <span class="creature-label-head"><strong id="creature-label-role"></strong> <span id="creature-label-gen"></span></span>
@@ -315,7 +347,7 @@
           >
             <button type="button" class="dock-pill" data-warp="1" aria-pressed="true" title="Real-time microscopy (1)">1×</button>
             <button type="button" class="dock-pill" data-warp="4" aria-pressed="false" title="4× fast forward (4)">4×</button>
-            <button type="button" class="dock-pill pill-burst" id="burst-evolve-btn" title="Hyper-lapse forward +25 generations (G)">+25 Gen</button>
+            <button type="button" class="dock-pill pill-burst" id="burst-evolve-btn" title="Leap ahead 25 generations (G)">+25 Gen</button>
           </div>
 
           <div class="dock-divider" aria-hidden="true"></div>
@@ -684,7 +716,7 @@
             <kbd>Click water</kbd><span>Seed organic nutrient droplets</span>
             <kbd>Shift+Click / Double-click</kbd><span>Seed a small cluster of protocells</span>
             <kbd>Drag / Scroll</kbd><span>Pan and magnify the microscope view</span>
-            <kbd>G</kbd><span>Hyper-lapse forward +25 generations</span>
+            <kbd>G</kbd><span>Leap ahead 25 generations</span>
             <kbd>B</kbd><span>Drop Gen-0 ancestors back into the tank</span>
             <kbd>E</kbd><span>Toggle Fossil Record &amp; lineage strip</span>
             <kbd>1 / 4</kbd><span>Switch between 1× real-time &amp; 4× warp</span>

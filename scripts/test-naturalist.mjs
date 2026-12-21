@@ -153,6 +153,18 @@ test("tips on a touchscreen never name a key, a click or a scroll wheel", () => 
   assert.ok(!tips.some((t) => /press|click|scroll/i.test(t)), tips.join("\n"));
 });
 
+test("after a leap, old headcounts are not called a crash and the leap is no longer suggested", () => {
+  const n = new Naturalist();
+  const tank = (size) => world([{ ...lineage(1, size), share: 0.4 }]);
+  for (let t = 0; t <= 14; t++) n.observe(t, tank(100));
+  n.leaptAhead();
+  const notes = listen(n, 15, 400, tank(50));
+  assert.ok(!notes.some((t) => /crashed|leap ahead/.test(t)), notes.join("\n"));
+  assert.equal(notes.length, 4);
+  n.leaptAhead();
+  assert.equal(n.tips.length, 4);
+});
+
 test("every hue has a name", () => {
   for (let h = 0; h <= 1; h += 0.01) assert.ok(hueName(h));
 });

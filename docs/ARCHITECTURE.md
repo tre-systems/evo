@@ -38,9 +38,11 @@ src/
 │   ├── export.rs          # Zero-alloc GPU buffer writers, 35-float audio telemetry, specimen/evolution JSON
 │   ├── viewer.rs          # Read-only view for hover labels, the audio chorus, body outlines, and note glow
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
+│   ├── history.rs         # Evolution history from tick 0 to now, thinned as it grows
+│   ├── family_watch.rs    # Whose families outlast a leap ahead (narration only)
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
 │   ├── snapshot.rs        # Versioned lossless JSON snapshot export/restore (v2 + v1 backcompat, 8 MB cap)
-│   └── tests.rs           # 30 active tests + 2 #[ignore] soak tests
+│   └── tests.rs           # 32 active tests + 2 #[ignore] soak tests
 ├── web/
 │   ├── mod.rs             # wasm32-only module exports
 │   ├── webgpu.rs          # WebGpuRenderer: scene pipelines, body membranes, static rock cache, growable buffers
@@ -55,8 +57,10 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/audio.js            # Scheduling, space, loudness, event cues
 ├── js/naturalist.js       # What is worth saying about the population (pure)
 ├── js/traits.js           # Whether each new organ spreads or stays rare (pure)
-└── js/field-notes.js      # Opening line, notes, band chips, hover label
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, render/check-diagrams.mjs
+├── js/field-notes.js      # Opening line, notes, band chips, hover label
+├── js/jump.js             # The leap ahead: pacing, limits and wording (pure)
+└── js/then-now.js         # Generation count and the Then / Now card
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -69,7 +73,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js` and `traits.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js` and `field-notes.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js` and `jump.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js` and `then-now.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -130,6 +134,10 @@ The engine starts muted, and `AudioEngine` is created on the first unmute. The a
 ## Field Notes
 
 `naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: new organs and what became of them, first partnerships and courtships, spore rescues, new, returning and extinct lineages, dominance, outbreaks, crashes, and generation milestones. One-off events queue so that none is lost. `traits.js` announces a new organ as a mutation, then says that it spread (`25%` of creatures for `30 s`), stayed rare (under `5%` after `90 s`), or became rare again (under `10%`), using `eyed_share`, `predator_share` and `armored_share` from the payload. Whatever a world contains when first observed counts as its starting state. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
+
+### Leap ahead
+
+`+25 Gen` creates a `Jump`, which runs ticks in `12 ms` slices each frame until the longest family line has gained `25` generations, or `9000` ticks or `20 s` have passed, or the viewer stops it. The tank is not redrawn meanwhile, so nothing strobes and the whole frame goes to evolving. `watch_families()` marks everyone alive at the start; `FamilyWatch` then passes each creature's marks to its young, through both parents. `jump_summary_json()` returns how many of those creatures are alive or have living descendants, the largest lineage's most typical member, and the founder it descends from. The simulation never reads the marks, so a leap gives exactly the world that waiting would.
 
 ## Threading, Build & CI Gates
 

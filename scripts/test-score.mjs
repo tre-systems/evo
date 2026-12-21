@@ -194,3 +194,11 @@ test("an empty or malformed chorus is silent, not fatal", () => {
   }
   assert.equal(ladderNote([48, 52, 55], 60, -1), 55);
 });
+
+test("the tune before a leap is the founder's own, even if nobody heard it", () => {
+  const score = new Score(seededRandom(1));
+  score.learn(chorusOf(singer(1, 9, 4)));
+  const [founder, today] = score.tunesOf([4, 9]);
+  assert.deepEqual(founder, createMotif(4));
+  assert.deepEqual(today, mutateMotif(createMotif(4), 9));
+});

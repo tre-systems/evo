@@ -317,6 +317,16 @@ impl WebSimulation {
         }
     }
 
+    /// Start watching which of the creatures alive now leave family behind.
+    pub fn watch_families(&mut self) {
+        self.simulation.watch_families();
+    }
+
+    /// `JumpSummary` as JSON, or `"null"` when nothing is alive.
+    pub fn jump_summary_json(&mut self) -> String {
+        serde_json::to_string(&self.simulation.jump_summary()).unwrap_or_else(|_| "null".into())
+    }
+
     pub fn audio_features(&mut self) -> Vec<f32> {
         self.simulation.audio_features()
     }

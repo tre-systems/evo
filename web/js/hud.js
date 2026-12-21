@@ -63,7 +63,7 @@ function syncCanvasSize(canvas, cachedSize, fallbackW, fallbackH) {
  * Render a crisp vector cellular anatomy miniature of any expressed organism or
  * preserved fossil onto a HiDPI 2D canvas.
  */
-function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false, size = null } = {}) {
+export function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false, size = null } = {}) {
   if (!canvas || !cells || cells.length === 0) return;
   const { ctx, w, h } = syncCanvasSize(canvas, size, 116, 148);
 
@@ -420,7 +420,6 @@ export class EvolutionHud {
 
     this.highlightedClade = 0;
     this.lastColumnBands = [];
-    this.activeCladeOrder = [];
     this.mullerHover = null;
     this.mullerKeyIdx = -1;
     this.brainTargets = [];
@@ -470,7 +469,6 @@ export class EvolutionHud {
   reset() {
     this.highlightedClade = 0;
     this.lastColumnBands = [];
-    this.activeCladeOrder = [];
     this.mullerHover = null;
     this.mullerKeyIdx = -1;
     this.brainTargets = [];
@@ -546,7 +544,7 @@ export class EvolutionHud {
       }
     });
     this.mullerCanvas?.addEventListener("keydown", (e) => {
-      const ids = this.activeCladeOrder.filter((id) => id > 0);
+      const ids = this.livingClades();
       if (ids.length === 0) return;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
@@ -910,6 +908,11 @@ export class EvolutionHud {
     this.mullerTooltip.style.top = `${tipY}px`;
   }
 
+  /** Lineages in the newest column of the ribbon, oldest first. */
+  livingClades() {
+    return (this.lastColumnBands.at(-1)?.bands ?? []).map((b) => b.id).filter((id) => id > 0);
+  }
+
   drawMuller(snapshots) {
     if (!this.mullerCanvas) return;
     const { ctx, w, h } = syncCanvasSize(
@@ -920,7 +923,6 @@ export class EvolutionHud {
     );
     if (snapshots.length < 2) {
       this.lastColumnBands = [];
-      this.activeCladeOrder = [];
       ctx.font = '11px "JetBrains Mono", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -940,12 +942,14 @@ export class EvolutionHud {
       }
     }
     cladeOrder.sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
-    this.activeCladeOrder = cladeOrder;
 
     const colCount = snapshots.length;
+    const firstStep = snapshots[0].step;
+    const span = Math.max(1, snapshots[colCount - 1].step - firstStep);
+    const along = (i) => (snapshots[i].step - firstStep) / span;
     const series = new Map();
     for (const id of cladeOrder) {
-      series.set(id, { y0: new Float32Array(colCount), y1: new Float32Array(colCount) });
+      series.set(id, { y0: new Float32Array(colCount), y1: new Float32Array(colCount), first: colCount, last: 0 });
     }
     this.lastColumnBands = [];
 
@@ -965,12 +969,16 @@ export class EvolutionHud {
         const s = series.get(id);
         s.y0[i] = y0;
         s.y1[i] = y1;
+        if (count > 0) {
+          s.first = Math.min(s.first, i);
+          s.last = i;
+        }
         if (share > 0.004) bands.push({ id, y0, y1, share, count, maxGen: snap.max_gen });
       }
-      this.lastColumnBands.push({ bands, maxGen: snap.max_gen });
+      this.lastColumnBands.push({ bands, maxGen: snap.max_gen, along: along(i) });
     }
 
-    const xAt = (i) => (i / (colCount - 1)) * w;
+    const xAt = (i) => along(i) * w;
     for (const id of cladeOrder) {
       const meta = cladeMeta.get(id);
       const s = series.get(id);
@@ -980,9 +988,12 @@ export class EvolutionHud {
       const alpha = id === 0 ? 0.28 : isHi ? 0.96 : isHov ? 0.90 : isDim ? 0.18 : 0.78;
 
       ctx.beginPath();
-      ctx.moveTo(xAt(0), s.y0[0]);
-      for (let i = 1; i < colCount; i++) ctx.lineTo(xAt(i), s.y0[i]);
-      for (let i = colCount - 1; i >= 0; i--) ctx.lineTo(xAt(i), s.y1[i]);
+      // Most lineages in a long history were brief, so trace each only while it lived.
+      const from = Math.max(0, s.first - 1);
+      const to = Math.min(colCount - 1, s.last + 1);
+      ctx.moveTo(xAt(from), s.y0[from]);
+      for (let i = from + 1; i <= to; i++) ctx.lineTo(xAt(i), s.y0[i]);
+      for (let i = to; i >= from; i--) ctx.lineTo(xAt(i), s.y1[i]);
       ctx.closePath();
 
       ctx.fillStyle = hueToCss(meta.hue, 80, isHi || isHov ? 62 : 52, alpha);
@@ -1026,9 +1037,11 @@ export class EvolutionHud {
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     if (x < 0 || x > rect.width || y < 0 || y > rect.height) return null;
-    const idx = Math.min(
-      this.lastColumnBands.length - 1,
-      Math.max(0, Math.round((x / Math.max(rect.width, 1)) * (this.lastColumnBands.length - 1)))
+    const along = x / Math.max(rect.width, 1);
+    const distance = (column) => Math.abs(column.along - along);
+    const idx = this.lastColumnBands.reduce(
+      (best, column, i, all) => (distance(column) < distance(all[best]) ? i : best),
+      0,
     );
     const scaleY = (this.canvasSizes.get(this.mullerCanvas)?.h || rect.height || 72) / Math.max(rect.height, 1);
     const ly = y * scaleY;

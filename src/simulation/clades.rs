@@ -6,9 +6,10 @@
 use crate::genes::{ExpressedBody, Genome};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_HISTORY: usize = 160;
+use super::history::History;
+
 const MAX_FOSSILS: usize = 6;
 const ESTABLISHED_POP: u32 = 6;
 
@@ -40,6 +41,21 @@ pub struct FossilEntry {
     pub bounding_radius: f32,
     pub cells: Vec<FossilCell>,
     pub bonds: Vec<(u8, u8)>,
+}
+
+/// What a leap ahead did: the largest family now, its founder, and whose families lasted.
+#[derive(Debug, Clone, Serialize)]
+pub struct JumpSummary {
+    /// Creatures alive when the leap began.
+    pub elders: u32,
+    /// How many of them are alive or have a living descendant.
+    pub surviving: u32,
+    pub population: u32,
+    pub family_size: u32,
+    /// The founder that the largest family descends from.
+    pub founder: FossilEntry,
+    /// The largest family's most typical living member.
+    pub typical: FossilEntry,
 }
 
 /// Metadata for one phylogenetic clade.
@@ -159,7 +175,7 @@ pub struct CladeRegistry {
     next_id: u32,
     clades: BTreeMap<u32, CladeInfo>,
     pinned_founders: BTreeSet<u32>,
-    history: VecDeque<EvolutionSnapshot>,
+    history: History,
     fossils: Vec<FossilEntry>,
     live_counts: BTreeMap<u32, u32>,
     last_fossil_gen: u32,
@@ -181,7 +197,7 @@ impl CladeRegistry {
             next_id: 1,
             clades: BTreeMap::new(),
             pinned_founders: BTreeSet::new(),
-            history: VecDeque::with_capacity(MAX_HISTORY),
+            history: History::new(),
             fossils: Vec::with_capacity(MAX_FOSSILS),
             live_counts: BTreeMap::new(),
             last_fossil_gen: 0,
@@ -414,49 +430,10 @@ impl CladeRegistry {
             });
         }
 
-        // Pick clade medoids using cached ExpressedBody (zero re-expression).
         // `current_dominant` tracks #1; the Fossil Record snapshots the top morphologically
         // distinct established clade comparing full organ vectors `[photo, flag, eye, jaw, armor]`.
-        let pick_clade_medoid = |cid: u32| -> Option<FossilEntry> {
-            let mut mean = [0.0f32; 6];
-            let mut cnt = 0usize;
-            for s in samples.iter().filter(|s| s.clade_id == cid) {
-                mean[0] += s.photo_count as f32;
-                mean[1] += s.flagellum_count as f32;
-                mean[2] += s.eye_count as f32;
-                mean[3] += s.jaw_count as f32;
-                mean[4] += s.armor_count as f32;
-                mean[5] += s.cell_count as f32;
-                cnt += 1;
-            }
-            if cnt == 0 {
-                return None;
-            }
-            let inv_d = 1.0 / cnt as f32;
-            for m in &mut mean {
-                *m *= inv_d;
-            }
-            let rep = samples
-                .iter()
-                .filter(|s| s.clade_id == cid)
-                .min_by(|a, b| {
-                    let da = medoid_dist_sq(a, &mean);
-                    let db = medoid_dist_sq(b, &mean);
-                    da.total_cmp(&db)
-                        .then_with(|| b.generation.cmp(&a.generation))
-                        .then_with(|| a.cell_count.cmp(&b.cell_count))
-                })?;
-            Some(build_fossil_entry(
-                rep.genome,
-                rep.body,
-                rep.clade_id,
-                rep.generation,
-                step,
-            ))
-        };
-
         if let Some(&(dom_clade, _)) = ranked.first() {
-            if let Some(dom_entry) = pick_clade_medoid(dom_clade) {
+            if let Some(dom_entry) = clade_medoid(samples, dom_clade, step) {
                 self.current_dominant = Some(dom_entry.clone());
 
                 let fossil_pick = if self.fossils.is_empty() {
@@ -483,7 +460,7 @@ impl CladeRegistry {
                             let Some(cand) = (if cid == dom_clade {
                                 Some(dom_entry.clone())
                             } else {
-                                pick_clade_medoid(cid)
+                                clade_medoid(samples, cid, step)
                             }) else {
                                 continue;
                             };
@@ -528,10 +505,7 @@ impl CladeRegistry {
 
         self.live_counts = counts;
 
-        if self.history.len() >= MAX_HISTORY {
-            self.history.pop_front();
-        }
-        self.history.push_back(EvolutionSnapshot {
+        self.history.push(EvolutionSnapshot {
             step,
             pop,
             mean_gen: gen_sum as f32 * inv,
@@ -557,6 +531,44 @@ impl CladeRegistry {
         });
     }
 
+    /// The largest living family: its founder, its most typical member and its size.
+    pub(crate) fn largest_family(
+        &self,
+        samples: &[OrganismSample<'_>],
+        step: u32,
+    ) -> Option<(FossilEntry, FossilEntry, u32)> {
+        let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
+        for s in samples {
+            *counts.entry(s.clade_id).or_insert(0) += 1;
+        }
+        let (&cid, &size) = counts
+            .iter()
+            .max_by_key(|&(&cid, &n)| (n, std::cmp::Reverse(cid)))?;
+        let founder = self.founder_of(cid)?;
+        let founder = build_fossil_entry(
+            &founder.founder_genome,
+            &founder.founder_body,
+            founder.id,
+            founder.founder_gen,
+            founder.born_step,
+        );
+        Some((founder, clade_medoid(samples, cid, step)?, size))
+    }
+
+    /// Follow a clade's parents back to the founder it descends from.
+    fn founder_of(&self, clade_id: u32) -> Option<&CladeInfo> {
+        let mut info = self.clades.get(&clade_id)?;
+        // A parent always has a lower id, so this ends.
+        while let Some(parent) = self
+            .clades
+            .get(&info.parent_clade)
+            .filter(|p| p.id < info.id)
+        {
+            info = parent;
+        }
+        Some(info)
+    }
+
     pub fn live_count(&self, clade_id: u32) -> u32 {
         self.live_counts.get(&clade_id).copied().unwrap_or(0)
     }
@@ -578,7 +590,7 @@ impl CladeRegistry {
     }
 
     pub fn latest(&self) -> Option<&EvolutionSnapshot> {
-        self.history.back()
+        self.history.latest()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -608,7 +620,7 @@ impl CladeRegistry {
             h.max(0.0)
         };
         EvolutionPayload {
-            snapshots: self.history.iter().cloned().collect(),
+            snapshots: self.history.to_vec(),
             fossils: self.fossils.clone(),
             current_dominant: self.current_dominant.clone(),
             ancestor_alive: self.ancestor_alive,
@@ -656,7 +668,7 @@ impl CladeRegistry {
             next_id: self.next_id,
             clades,
             pinned_founders: self.pinned_founders.iter().copied().collect(),
-            history: self.history.iter().cloned().collect(),
+            history: self.history.to_vec(),
             fossils: self.fossils.clone(),
             live_counts: self.live_counts.iter().map(|(&k, &v)| (k, v)).collect(),
             last_fossil_gen: self.last_fossil_gen,
@@ -691,7 +703,7 @@ impl CladeRegistry {
             next_id: snap.next_id.max(1),
             clades,
             pinned_founders: snap.pinned_founders.into_iter().collect(),
-            history: snap.history.into_iter().collect(),
+            history: History::restore(snap.history),
             fossils: snap.fossils,
             live_counts: snap.live_counts.into_iter().collect(),
             last_fossil_gen: snap.last_fossil_gen,
@@ -729,6 +741,45 @@ pub(crate) struct CladeRegistrySnap {
     pub current_dominant: Option<FossilEntry>,
     pub ancestor_alive: u32,
     pub extinction_count: u32,
+}
+
+/// The clade member closest to its clade's mean body, using cached bodies.
+fn clade_medoid(samples: &[OrganismSample<'_>], cid: u32, step: u32) -> Option<FossilEntry> {
+    let mut mean = [0.0f32; 6];
+    let mut cnt = 0usize;
+    for s in samples.iter().filter(|s| s.clade_id == cid) {
+        mean[0] += s.photo_count as f32;
+        mean[1] += s.flagellum_count as f32;
+        mean[2] += s.eye_count as f32;
+        mean[3] += s.jaw_count as f32;
+        mean[4] += s.armor_count as f32;
+        mean[5] += s.cell_count as f32;
+        cnt += 1;
+    }
+    if cnt == 0 {
+        return None;
+    }
+    let inv_d = 1.0 / cnt as f32;
+    for m in &mut mean {
+        *m *= inv_d;
+    }
+    let rep = samples
+        .iter()
+        .filter(|s| s.clade_id == cid)
+        .min_by(|a, b| {
+            let da = medoid_dist_sq(a, &mean);
+            let db = medoid_dist_sq(b, &mean);
+            da.total_cmp(&db)
+                .then_with(|| b.generation.cmp(&a.generation))
+                .then_with(|| a.cell_count.cmp(&b.cell_count))
+        })?;
+    Some(build_fossil_entry(
+        rep.genome,
+        rep.body,
+        rep.clade_id,
+        rep.generation,
+        step,
+    ))
 }
 
 fn medoid_dist_sq(s: &OrganismSample<'_>, mean: &[f32; 6]) -> f32 {

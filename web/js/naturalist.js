@@ -36,6 +36,14 @@ export class Naturalist {
     this.reset();
   }
 
+  /** After a leap, earlier headcounts are minutes old, and the viewer knows how to leap. */
+  leaptAhead() {
+    this.populations = [];
+    const leapTip = this.tips.findIndex((tip) => tip.includes("leap ahead"));
+    if (leapTip < this.tip) return;
+    this.tips = this.tips.toSpliced(leapTip, 1);
+  }
+
   /** Start fresh for a new or restored world. */
   reset() {
     this.known = null;
