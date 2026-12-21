@@ -237,9 +237,14 @@ body:has(#controls:not(.collapsed):not([hidden])) .field-notes {
   color: var(--muted);
 }
 
+/* The opening line and the notes share one cell, so one fades into the other above the band. */
+.field-intro,
+.field-log {
+  grid-area: 1 / 1;
+  align-self: end;
+}
+
 .field-intro.is-gone {
-  position: absolute;
-  inset: auto 0 0;
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.35s ease, visibility 0s 0.35s;
