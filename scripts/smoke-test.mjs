@@ -8,7 +8,13 @@ async function launchBrowser() {
   if (process.platform === "darwin") {
     args.push("--use-gl=angle", "--use-angle=metal");
   } else if (process.platform === "linux") {
-    args.push("--disable-dev-shm-usage");
+    args.push(
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--disable-gpu-sandbox",
+      "--disable-dev-shm-usage",
+    );
   }
   const executablePath = process.env.PLAYWRIGHT_CHROME_PATH;
   if (executablePath) {
@@ -22,15 +28,18 @@ async function launchBrowser() {
 }
 
 function attachListeners(page, originUrl) {
+  const t0 = Date.now();
+  const stamp = () => Date.now() - t0;
   const pageErrors = [];
   const consoleErrors = [];
   const consoleLogs = [];
   const failedRequests = [];
 
-  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("pageerror", (err) => pageErrors.push(`[+${stamp()}ms] ${err.message}`));
   page.on("console", (msg) => {
-    if (msg.type() === "error") consoleErrors.push(msg.text());
-    else consoleLogs.push(msg.text());
+    const entry = `[+${stamp()}ms] ${msg.text()}`;
+    if (msg.type() === "error") consoleErrors.push(entry);
+    else consoleLogs.push(entry);
   });
   page.on("response", (res) => {
     if (res.status() >= 400 && res.url().startsWith(originUrl)) {
@@ -45,6 +54,16 @@ async function checkPrimaryBoot(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const { pageErrors, consoleErrors, consoleLogs, failedRequests } = attachListeners(page, origin);
+
+  await page.addInitScript(() => {
+    if (typeof GPUDevice === "function" && GPUDevice.prototype.destroy) {
+      const origDestroy = GPUDevice.prototype.destroy;
+      GPUDevice.prototype.destroy = function (...args) {
+        console.warn("SMOKE_SPY_DEVICE_DESTROY", new Error("GPUDevice.destroy").stack);
+        return origDestroy.apply(this, args);
+      };
+    }
+  });
 
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 20_000 });
 
@@ -144,7 +163,16 @@ async function checkPrimaryBoot(browser) {
           };
         })
         .catch(() => ({}));
-      console.error("SMOKE_DIAG:", JSON.stringify({ pageErrors, consoleErrors, consoleLogs, diag }));
+      console.error(
+        "SMOKE_DIAG:",
+        JSON.stringify({
+          browserVersion: browser.version(),
+          pageErrors,
+          consoleErrors,
+          consoleLogs,
+          diag,
+        }),
+      );
       throw err;
     }
 
