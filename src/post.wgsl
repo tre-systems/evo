@@ -1,15 +1,18 @@
-// Cinema-grade HDR post-processing (inspired by accreto's bloom + AgX pipeline):
-//   1. Trail fade (decay persisted HDR scene for silky motion ribbons)
-//   2. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2) — crisp core, zero fireflies
-//   3. 9-tap Jimenez radial tent downsample (1/2 → 1/4) + 5-tap bilinear-folded Gaussian H/V
-//   4. 9-tap radial tent downsample (1/4 → 1/8) for airy wide bioluminescent atmosphere
-//   5. Multi-scale bloom combine + living abyssal ocean backdrop + Troy Sobotka AgX Punchy
-//      filmic tonemap + Interleaved Gradient Noise (IGN) dithering.
+// Cinema-grade HDR post-processing with world-space reprojected wake trails:
+//   1. `fade_trails` — reproject previous half-res wake buffer by camera delta
+//      so trails stay locked in world space when panning/zooming, with gentle
+//      bioluminescent diffusion and persistence decay.
+//   2. `composite_trails` — additive composite of soft wakes into freshly cleared
+//      HDR scene underneath crisp full-res organisms.
+//   3. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2)
+//   4. 9-tap Jimenez radial tent downsample (1/2 → 1/4) + 5-tap Gaussian H/V
+//   5. 9-tap radial tent downsample (1/4 → 1/8) for airy wide atmosphere
+//   6. Multi-scale bloom combine + AgX Punchy filmic tonemap + IGN dithering.
 
 struct PostParams {
     // a = (bloom_strength, trail_persistence, exposure, time)
     a: vec4<f32>,
-    // b = (encode_srgb, 0, 0, 0)
+    // b = (encode_srgb, zoom_ratio, shift_ndc_x, shift_ndc_y)
     b: vec4<f32>,
 };
 @group(3) @binding(0) var<uniform> post: PostParams;
@@ -49,10 +52,46 @@ fn karis_weight(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + luma(max(c, vec3<f32>(0.0))));
 }
 
-// Trail fade: decay the persisted HDR scene each frame before redrawing life.
+// World-anchored wake trail reprojection + gentle water diffusion + decay.
+// Uses explicit LOD (`textureSampleLevel`) and branchless bounds masking so
+// WGSL uniformity validation succeeds across all WebGPU drivers.
 @fragment
-fn fade() -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0, 0.0, 0.0, 1.0 - post.a.y);
+fn fade_trails(in: VsOut) -> @location(0) vec4<f32> {
+    let curr_ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    let prev_ndc = curr_ndc * post.b.y + post.b.zw;
+    let prev_uv = vec2<f32>(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
+
+    let in_bounds = step(0.002, prev_uv.x)
+        * step(prev_uv.x, 0.998)
+        * step(0.002, prev_uv.y)
+        * step(prev_uv.y, 0.998);
+    let safe_uv = clamp(prev_uv, vec2<f32>(0.001), vec2<f32>(0.999));
+
+    // Subtle 5-tap water diffusion turns wakes into gossamer glowing ribbons.
+    let d = 0.65 / vec2<f32>(textureDimensions(src));
+    let c = textureSampleLevel(src, samp, safe_uv, 0.0).rgb * 0.64
+        + (textureSampleLevel(src, samp, clamp(safe_uv + vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(safe_uv - vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(safe_uv + vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(safe_uv - vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb) * 0.09;
+
+    // Extra damping when zooming sharply so trails never stretch coarsely.
+    let zoom_damp = clamp(1.0 - abs(1.0 - post.b.y) * 2.5, 0.45, 1.0);
+    let keep = clamp(post.a.y, 0.0, 0.965) * zoom_damp * in_bounds;
+    let decayed = max(c * keep - vec3<f32>(0.0005), vec3<f32>(0.0));
+    return vec4<f32>(decayed, in_bounds);
+}
+
+// Composite the soft world-space wake trail layer additively onto the freshly
+// cleared HDR scene right beneath the crisp organisms. Luminance-preserving
+// shoulder compression keeps dense feeding clusters richly coloured instead of
+// clipping to white.
+@fragment
+fn composite_trails(in: VsOut) -> @location(0) vec4<f32> {
+    let w = textureSample(src, samp, in.uv).rgb;
+    let peak = max(w.r, max(w.g, w.b));
+    let compressed = select(w, w * (1.0 / (1.0 + peak * 0.75)), peak > 1e-4);
+    return vec4<f32>(compressed * 0.70, 1.0);
 }
 
 // 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2).
@@ -74,11 +113,11 @@ fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
         / max(wc + w0 + w1 + w2 + w3, 1e-4);
 
     let y = luma(c);
-    let threshold = 0.55;
+    let threshold = 0.52;
     let knee = 0.28;
     let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
-    return vec4<f32>(c * clamp(contrib, 0.0, 1.8), 1.0);
+    return vec4<f32>(c * clamp(contrib, 0.0, 1.85), 1.0);
 }
 
 // 9-tap Jimenez radial tent downsample (smooth circular halo, zero box artifacts).
@@ -123,8 +162,7 @@ fn blur_v(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(gaussian(in.uv, vec2<f32>(0.0, 1.0)), 1.0);
 }
 
-// Troy Sobotka AgX Punchy filmic tonemap: preserves vivid bioluminescent hues
-// all the way into glowing white-hot cores with velvety abyssal blacks.
+// Troy Sobotka AgX Punchy filmic tonemap.
 fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
     let x2 = x * x;
     let x4 = x2 * x2;
@@ -155,7 +193,7 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     v = (v - min_ev) / (max_ev - min_ev);
     v = agx_default_contrast(v);
     v = agx_mat_inv * v;
-    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.12));
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.10));
     let lum = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
     v = max(vec3<f32>(lum) + (v - vec3<f32>(lum)) * 1.24, vec3<f32>(0.0));
     return clamp(pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -171,21 +209,6 @@ fn ign(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// Subtle, slowly drifting deep-ocean caustic glow so the abyss feels alive and
-// liquid without ever competing with the bioluminescent creatures.
-fn abyssal_backdrop(uv: vec2<f32>, t: f32) -> vec3<f32> {
-    let p = uv * 2.0 - 1.0;
-    let r2 = dot(p, p);
-    let w1 = sin(p.x * 2.1 + t * 0.11 + cos(p.y * 1.8 - t * 0.08));
-    let w2 = cos(p.y * 2.6 - t * 0.09 + sin(p.x * 2.3 + t * 0.07));
-    let caustic = 0.5 + 0.5 * (w1 * w2);
-    let center = exp(-r2 * 1.15);
-    let deep_indigo = vec3<f32>(0.004, 0.008, 0.022);
-    let abyss_teal = vec3<f32>(0.003, 0.015, 0.024);
-    let glow = mix(deep_indigo, abyss_teal, caustic) * (0.35 + 0.85 * center);
-    return glow + vec3<f32>(0.001, 0.002, 0.004) * pow(caustic, 3.0) * center;
-}
-
 @fragment
 fn composite(in: VsOut) -> @location(0) vec4<f32> {
     let scene = textureSample(src, samp, in.uv).rgb;
@@ -195,17 +218,16 @@ fn composite(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3-tier multi-scale bloom: crisp inner glow + velvety mid-halo + wide airy atmosphere.
     let bloom = b_half * 0.36 + b_quarter * 0.42 + b_eighth * 0.22;
-    let ambient = abyssal_backdrop(in.uv, post.a.w);
-    var hdr = scene + bloom * (post.a.x * 1.35) + ambient;
+    var hdr = scene + bloom * (post.a.x * 1.35);
 
     // Gentle deep-water vignette.
     let centered = in.uv * 2.0 - 1.0;
-    let vig = 1.0 - 0.16 * dot(centered, centered);
-    hdr *= max(vig, 0.72);
+    let vig = 1.0 - 0.14 * dot(centered, centered);
+    hdr *= max(vig, 0.76);
 
-    // Subtle local light metering so blinding blooms stay jewel-like without clipping.
+    // Subtle local light metering so rich blooms stay jewel-like without clipping.
     let surrounds = luma(b_eighth);
-    let exposure = post.a.z * mix(1.38, 1.05, smoothstep(0.10, 2.2, surrounds));
+    let exposure = post.a.z * mix(1.36, 1.04, smoothstep(0.12, 2.2, surrounds));
     var col = agx_tonemap(hdr * exposure);
 
     let encode_srgb = post.b.x > 0.5;

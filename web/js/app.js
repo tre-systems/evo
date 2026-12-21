@@ -6,81 +6,92 @@ import init, {
   SimParam,
 } from "../pkg/evo.js?v=dev";
 import { AudioEngine } from "./audio.js?v=dev";
+import { EvolutionHud } from "./hud.js?v=dev";
 
-// The simulation's starting parameters live in Rust as the single source of
-// truth (`SimulationConfig::browser_default`), tested there so the shipped
-// balance can't silently regress into a die-off. Passing an empty config string
-// to the constructor selects it; the live panel then tweaks individual
-// parameters on top via update_param. The slider start values in index.html
-// mirror those defaults (display only — the sim uses the Rust values).
 const CONFIG_JSON = "";
 const DEFAULT_SEED = 12345;
 const DEFAULT_VOLUME = 0.48;
+const DEFAULT_ZOOM = 1.28;
 
-// Curated starting worlds — each selects a seed and gentle slider overrides
-// (while leaving `reef` on Rust's canonical `SimulationConfig::browser_default`).
+// Curated starting worlds: `reef` uses Rust's canonical `browser_default`,
+// `split` launches the two-biome allopatric speciation lab from one ancestor,
+// and `hunt` runs the hydrothermal-vent arms race.
 const SCENARIOS = {
   reef: {
     label: "Reef Bloom",
     seed: DEFAULT_SEED,
+    biome: 0,
     tempo: 30,
     params: {},
-    visual: { glow: 0.36, trails: 0.835, brightness: 0.8, size: 0.2 },
+    visual: { glow: 0.40, trails: 0.87, brightness: 0.92, size: 0.62 },
+  },
+  split: {
+    label: "Split Reef · Speciation Lab",
+    seed: 202607,
+    biome: 1,
+    tempo: 30,
+    params: {
+      "ambient-energy": 1.55,
+      "death-chance": 0.015,
+    },
+    visual: { glow: 0.40, trails: 0.86, brightness: 0.94, size: 0.62 },
   },
   hunt: {
-    label: "Abyssal Hunt",
+    label: "Abyssal Vents",
     seed: 42071,
-    tempo: 42,
+    biome: 2,
+    tempo: 36,
     params: {
-      "predation-reach": 14,
-      "particle-force": 0.4,
-      "ambient-energy": 1.25,
-      "energy-cost": 0.24,
+      "predation-reach": 12,
+      "particle-force": 0.25,
+      "ambient-energy": 1.65,
+      "energy-cost": 0.14,
     },
-    visual: { glow: 0.42, trails: 0.855, brightness: 0.85, size: 0.2 },
+    visual: { glow: 0.44, trails: 0.88, brightness: 0.95, size: 0.64 },
   },
   drift: {
     label: "Plankton Drift",
     seed: 7331,
-    tempo: 18,
+    biome: 0,
+    tempo: 20,
     params: {
-      "predation-reach": 3,
-      "particle-force": 0.1,
+      "predation-reach": 4,
+      "particle-force": 0.10,
       "particle-friction": 0.97,
-      "ambient-energy": 1.25,
-      "food-regrow": 0.045,
+      "ambient-energy": 1.55,
+      "food-regrow": 0.048,
     },
-    visual: { glow: 0.44, trails: 0.885, brightness: 0.82, size: 0.22 },
+    visual: { glow: 0.45, trails: 0.90, brightness: 0.92, size: 0.66 },
   },
   clash: {
     label: "Speciation Clash",
     seed: 88888,
+    biome: 0,
     tempo: 34,
     params: {
-      "particle-force": 0.65,
-      "predation-reach": 11,
-      "repro-threshold": 0.4,
-      "edge-repulsion": 0.45,
+      "particle-force": 0.45,
+      "predation-reach": 10,
+      "repro-threshold": 0.45,
+      "edge-repulsion": 0.40,
     },
-    visual: { glow: 0.38, trails: 0.84, brightness: 0.82, size: 0.2 },
+    visual: { glow: 0.42, trails: 0.87, brightness: 0.94, size: 0.62 },
   },
   random: {
     label: "Random Universe",
     randomSeed: true,
+    biome: 0,
     tempo: 30,
     params: {},
-    visual: { glow: 0.36, trails: 0.835, brightness: 0.8, size: 0.2 },
+    visual: { glow: 0.40, trails: 0.87, brightness: 0.92, size: 0.62 },
   },
 };
 
-// Ecosystem + motion sliders, each mapping one DOM slider to one SimParam.
-// Adding a slider is a one-line entry here plus the markup in index.html.
 const SLIDERS = [
   { id: "edge-repulsion", valueId: "pressure-value", param: SimParam.EdgeRepulsion, decimals: 2 },
-  { id: "death-chance", valueId: "death-value", param: SimParam.DeathChance, decimals: 2 },
+  { id: "death-chance", valueId: "death-value", param: SimParam.DeathChance, decimals: 3 },
   { id: "repro-threshold", valueId: "repro-value", param: SimParam.ReproThreshold, decimals: 2 },
   { id: "energy-cost", valueId: "energy-value", param: SimParam.EnergyCost, decimals: 2 },
-  { id: "particle-force", valueId: "pforce-value", param: SimParam.ParticleForce, decimals: 1 },
+  { id: "particle-force", valueId: "pforce-value", param: SimParam.ParticleForce, decimals: 2 },
   { id: "particle-friction", valueId: "pfriction-value", param: SimParam.ParticleFriction, decimals: 2 },
   { id: "ambient-energy", valueId: "food-value", param: SimParam.Food, decimals: 2 },
   { id: "predation-reach", valueId: "predation-value", param: SimParam.Predation, decimals: 0 },
@@ -89,9 +100,6 @@ const SLIDERS = [
   { id: "food-floor", valueId: "food-floor-value", param: SimParam.FoodFloor, decimals: 2 },
 ];
 
-// Visual sliders — purely cosmetic, applied instantly via renderer.set_visual_params
-// so dragging one is immediately visible (the delight controls). `key` indexes the
-// app's `visual` state object.
 const VISUAL_SLIDERS = [
   { id: "glow", valueId: "glow-value", key: "glow", decimals: 2 },
   { id: "trails", valueId: "trails-value", key: "trails", decimals: 3 },
@@ -99,14 +107,47 @@ const VISUAL_SLIDERS = [
   { id: "creature-size", valueId: "size-value", key: "size", decimals: 2 },
 ];
 
+const COLOR_MODES = ["Lineage", "Diet", "Speed", "Armor & Sense", "Health"];
+const SHOCK_LABELS = ["Famine drought", "Apex predator wave", "Mutagen pulse", "Nutrient bloom"];
+
+// Install roving-tabindex fallback ONLY when native `focusgroup` is unavailable.
+function installToolbarKeyboardFallback(bar) {
+  if (!bar || "focusGroup" in HTMLElement.prototype) return;
+  const items = [...bar.querySelectorAll("button")];
+  if (items.length === 0) return;
+  items.forEach((b, i) => {
+    b.tabIndex = i === 0 ? 0 : -1;
+  });
+  bar.addEventListener("focusin", ({ target }) => {
+    if (items.includes(target)) {
+      items.forEach((b) => {
+        b.tabIndex = b === target ? 0 : -1;
+      });
+    }
+  });
+  bar.addEventListener("keydown", (e) => {
+    const idx = items.indexOf(document.activeElement);
+    if (idx < 0) return;
+    const rtl = getComputedStyle(bar).direction === "rtl";
+    let next = -1;
+    if (e.key === "ArrowRight") next = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (e.key === "ArrowLeft") next = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      items[next].focus();
+    }
+  });
+}
+
 class EvolutionApp {
   constructor() {
     this.simulation = null;
     this.renderer = null;
     this.canvas = null;
     this.animationId = null;
-    // Render-upload gating: the instance buffer is repacked only when the sim
-    // step advances (see render()); other frames re-use the cached pointer.
+
     this.lastRenderedStep = -1;
     this.entityPtr = 0;
     this.entityCount = 0;
@@ -114,62 +155,54 @@ class EvolutionApp {
     this.foodCount = 0;
     this.effectPtr = 0;
     this.effectCount = 0;
-    // Simulation ticks per second. The renderer runs at full refresh rate and
-    // interpolates between ticks, so a low sim rate gives smooth, fluid, slow
-    // motion (and far less birth/death flicker) rather than 60 jumps a second.
+
+    // Base simulation rate (ticks/sec) × warp multiplier (1, 2, 4, 8).
     this.targetFPS = 30;
+    this.warpFactor = 1;
+    this.simAccumulatorMs = 0;
     this.paused = false;
     this.visualTime = 0;
     this.lastFrameTime = 0;
 
-    // Cosmetic visual params (the Visuals sliders), pushed to the renderer via
-    // applyVisualParams(). Defaults match the renderer's built-in cinematic look.
-    this.visual = { glow: 0.36, trails: 0.835, brightness: 0.8, size: 0.2 };
-    // Trait lens: 0=lineage hue, 1=speed, 2=health, 3=behaviour.
+    this.visual = { glow: 0.40, trails: 0.87, brightness: 0.92, size: 0.62 };
     this.colorMode = 0;
 
-    // Generative audio: on by default, but browsers require a user gesture to
-    // start a Web Audio context, so the engine is built + resumed on the first
-    // interaction (see armAudioAutostart). Toggle with the Sound button or M.
     this.audio = null;
     this.audioEnabled = true;
     this.volume = DEFAULT_VOLUME;
     this.lastAudioTime = 0;
+    this.lastHudTime = 0;
 
-    // Optional `?scenario=` and `?seed=` URL parameters.
     const initial = this.resolveInitialWorld();
     this.scenarioKey = initial.scenarioKey;
     this.seed = initial.seed;
+    this.biomeMode = SCENARIOS[this.scenarioKey]?.biome ?? 0;
+
     this.sliderDefaults = new Map();
     this.toastTimer = null;
     this.loadingDismissed = false;
     this.wakeLock = null;
     this.keepAwake = false;
 
-    // Optional nature-documentary auto-director camera (toggle with `A`).
-    // Smoothly glides between active clusters, hunts, and feeding patches,
-    // and yields immediately whenever the user pans, zooms, or frames.
     this.autoCamera = false;
     this.autoCameraIndex = 0;
     this.nextAutoCutTime = 0;
+    this.followInspected = false;
 
-    // Camera state. The default zoom fills the frame with the settled swarm so
-    // the view isn't mostly empty void. `target` is where the camera eases to:
-    // programmatic moves (frame/reset/auto-cam) animate toward it, while manual
-    // pan/zoom snap both `camera` and `target` together so they never fight.
-    this.camera = {
-      zoom: 1.65,
-      x: 0.0,
-      y: 0.0,
-    };
-    this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
+    this.camera = { zoom: DEFAULT_ZOOM, x: 0.0, y: 0.0 };
+    this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0.0, y: 0.0 };
+
+    this.hud = new EvolutionHud({
+      onSelectClade: (cladeId) => this.selectClade(cladeId),
+      onClearInspect: () => this.clearInspection(),
+      onToggleFollow: () => this.toggleFollowInspected(),
+    });
 
     this.init();
   }
 
   async init() {
     try {
-      // Check for SharedArrayBuffer support (required for wasm-bindgen-rayon)
       if (!window.SharedArrayBuffer) {
         this.showUnsupportedNotice({
           title: "Cross-origin isolation required",
@@ -179,7 +212,6 @@ class EvolutionApp {
         return;
       }
 
-      // Initialize WebGPU check early before loading simulation if unavailable
       if (!navigator.gpu) {
         this.showUnsupportedNotice({
           title: "WebGPU required",
@@ -189,31 +221,33 @@ class EvolutionApp {
         return;
       }
 
-      // Initialize WASM
       await init();
       init_panic_hook();
-
-      // Initialize thread pool
       await initThreadPool(navigator.hardwareConcurrency);
 
-      // Get the canvas and build the simulation.
       this.canvas = document.getElementById("simulation-canvas");
       this.createSimulation();
 
-      // Initialize WebGPU renderer (required - no fallback)
       console.log("Initializing WebGPU renderer...");
       this.renderer = await WebGpuRenderer.create(this.canvas);
       console.log("WebGPU renderer initialized successfully!");
 
       this.setupEventListeners();
       this.applyScenarioOverrides(this.scenarioKey);
-      this.applyVisualParams(); // push the cinematic defaults into the renderer
-      this.armAudioAutostart(); // sound is on by default; starts on first gesture
+      this.applyVisualParams();
+      this.renderer.set_biome_mode(this.biomeMode);
+      this.armAudioAutostart();
+      this.refreshHud(true);
       this.startRenderLoop();
       document.body.dataset.evoReady = "1";
     } catch (error) {
       console.error("Failed to initialize:", error);
-      const message = error instanceof Error ? error.message : String(error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : error instanceof Uint8Array
+            ? new TextDecoder().decode(error)
+            : String(error);
       const isWebGpuError = /adapter|device|surface|webgpu|gpu/i.test(message);
       this.showUnsupportedNotice({
         title: isWebGpuError ? "WebGPU required" : "Unable to start simulation",
@@ -230,13 +264,35 @@ class EvolutionApp {
     const panelControls = this.setupPanelControls();
     this.setupSliders();
     this.setupActionButtons();
+    this.setupWarpToolbar();
     this.setupDrawerTools();
     this.setupKeyboardShortcuts(panelControls);
     this.setupCanvasCamera(panelControls);
   }
 
-  // Control panel: a discreet SVG cog toggles it (tap) and drags it (press +
-  // move), and fades away after stillness so the canvas stays 100% unobstructed.
+  setupWarpToolbar() {
+    const bar = document.getElementById("warp-toolbar");
+    if (!bar) return;
+    installToolbarKeyboardFallback(bar);
+    bar.querySelectorAll(".warp-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const w = Number.parseInt(btn.dataset.warp || "1", 10);
+        this.setWarp(w);
+      });
+    });
+  }
+
+  setWarp(factor) {
+    const allowed = [1, 2, 4, 8];
+    const next = allowed.includes(factor) ? factor : 1;
+    this.warpFactor = next;
+    document.querySelectorAll("#warp-toolbar .warp-btn").forEach((btn) => {
+      const w = Number.parseInt(btn.dataset.warp || "1", 10);
+      btn.setAttribute("aria-pressed", String(w === next));
+    });
+    this.showToast(next === 1 ? "Speed 1×" : `Evolution warp ${next}×`);
+  }
+
   setupPanelControls() {
     const panel = document.getElementById("controls");
     const handle = document.getElementById("controls-toggle");
@@ -259,9 +315,7 @@ class EvolutionApp {
     const setCollapsed = (collapsed) => {
       panel.classList.toggle("collapsed", collapsed);
       handle.setAttribute("aria-expanded", String(!collapsed));
-      handle.title = collapsed
-        ? "Show controls (drag to move)"
-        : "Hide controls (drag to move)";
+      handle.title = collapsed ? "Show controls (drag to move)" : "Hide controls (drag to move)";
       if (collapsed) {
         scheduleHide();
       } else {
@@ -273,7 +327,6 @@ class EvolutionApp {
       panel.style.left = left + "px";
       panel.style.top = top + "px";
       panel.style.right = "auto";
-      // Dragging switches off the centred bottom default (CSS left/bottom/transform).
       panel.style.bottom = "auto";
       panel.style.transform = "none";
     };
@@ -291,16 +344,12 @@ class EvolutionApp {
     };
     const collapse = () => setCollapsed(true);
 
-    // Reveal the collapsed cog on pointer or keyboard activity, then fade again
-    // once the viewer sits back to watch.
     window.addEventListener("pointermove", revealChrome, { passive: true });
     window.addEventListener("pointerdown", revealChrome, { passive: true });
     window.addEventListener("keydown", revealChrome, { passive: true });
     panel.addEventListener("focusin", revealChrome);
     scheduleHide();
 
-    // Clicking anywhere outside the open panel dismisses it. Using pointerdown
-    // ensures dragging a slider thumb outside the panel never closes it.
     document.addEventListener("pointerdown", (e) => {
       if (isOpen() && !panel.contains(e.target)) {
         collapse();
@@ -366,8 +415,6 @@ class EvolutionApp {
     return { toggle, collapse, isOpen };
   }
 
-  // Instant actions — immediate, visible effect on the population without
-  // touching the (deliberately gradual) ecosystem balance.
   setupActionButtons() {
     const scenarioSelect = document.getElementById("scenario-select");
     if (scenarioSelect) {
@@ -390,14 +437,21 @@ class EvolutionApp {
     document.getElementById("cull").addEventListener("click", () => {
       this.simulation.cull(0.5);
       if (this.audio && this.audioEnabled) this.audio.cullSigh();
-      this.lastRenderedStep = -1; // force a repack so the change shows at once
+      this.lastRenderedStep = -1;
       this.showToast("Population culled");
     });
     document.getElementById("bloom").addEventListener("click", () => {
-      this.simulation.bloom(500);
+      this.simulation.bloom(400);
       if (this.audio && this.audioEnabled) this.audio.bloomChime(0.5, 0.5);
       this.lastRenderedStep = -1;
       this.showToast("Life bloomed");
+    });
+
+    document.querySelectorAll(".shock-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const kind = Number.parseInt(btn.dataset.shock || "0", 10);
+        this.triggerShock(kind);
+      });
     });
 
     const autopilotToggle = document.getElementById("autopilot-toggle");
@@ -416,8 +470,6 @@ class EvolutionApp {
       });
     }
 
-    // Sound toggle. The click is the user gesture that lets the Web Audio context
-    // start; the engine is built lazily on first enable.
     const soundBtn = document.getElementById("sound");
     if (soundBtn) {
       soundBtn.addEventListener("click", () => this.toggleSound());
@@ -425,7 +477,15 @@ class EvolutionApp {
     this.syncSoundControls();
   }
 
-  // Drawer footer tools & Screen Wake Lock (collection parity with galacto/accreto).
+  triggerShock(kind) {
+    if (!this.simulation) return;
+    this.simulation.trigger_shock(kind);
+    if (this.audio && this.audioEnabled) this.audio.shockCue(kind);
+    this.lastRenderedStep = -1;
+    this.refreshHud(true);
+    this.showToast(SHOCK_LABELS[kind] || "Selection shock");
+  }
+
   setupDrawerTools() {
     const shareBtn = document.getElementById("share-seed-btn");
     if (shareBtn) {
@@ -437,7 +497,6 @@ class EvolutionApp {
       posterBtn.addEventListener("click", () => this.savePoster());
     }
 
-    // Only expose "Keep screen awake" on browsers that implement Wake Lock API.
     const wakeRow = document.getElementById("wake-row");
     const wakeToggle = document.getElementById("keep-awake");
     if ("wakeLock" in navigator && wakeRow && wakeToggle) {
@@ -465,8 +524,7 @@ class EvolutionApp {
     }
   }
 
-  // Keyboard shortcuts (ignored while editing controls).
-  setupKeyboardShortcuts({ toggle, collapse }) {
+  setupKeyboardShortcuts({ toggle, collapse, isOpen }) {
     document.addEventListener("keydown", (e) => {
       if (
         e.target.tagName === "INPUT" ||
@@ -477,13 +535,27 @@ class EvolutionApp {
       }
       if (e.key === "h" || e.key === "H") {
         toggle();
+      } else if (e.key === "e" || e.key === "E") {
+        this.hud.toggle();
       } else if (e.key === "Escape") {
         const popover = document.getElementById("shortcuts-popover");
         if (popover && popover.matches(":popover-open")) return;
-        collapse();
+        if (isOpen()) {
+          collapse();
+        } else {
+          this.clearInspection();
+        }
       } else if (e.code === "Space" || e.key === " ") {
         e.preventDefault();
         this.togglePause();
+      } else if (e.key === "1") {
+        this.setWarp(1);
+      } else if (e.key === "2") {
+        this.setWarp(2);
+      } else if (e.key === "4") {
+        this.setWarp(4);
+      } else if (e.key === "8") {
+        this.setWarp(8);
       } else if (e.key === "r" || e.key === "R") {
         this.reset();
         this.showToast("Restarted world");
@@ -505,15 +577,13 @@ class EvolutionApp {
     });
   }
 
-  // Unified pointer + wheel camera controls: wheel or two-finger pinch zooms,
-  // drag pans 1:1 with isotropic aspect correction, tap/click drops food.
   setupCanvasCamera(panelControls) {
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.setAutoCamera(false, { silent: true });
       const factor = Math.exp(-e.deltaY * 0.001);
-      this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.1), 10.0);
-      this.cameraTarget.zoom = this.camera.zoom; // manual zoom: no tween lag
+      this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.25), 10.0);
+      this.cameraTarget.zoom = this.camera.zoom;
     }, { passive: false });
 
     const pointers = new Map();
@@ -547,8 +617,6 @@ class EvolutionApp {
 
     this.canvas.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      // If the control panel is open, this outside click is dismissing it
-      // rather than dropping food (still allow drag-to-pan).
       dismissedPanel = panelControls.isOpen();
       this.canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -561,6 +629,7 @@ class EvolutionApp {
         multiTouch = true;
         moved = true;
         this.setAutoCamera(false, { silent: true });
+        this.setFollowInspected(false);
         const p = getPinch();
         pinchDist = p.dist;
         pinchMidX = p.midX;
@@ -580,7 +649,7 @@ class EvolutionApp {
         const p = getPinch();
         if (pinchDist > 4 && p.dist > 4) {
           const factor = p.dist / pinchDist;
-          this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.1), 10.0);
+          this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.25), 10.0);
           this.cameraTarget.zoom = this.camera.zoom;
         }
         panByPixels(p.midX - pinchMidX, p.midY - pinchMidY);
@@ -594,6 +663,7 @@ class EvolutionApp {
         if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
           moved = true;
           this.setAutoCamera(false, { silent: true });
+          this.setFollowInspected(false);
         }
         if (moved) panByPixels(dxPx, dyPx);
       }
@@ -616,7 +686,7 @@ class EvolutionApp {
         if (e.shiftKey) {
           this.seedLifeAtScreen(e.clientX, e.clientY);
         } else {
-          this.dropFoodAtScreen(e.clientX, e.clientY);
+          this.handleCanvasTap(e.clientX, e.clientY);
         }
       }
       if (pointers.size === 0) {
@@ -631,8 +701,52 @@ class EvolutionApp {
     });
   }
 
-  // Wire every parameter slider from the SLIDERS table; the sim-speed slider is
-  // special — it sets the tick rate, not a SimParam.
+  // Smart click: clicking directly on a creature inspects it and highlights its
+  // entire clade; clicking open water drops a renewable food cloud.
+  handleCanvasTap(clientX, clientY) {
+    if (!this.simulation) return;
+    const { worldX, worldY, nx, ny } = this.screenToWorld(clientX, clientY);
+    const pickRadius = Math.max(14, (this.simulation.get_world_size() * 0.022) / Math.max(this.camera.zoom, 0.4));
+    if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
+      this.lastRenderedStep = -1;
+      this.refreshHud(true);
+      if (this.audio && this.audioEnabled) this.audio.ping(nx, ny);
+      return;
+    }
+    this.dropFoodAtScreen(clientX, clientY);
+  }
+
+  selectClade(cladeId) {
+    if (!this.simulation) return;
+    this.simulation.set_highlighted_clade(cladeId);
+    if (cladeId === 0) this.setFollowInspected(false);
+    this.lastRenderedStep = -1;
+    this.refreshHud(true);
+  }
+
+  clearInspection() {
+    if (!this.simulation) return;
+    this.simulation.clear_inspection();
+    this.setFollowInspected(false);
+    this.lastRenderedStep = -1;
+    this.refreshHud(true);
+  }
+
+  setFollowInspected(on) {
+    this.followInspected = Boolean(on);
+    if (this.followInspected) {
+      this.setAutoCamera(false, { silent: true });
+    }
+    this.hud.setFollowState(this.followInspected);
+  }
+
+  toggleFollowInspected() {
+    this.setFollowInspected(!this.followInspected);
+    if (this.followInspected) {
+      this.showToast("Following organism");
+    }
+  }
+
   setupSliders() {
     for (const s of SLIDERS) {
       const el = document.getElementById(s.id);
@@ -645,8 +759,6 @@ class EvolutionApp {
       });
     }
 
-    // Visual sliders: update local state + the value label, then push to the
-    // renderer immediately so the effect is visible as you drag.
     for (const s of VISUAL_SLIDERS) {
       const el = document.getElementById(s.id);
       if (!el) continue;
@@ -658,8 +770,6 @@ class EvolutionApp {
       });
     }
 
-    // Trait lens: cycle what creature colour represents.
-    const COLOR_MODES = ["Lineage", "Speed", "Health", "Behaviour"];
     const colorBtn = document.getElementById("color-mode");
     if (colorBtn) {
       colorBtn.addEventListener("click", () => {
@@ -669,8 +779,6 @@ class EvolutionApp {
       });
     }
 
-    // Sim Speed sets the simulation tick rate (ticks/sec); the renderer keeps
-    // interpolating at full refresh rate, so lower = slower, smoother motion.
     const simSpeedSlider = document.getElementById("sim-speed");
     simSpeedSlider.addEventListener("input", (e) => {
       const value = parseFloat(e.target.value);
@@ -679,7 +787,6 @@ class EvolutionApp {
     });
   }
 
-  // Parse optional `?scenario=<key>` and `?seed=<n>` URL parameters.
   resolveInitialWorld() {
     let scenarioKey = "reef";
     let explicitSeed = null;
@@ -705,7 +812,6 @@ class EvolutionApp {
     return { scenarioKey, seed };
   }
 
-  // Apply a scenario's slider/param/visual preset onto the live simulation and DOM.
   applyScenarioOverrides(scenarioKey) {
     const spec = SCENARIOS[scenarioKey] || SCENARIOS.reef;
     for (const s of SLIDERS) {
@@ -751,6 +857,7 @@ class EvolutionApp {
     const spec = SCENARIOS[scenarioKey];
     if (!spec) return;
     this.scenarioKey = scenarioKey;
+    this.biomeMode = spec.biome ?? 0;
     this.seed = spec.randomSeed
       ? Math.floor(Math.random() * 1_000_000_000) + 1
       : spec.seed;
@@ -776,47 +883,51 @@ class EvolutionApp {
     } catch {}
   }
 
-  // Size the canvas backing buffer for crisp HiDPI / Retina rendering (capped at 2x).
   sizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.max(1, Math.round(window.innerWidth * dpr));
     this.canvas.height = Math.max(1, Math.round(window.innerHeight * dpr));
   }
 
-  // Match the shader's isotropic `aspect_scale()` so pan and click stay 1:1.
   getAspectScale() {
     const rect = this.canvas.getBoundingClientRect();
     const a = rect.width / Math.max(rect.height, 1);
     return { x: Math.min(1, 1 / a), y: Math.min(1, a), rect };
   }
 
-  // Size the canvas to the window and build a fresh deterministic simulation.
-  // Shared by init(), reset(), and newUniverse() so construction lives in one place.
   createSimulation() {
     this.sizeCanvas();
-    // Use CSS viewport size for world coordinates so Retina DPR sharpens pixels
-    // without thinning out ecosystem density.
     const worldSize = Math.max(window.innerWidth, window.innerHeight);
-    this.simulation = WebSimulation.with_seed(worldSize, CONFIG_JSON, this.seed);
-    this.lastRenderedStep = -1; // fresh sim — force a repack on the next frame
+    this.simulation = WebSimulation.with_seed_and_biome(
+      worldSize,
+      CONFIG_JSON,
+      this.seed,
+      this.biomeMode
+    );
+    this.lastRenderedStep = -1;
+    this.simAccumulatorMs = 0;
   }
 
   reset() {
     this.paused = false;
     this.syncPauseButton();
     this.setAutoCamera(false, { silent: true });
+    this.setFollowInspected(false);
     this.createSimulation();
     this.applyScenarioOverrides(this.scenarioKey);
-    // Ease back to the default framing as the new world spawns and grows.
-    this.cameraTarget = { zoom: 1.65, x: 0.0, y: 0.0 };
+    if (this.renderer) {
+      this.renderer.set_biome_mode(this.biomeMode);
+      this.renderer.reset_trails();
+    }
+    this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0.0, y: 0.0 };
+    this.refreshHud(true);
   }
 
-  // Freeze or resume simulation time (Space key or Pause button). Camera
-  // pan/zoom and cursor actions stay active while paused.
   togglePause() {
     this.paused = !this.paused;
     if (!this.paused) {
-      this.lastUpdateTime = performance.now();
+      this.lastFrameTime = performance.now();
+      this.simAccumulatorMs = 0;
     }
     this.syncPauseButton();
     this.showToast(this.paused ? "Paused" : "Resumed");
@@ -829,19 +940,17 @@ class EvolutionApp {
     btn.classList.toggle("active", this.paused);
   }
 
-  // Roll a brand-new random universe (fresh particle-life physics + lineages)
-  // and reflect it in `?seed=` so memorable worlds can be bookmarked or shared.
   newUniverse() {
     this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
     const select = document.getElementById("scenario-select");
     if (select) select.value = "random";
     this.scenarioKey = "random";
+    this.biomeMode = 0;
     this.syncUrlParams();
     this.reset();
     this.showToast("New universe · seed " + this.seed);
   }
 
-  // Toggle the optional nature-documentary auto-director camera (`A` key).
   toggleAutoCamera() {
     this.setAutoCamera(!this.autoCamera);
   }
@@ -849,6 +958,7 @@ class EvolutionApp {
   setAutoCamera(on, { silent = false } = {}) {
     const changed = this.autoCamera !== on;
     this.autoCamera = on;
+    if (on) this.setFollowInspected(false);
     const toggle = document.getElementById("autopilot-toggle");
     if (toggle && toggle.checked !== on) toggle.checked = on;
     if (on) {
@@ -864,41 +974,45 @@ class EvolutionApp {
     const f = this.simulation.get_hotspot_focus(this.autoCameraIndex++);
     const half = this.simulation.get_world_size() / 2;
     const r = Math.max(f[2], 1e-3);
-    this.cameraTarget.zoom = Math.min(Math.max((0.72 * half) / r, 1.3), 4.2);
+    this.cameraTarget.zoom = Math.min(Math.max((0.72 * half) / r, 1.15), 3.6);
     this.cameraTarget.x = -f[0] / half;
     this.cameraTarget.y = f[1] / half;
     this.nextAutoCutTime = now + 7500;
   }
 
-  // Smoothly ease the live camera toward its target each frame. Manual pan/zoom
-  // keep target == camera, so this only animates programmatic moves.
   updateCamera(currentTime) {
-    if (this.autoCamera && currentTime >= this.nextAutoCutTime) {
+    if (this.followInspected && this.simulation) {
+      const pos = this.simulation.get_selected_position();
+      if (pos && pos.length === 2) {
+        const half = this.simulation.get_world_size() / 2;
+        this.cameraTarget.x = -pos[0] / half;
+        this.cameraTarget.y = pos[1] / half;
+      } else {
+        this.setFollowInspected(false);
+      }
+    } else if (this.autoCamera && currentTime >= this.nextAutoCutTime) {
       this.advanceAutoCamera(currentTime);
     }
     const c = this.camera;
     const t = this.cameraTarget;
-    const k = this.autoCamera ? 0.025 : 0.1;
+    const k = this.followInspected ? 0.14 : this.autoCamera ? 0.025 : 0.1;
     c.zoom += (t.zoom - c.zoom) * k;
     c.x += (t.x - c.x) * k;
     c.y += (t.y - c.y) * k;
   }
 
-  // Frame the live swarm: centre on its centroid and zoom so it fills most of
-  // the view. Animated via the camera tween. Bound to the 'f' key.
   frame() {
     if (!this.simulation) return;
     this.setAutoCamera(false, { silent: true });
-    const f = this.simulation.get_view_focus(); // [cx, cy, radius] in world units
+    this.setFollowInspected(false);
+    const f = this.simulation.get_view_focus();
     const half = this.simulation.get_world_size() / 2;
     const r = Math.max(f[2], 1e-3);
-    // A world point at distance r maps to ndc r/half; fit it to ~78% of the view.
-    this.cameraTarget.zoom = Math.min(Math.max((0.78 * half) / r, 0.3), 8.0);
+    this.cameraTarget.zoom = Math.min(Math.max((0.78 * half) / r, 0.35), 6.0);
     this.cameraTarget.x = -f[0] / half;
     this.cameraTarget.y = f[1] / half;
   }
 
-  // Convert screen coordinates to world coordinates (inverting shader.wgsl).
   screenToWorld(clientX, clientY) {
     const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
     const nx = (clientX - rect.left) / rect.width;
@@ -915,19 +1029,16 @@ class EvolutionApp {
     };
   }
 
-  // Drop a patch of food at a screen position (a canvas tap/click).
   dropFoodAtScreen(clientX, clientY) {
     if (!this.simulation) return;
     const { worldX, worldY, nx, ny } = this.screenToWorld(clientX, clientY);
     this.simulation.drop_food(worldX, worldY);
     if (this.audio && this.audioEnabled) {
-      // A note that sounds like where you clicked (pitch by height, pan by side).
       this.audio.ping(nx, ny);
     }
-    this.lastRenderedStep = -1; // force a repack so the drop shows at once
+    this.lastRenderedStep = -1;
   }
 
-  // Seed a burst of fresh creatures at a screen position (Shift+click or dbl-click).
   seedLifeAtScreen(clientX, clientY) {
     if (!this.simulation) return;
     const { worldX, worldY, nx, ny } = this.screenToWorld(clientX, clientY);
@@ -935,12 +1046,9 @@ class EvolutionApp {
     if (this.audio && this.audioEnabled) {
       this.audio.bloomChime(nx, ny);
     }
-    this.lastRenderedStep = -1; // force a repack so the burst shows even while paused
+    this.lastRenderedStep = -1;
   }
 
-  // Toggle the generative soundscape (also bound to the M key). The first enable
-  // lazily builds the engine; the triggering click/keypress is the gesture that
-  // lets the audio context start.
   async toggleSound() {
     if (!this.audio) {
       try {
@@ -965,7 +1073,6 @@ class EvolutionApp {
     this.syncSoundControls();
   }
 
-  // Reflect audio mute & volume level on the drawer controls.
   syncSoundControls() {
     const btn = document.getElementById("sound");
     if (btn) {
@@ -981,8 +1088,6 @@ class EvolutionApp {
     }
   }
 
-  // Audio is on by default, but a Web Audio context can't start until a user
-  // gesture — so build + resume the engine on the first interaction.
   armAudioAutostart() {
     const start = () => {
       window.removeEventListener("pointerdown", start);
@@ -1004,7 +1109,6 @@ class EvolutionApp {
     window.addEventListener("keydown", start);
   }
 
-  // Ephemeral top-center confirmation toast (never stays on screen).
   showToast(message) {
     const el = document.getElementById("status-toast");
     if (!el) return;
@@ -1016,7 +1120,6 @@ class EvolutionApp {
     }, 1800);
   }
 
-  // Dissolve the initial boot overlay right after the first rendered frame.
   dismissLoading() {
     if (this.loadingDismissed) return;
     this.loadingDismissed = true;
@@ -1028,7 +1131,6 @@ class EvolutionApp {
     }, 520);
   }
 
-  // Copy a direct bookmarkable link to the current universe seed.
   async shareSeed() {
     const url = new URL(window.location.href);
     url.searchParams.set("seed", String(this.seed));
@@ -1045,8 +1147,6 @@ class EvolutionApp {
     }
   }
 
-  // Capture a crisp PNG snapshot synchronously after a WebGPU render pass
-  // so the swapchain buffer is guaranteed to contain the live frame.
   savePoster() {
     if (!this.canvas || !this.renderer) return;
     requestAnimationFrame((now) => {
@@ -1093,37 +1193,80 @@ class EvolutionApp {
     this.wakeLock = null;
   }
 
-  // Push the cosmetic visual params (Glow / Trails / Brightness / Size) to the
-  // renderer. Cheap, so it's fine to call on every slider input.
   applyVisualParams() {
     if (!this.renderer) return;
     const v = this.visual;
     this.renderer.set_visual_params(v.glow, v.trails, v.brightness, v.size);
   }
 
+  refreshHud(force = false) {
+    if (!this.simulation) return;
+    const now = performance.now();
+    if (!force && now - this.lastHudTime < 220) return;
+    this.lastHudTime = now;
+
+    let history = null;
+    try {
+      const raw = this.simulation.get_evolution_history_json();
+      if (raw) history = JSON.parse(raw);
+    } catch {}
+
+    let inspected = null;
+    try {
+      const raw = this.simulation.get_inspected_json();
+      if (raw) inspected = JSON.parse(raw);
+    } catch {}
+
+    const shocks = this.simulation.get_shock_state();
+    if (this.renderer && shocks && shocks.length >= 2) {
+      this.renderer.set_shock_visuals(
+        Math.min(shocks[0] / 90, 1),
+        Math.min(shocks[1] / 90, 1)
+      );
+    }
+
+    this.hud.update({
+      history,
+      highlightedClade: this.simulation.get_highlighted_clade(),
+      inspected,
+      biomeMode: this.biomeMode,
+      shocks,
+    });
+  }
+
   startRenderLoop() {
     const animate = (currentTime) => {
-      const dt = Math.min((currentTime - this.lastFrameTime) * 0.001, 0.1);
+      const dtMs = Math.min(Math.max(currentTime - this.lastFrameTime, 0), 80);
       this.lastFrameTime = currentTime;
 
       if (!this.paused) {
-        this.visualTime += dt;
-        // Update simulation at target FPS
-        const targetInterval = 1000 / this.targetFPS;
-        if (currentTime - this.lastUpdateTime >= targetInterval) {
+        this.visualTime += dtMs * 0.001;
+        const effectiveRate = this.targetFPS * this.warpFactor;
+        const stepIntervalMs = 1000 / Math.max(effectiveRate, 1);
+        this.simAccumulatorMs += dtMs;
+
+        // Bounded multi-step accumulator: genuinely runs 2×/4×/8× evolutionary
+        // warp (up to 8 ticks per frame) without spiral-of-death lag.
+        const maxSteps = Math.max(2, this.warpFactor * 2);
+        let steps = Math.floor(this.simAccumulatorMs / stepIntervalMs);
+        if (steps > maxSteps) {
+          steps = maxSteps;
+          this.simAccumulatorMs = 0;
+        } else if (steps > 0) {
+          this.simAccumulatorMs -= steps * stepIntervalMs;
+        }
+        if (steps === 1) {
           this.simulation.update();
-          this.lastUpdateTime = currentTime;
+        } else if (steps > 1) {
+          this.simulation.step_many(steps);
         }
       }
 
-      // Ease the camera toward its target (no-op when they already match), then
-      // render.
       this.updateCamera(currentTime);
-      this.render(currentTime);
+      this.render();
       this.dismissLoading();
+      this.refreshHud(false);
 
-      // Drive the soundscape from the live sim features (~8x/sec; look-ahead
-      // scheduler keeps notes sample-accurate regardless of frame rate).
       if (this.audioEnabled && this.audio && currentTime - this.lastAudioTime > 120) {
         this.lastAudioTime = currentTime;
         this.audio.update(this.simulation.audio_features(), {
@@ -1136,36 +1279,31 @@ class EvolutionApp {
     };
 
     const now = performance.now();
-    this.lastUpdateTime = now;
     this.lastFrameTime = now;
     this.animationId = requestAnimationFrame(animate);
   }
 
-  render(currentTime = performance.now()) {
+  render() {
     if (!this.simulation || !this.renderer) return;
 
-    // Repack/upload the instance buffer only when the sim actually ticked. On
-    // in-between frames the positions are unchanged — only the interpolation
-    // factor moves — so the cached buffer is re-rendered. cull/bloom/reset set
-    // lastRenderedStep to -1 to force a repack on the next frame.
     const step = this.simulation.get_step();
     if (step !== this.lastRenderedStep) {
       this.entityPtr = this.simulation.update_entity_buffer();
       this.entityCount = this.simulation.entity_count();
-      // Food patches drift slowly; repack them on the same cadence as entities.
       this.foodPtr = this.simulation.update_food_buffer();
       this.foodCount = this.simulation.food_count();
-      // Transient effects age every tick, so repack on the same cadence.
       this.effectPtr = this.simulation.update_effect_buffer();
       this.effectCount = this.simulation.effect_count();
       this.lastRenderedStep = step;
     }
 
     const worldSize = this.simulation.get_world_size();
-    const targetInterval = 1000 / this.targetFPS;
-    const interpolationFactor = this.paused
-      ? 1.0
-      : Math.min(1.0, (currentTime - this.lastUpdateTime) / targetInterval);
+    const effectiveRate = this.targetFPS * this.warpFactor;
+    const stepIntervalMs = 1000 / Math.max(effectiveRate, 1);
+    const interpolationFactor =
+      this.paused || this.warpFactor >= 4
+        ? 1.0
+        : Math.min(1.0, this.simAccumulatorMs / stepIntervalMs);
 
     this.renderer.render(
       this.entityPtr,
@@ -1182,6 +1320,7 @@ class EvolutionApp {
       this.visualTime
     );
   }
+
   showUnsupportedNotice({ title, body, hint, detail = "" }) {
     this.dismissLoading();
     const notice = document.getElementById("status-notice");
@@ -1199,17 +1338,15 @@ class EvolutionApp {
     }
     notice.hidden = false;
 
-    // Hide the non-functional control panel so keyboard/screen-reader users
-    // don't interact with inert controls over a dead canvas.
     const controls = document.getElementById("controls");
     if (controls) {
       controls.hidden = true;
       controls.inert = true;
     }
+    this.hud.setHiddenInert(true);
   }
 }
 
-// Start the application when the page loads
 window.addEventListener("load", () => {
   const app = new EvolutionApp();
 
@@ -1217,12 +1354,12 @@ window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  // Handle window resize (preserving HiDPI backing scale)
   window.addEventListener("resize", () => {
     if (!app.canvas) return;
     app.sizeCanvas();
     if (app.renderer) {
       app.renderer.resize(app.canvas.width, app.canvas.height);
     }
+    app.refreshHud(true);
   });
 });

@@ -74,6 +74,40 @@ pub enum MovementType {
     Grazing,   // Move slowly and steadily
 }
 
+/// Per-organism lineage and life-cycle state used for generational tracking,
+/// senescence, mitosis fission visuals, and interactive clade inspection.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LifeHistory {
+    pub clade_id: u32,
+    pub generation: u32,
+    pub age: u32,
+    pub max_age: u32,
+    pub offspring_count: u16,
+    pub kills: u16,
+    /// Ticks elapsed since birth (saturates at `BIRTH_FADE_TICKS`).
+    pub birth_age: u16,
+    pub parent_x: f32,
+    pub parent_y: f32,
+    pub mutant_birth: bool,
+}
+
+impl Default for LifeHistory {
+    fn default() -> Self {
+        Self {
+            clade_id: 1,
+            generation: 0,
+            age: 0,
+            max_age: 1200,
+            offspring_count: 0,
+            kills: 0,
+            birth_age: 24,
+            parent_x: 0.0,
+            parent_y: 0.0,
+            mutant_birth: false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

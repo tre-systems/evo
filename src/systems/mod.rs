@@ -8,7 +8,7 @@ pub use interaction::*;
 pub use movement::*;
 pub use reproduction::*;
 
-use crate::components::{Color, Energy, MovementStyle, Position, Size, Velocity};
+use crate::components::{Color, Energy, LifeHistory, MovementStyle, Position, Size, Velocity};
 use crate::config::SimulationConfig;
 use crate::genes::Genes;
 use crate::simulation::food::FoodField;
@@ -43,6 +43,9 @@ pub struct NeighborCache {
     pub energy_max: Vec<f32>,
     pub size_radius: Vec<f32>,
     pub genes: Vec<Genes>,
+    pub clade_id: Vec<u32>,
+    pub age: Vec<u32>,
+    pub max_age: Vec<u32>,
 }
 
 impl NeighborCache {
@@ -61,6 +64,9 @@ impl NeighborCache {
         self.energy_max.clear();
         self.size_radius.clear();
         self.genes.clear();
+        self.clade_id.clear();
+        self.age.clear();
+        self.max_age.clear();
     }
 
     #[inline]
@@ -73,6 +79,7 @@ impl NeighborCache {
         self.entities.is_empty()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
         entity: Entity,
@@ -81,6 +88,7 @@ impl NeighborCache {
         energy: &Energy,
         size: &Size,
         velocity: &Velocity,
+        life: &LifeHistory,
     ) -> NeighborId {
         let id = self.entities.len() as NeighborId;
         self.entities.push(entity);
@@ -93,6 +101,9 @@ impl NeighborCache {
         self.energy_max.push(energy.max);
         self.size_radius.push(size.radius);
         self.genes.push(genes.clone());
+        self.clade_id.push(life.clade_id);
+        self.age.push(life.age);
+        self.max_age.push(life.max_age);
         id
     }
 
@@ -104,6 +115,7 @@ impl NeighborCache {
             &snap.energy,
             &snap.size,
             &snap.velocity,
+            &LifeHistory::default(),
         )
     }
 }
@@ -128,10 +140,14 @@ pub struct EntityContext<'a> {
     pub flow_phase: f32,
     pub population_density: f32,
     /// Slow-moving (lagged) crowding pressure — the death rate reads this instead
-    /// of `population_density` so mortality lags the population (boom/bust). See
-    /// `Simulation::crowding_pressure`.
+    /// of `population_density` so mortality lags the population (boom/bust).
     pub crowding_pressure: f32,
     pub energy_max: f32,
+    pub age: u32,
+    pub max_age: u32,
+    pub clade_id: u32,
+    /// Primary-production multiplier (1.0 normally, lowered during a Famine shock).
+    pub famine_scale: f32,
 
     pub new_pos: Position,
     pub new_velocity: Velocity,
@@ -162,29 +178,28 @@ pub type CreatureBundle = (
     Color,
     Velocity,
     MovementStyle,
+    LifeHistory,
 );
 
-/// Energy needed per unit of body radius; radius scales with current energy and
-/// the size-factor gene.
-const ENERGY_PER_RADIUS_UNIT: f32 = 15.0;
-
-/// Body radius derived from current energy and the size-factor gene, clamped to
-/// `[min, max]`. The single source of truth for sizing — used by both the
-/// creature bundle (spawn/reproduction) and the per-tick size update.
+/// Body radius derived primarily from genetic `size_factor`, modulated smoothly
+/// by nutritional state so hungry organisms grow visibly leaner without shrinking
+/// to a fraction of their skeleton (and predators can still hunt when hungry).
 pub fn derive_radius(energy: f32, size_factor: f32, min: f32, max: f32) -> f32 {
-    (energy / ENERGY_PER_RADIUS_UNIT * size_factor).clamp(min, max)
+    let plump = (energy.max(0.0) / 85.0).sqrt().clamp(0.45, 1.35);
+    (3.8 * size_factor * (0.58 + 0.42 * plump)).clamp(min, max)
 }
 
-/// Build a creature from its genes and energy, deriving size, color, and
-/// movement style. `max_radius` / `min_radius` bound the size clamp (offspring
-/// and the initial population use different upper clamps).
-pub fn creature_bundle(
+/// Build a creature from its genes, energy, and lineage state, deriving size,
+/// color, and movement style.
+#[allow(clippy::too_many_arguments)]
+pub fn creature_bundle_with_life(
     pos: Position,
     energy_current: f32,
     energy_max: f32,
     genes: Genes,
     max_radius: f32,
     min_radius: f32,
+    life: LifeHistory,
 ) -> CreatureBundle {
     let radius = derive_radius(energy_current, genes.size_factor(), min_radius, max_radius);
     let color = genes.get_color();
@@ -200,5 +215,33 @@ pub fn creature_bundle(
         color,
         Velocity { x: 0.0, y: 0.0 },
         movement_style,
+        life,
+    )
+}
+
+/// Convenience helper for spawning a Gen 0 founder creature with default lineage.
+pub fn creature_bundle(
+    pos: Position,
+    energy_current: f32,
+    energy_max: f32,
+    genes: Genes,
+    max_radius: f32,
+    min_radius: f32,
+) -> CreatureBundle {
+    let max_age = genes.expected_lifespan();
+    let life = LifeHistory {
+        max_age,
+        parent_x: pos.x,
+        parent_y: pos.y,
+        ..LifeHistory::default()
+    };
+    creature_bundle_with_life(
+        pos,
+        energy_current,
+        energy_max,
+        genes,
+        max_radius,
+        min_radius,
+        life,
     )
 }

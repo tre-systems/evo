@@ -6,17 +6,16 @@
     <title>Evo — Artificial Life Simulation</title>
     <meta
       name="description"
-      content="A browser artificial-life world: thousands of gene-carrying deep-sea creatures evolve by natural selection — speciating into distinct colours and body plans, hunting, and generating a live ambient soundscape. Rust + WebGPU."
+      content="A browser artificial-life world: gene-carrying deep-sea creatures evolve by natural selection — speciating into distinct clades and continuous anatomies, hunting, and generating a live ambient soundscape. Rust + WebGPU."
     />
     <link rel="canonical" href="https://evo.tre.systems/" />
 
-    <!-- Open Graph / Twitter social card (self-hosted, matching galacto & accreto) -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Total Reality Engineering" />
     <meta property="og:title" content="Evo — Artificial Life Simulation" />
     <meta
       property="og:description"
-      content="Thousands of gene-carrying creatures evolve by natural selection — speciating into colours and body plans, hunting, riding ocean currents, and generating ambient music. Rust + WebGPU."
+      content="Gene-carrying creatures evolve by natural selection — branching into phylogenetic clades, reshaping their anatomy across biomes, and generating ambient music. Rust + WebGPU."
     />
     <meta property="og:url" content="https://evo.tre.systems/" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
@@ -24,17 +23,16 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Bioluminescent deep-sea creatures, swirling emerald plankton clouds, and glowing trails evolving in Evo."
+      content="Bioluminescent deep-sea creatures, swirling plankton clouds, and phylogenetic evolution trails in Evo."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Evo — Artificial Life Simulation" />
     <meta
       name="twitter:description"
-      content="An evolving, speciating deep-sea swarm of gene-carrying creatures rendered in WebGPU with a live generative soundscape."
+      content="An evolving, speciating deep-sea ecosystem rendered in WebGPU with a live Muller plot, organism inspector, and generative soundscape."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
 
-    <!-- PWA: installable, offline-capable app shell -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#05060d" />
     <meta name="application-name" content="Evo" />
@@ -51,7 +49,7 @@
         "@type": "WebApplication",
         "name": "Evo",
         "url": "https://evo.tre.systems/",
-        "description": "A real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with a live generative soundscape.",
+        "description": "A real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with live phylogenetic clade tracking and a generative soundscape.",
         "applicationCategory": "SimulationApplication",
         "operatingSystem": "Web browser",
         "author": {
@@ -81,7 +79,7 @@
         <h1 class="visually-hidden">Evo — Artificial Life Simulation</h1>
         <canvas
           id="simulation-canvas"
-          title="Click food · Shift/dbl-click seed life · drag pan · scroll/pinch zoom · Space pause · F frame · A auto-cam · N new world · M sound"
+          title="Click creature to inspect clade · Click water for food · Shift/dbl-click seed life · Drag pan · Scroll zoom · 1/2/4/8 warp · E monitor · Space pause"
         ></canvas>
 
         <!-- Minimal boot indicator (dissolves smoothly on first rendered frame) -->
@@ -90,7 +88,7 @@
           <span>Starting Evo…</span>
         </div>
 
-        <!-- Ephemeral top-center confirmation toast (hidden unless triggered) -->
+        <!-- Ephemeral top-center confirmation toast -->
         <div id="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
         <section
@@ -113,8 +111,157 @@
           <p id="status-notice-detail" class="status-notice-detail" hidden></p>
         </section>
 
-        <!-- Pointer-reveal glass control panel: collapses to a discreet SVG cog
-             that fades away during stillness so the living art stays unobstructed. -->
+        <!-- Compact floating Evolution Monitor: live Muller plot, trait drift, & time warp -->
+        <aside id="evo-hud" class="evo-hud" aria-label="Evolution monitor">
+          <div class="hud-head">
+            <div class="hud-stats">
+              <strong id="hud-gen">Gen 0</strong>
+              <span class="hud-sep" aria-hidden="true">·</span>
+              <span id="hud-pop">0</span>
+              <span class="hud-sep" aria-hidden="true">·</span>
+              <span id="hud-clades">1 clade</span>
+            </div>
+            <div class="hud-head-actions">
+              <div
+                id="warp-toolbar"
+                class="warp-bar"
+                role="toolbar"
+                focusgroup="toolbar wrap"
+                aria-label="Simulation speed"
+                aria-controls="simulation-canvas"
+              >
+                <button type="button" class="warp-btn" data-warp="1" aria-pressed="true" title="Normal speed (1)">1×</button>
+                <button type="button" class="warp-btn" data-warp="2" aria-pressed="false" title="2× speed (2)">2×</button>
+                <button type="button" class="warp-btn" data-warp="4" aria-pressed="false" title="4× evolutionary warp (4)">4×</button>
+                <button type="button" class="warp-btn" data-warp="8" aria-pressed="false" title="8× evolutionary warp (8)">8×</button>
+              </div>
+              <button
+                id="hud-collapse-btn"
+                class="hud-toggle"
+                type="button"
+                aria-expanded="true"
+                aria-controls="evo-hud-body"
+                aria-label="Collapse evolution monitor"
+                title="Toggle evolution monitor (E)"
+              >
+                <span aria-hidden="true">▾</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="hud-shock-badge" class="hud-shock-badge" hidden></div>
+
+          <div id="evo-hud-body" class="hud-body">
+            <div class="hud-chart-block">
+              <canvas
+                id="muller-canvas"
+                class="muller-canvas"
+                width="272"
+                height="56"
+                aria-label="Muller plot showing phylogenetic clade shares over time"
+              ></canvas>
+              <div class="hud-subrow">
+                <span id="muller-hover-label" class="hud-caption">Clades over time (click to highlight)</span>
+              </div>
+            </div>
+
+            <div class="hud-chart-block">
+              <canvas
+                id="trait-canvas"
+                class="trait-canvas"
+                width="272"
+                height="34"
+                aria-label="Mean evolved speed, size, and carnivore share over time"
+              ></canvas>
+              <div id="hud-trait-delta" class="hud-trait-delta">
+                <span class="td-speed">Spd 0%</span>
+                <span class="td-size">Size 0%</span>
+                <span class="td-diet">Hunters 0%</span>
+              </div>
+              <div id="hud-biome-delta" class="hud-biome-delta" hidden></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- On-demand Organism & Clade Inspector (appears when clicking any creature) -->
+        <aside id="inspector-card" class="inspector-card" aria-label="Organism inspector" hidden>
+          <div class="inspect-head">
+            <div class="inspect-top-row">
+              <div class="inspect-id-group">
+                <span id="inspect-swatch" class="inspect-swatch" aria-hidden="true"></span>
+                <strong id="inspect-title">Clade #1 · Gen 0</strong>
+              </div>
+              <div class="inspect-actions">
+                <button
+                  id="inspect-follow-btn"
+                  class="inspect-pill-btn"
+                  type="button"
+                  aria-pressed="false"
+                  title="Track this organism with the camera"
+                >
+                  Follow
+                </button>
+                <button
+                  id="inspect-close-btn"
+                  class="inspect-close-btn"
+                  type="button"
+                  aria-label="Close inspector"
+                  title="Clear selection (Esc)"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div class="inspect-sub-row">
+              <span id="inspect-role" class="inspect-role role-herb">Grazer</span>
+              <span id="inspect-clade-meta" class="inspect-meta">0 living</span>
+            </div>
+          </div>
+
+          <p id="inspect-drift" class="inspect-drift">vs Gen 0: Spd 0% · Size 0% · Sense 0%</p>
+
+          <div class="inspect-bars">
+            <div class="trait-row">
+              <span class="trait-name">Speed</span>
+              <span id="bar-speed" class="trait-track"><span class="trait-fill fill-speed"></span></span>
+              <span id="val-speed" class="trait-val">0.0</span>
+            </div>
+            <div class="trait-row">
+              <span class="trait-name">Size</span>
+              <span id="bar-size" class="trait-track"><span class="trait-fill fill-size"></span></span>
+              <span id="val-size" class="trait-val">1.0×</span>
+            </div>
+            <div class="trait-row">
+              <span class="trait-name">Sense</span>
+              <span id="bar-sense" class="trait-track"><span class="trait-fill fill-sense"></span></span>
+              <span id="val-sense" class="trait-val">60</span>
+            </div>
+            <div class="trait-row">
+              <span class="trait-name">Diet</span>
+              <span id="bar-diet" class="trait-track"><span class="trait-fill fill-diet"></span></span>
+              <span id="val-diet" class="trait-val">20%</span>
+            </div>
+            <div class="trait-row">
+              <span class="trait-name">Armor</span>
+              <span id="bar-armor" class="trait-track"><span class="trait-fill fill-armor"></span></span>
+              <span id="val-armor" class="trait-val">20%</span>
+            </div>
+            <div class="trait-row">
+              <span class="trait-name">Invest</span>
+              <span id="bar-invest" class="trait-track"><span class="trait-fill fill-invest"></span></span>
+              <span id="val-invest" class="trait-val">40%</span>
+            </div>
+          </div>
+
+          <dl class="inspect-stats">
+            <div><dt>Energy</dt><dd id="inspect-energy">0%</dd></div>
+            <div><dt>Age</dt><dd id="inspect-age">0/0</dd></div>
+            <div><dt>Offspring</dt><dd id="inspect-offspring">0</dd></div>
+            <div><dt>Kills</dt><dd id="inspect-kills">0</dd></div>
+          </dl>
+        </aside>
+
+        <!-- Pointer-reveal glass control panel: collapses to a discreet SVG cog -->
         <div id="controls" class="collapsed">
           <button
             id="controls-toggle"
@@ -135,12 +282,13 @@
           </button>
 
           <div id="controls-body">
-            <!-- Scenario picker + Restart (matches galacto & accreto) -->
+            <!-- Scenario picker + Restart -->
             <div class="control-row">
               <label for="scenario-select">World</label>
               <select id="scenario-select" class="scenario-select">
                 <option value="reef" selected>Reef Bloom · balanced</option>
-                <option value="hunt">Abyssal Hunt · fast chases</option>
+                <option value="split">Split Reef · speciation lab</option>
+                <option value="hunt">Abyssal Vents · arms race</option>
                 <option value="drift">Plankton Drift · meditative</option>
                 <option value="clash">Speciation Clash · territories</option>
                 <option value="random">Random Universe · fresh seed</option>
@@ -163,6 +311,17 @@
               <button id="bloom" class="btn act" type="button" title="Spawn a burst of new life">Bloom</button>
             </div>
 
+            <!-- Ecological Selection Shocks -->
+            <div class="shock-block">
+              <span class="mini-label">Selection Shocks</span>
+              <div class="shock-grid">
+                <button type="button" class="btn shock-btn" data-shock="0" title="Drop nutrients sharply for 12 s to test starvation resilience">Famine</button>
+                <button type="button" class="btn shock-btn" data-shock="1" title="Release 18 fast apex carnivores to force prey adaptation">Predators</button>
+                <button type="button" class="btn shock-btn" data-shock="2" title="4.5× mutation &amp; branching burst for 10 s">Mutagen</button>
+                <button type="button" class="btn shock-btn" data-shock="3" title="Refill all nutrient clouds and seed fresh blooms">Nutrients</button>
+              </div>
+            </div>
+
             <!-- Autopilot camera + Volume / Mute -->
             <div class="control-row">
               <label for="autopilot-toggle">Autopilot camera</label>
@@ -171,12 +330,12 @@
                 type="checkbox"
                 class="switch"
                 role="switch"
-                title="Gently glide between hunts, clusters, and blooms (A)"
+                title="Gently glide between hunts, clusters, and speciation events (A)"
               />
             </div>
 
             <div class="volume-bar">
-              <label for="volume-slider" style="font-size: 13px; font-weight: 500;">Sound</label>
+              <label for="volume-slider" class="vol-label">Sound</label>
               <input
                 id="volume-slider"
                 type="range"
@@ -202,54 +361,54 @@
             <details class="group" open>
               <summary>Ecosystem</summary>
               <div class="ctrl">
-                <div class="row"><label for="ambient-energy">Food</label><span class="val" id="food-value">1.10</span></div>
-                <input type="range" id="ambient-energy" min="0" max="2" step="0.05" value="1.1" />
+                <div class="row"><label for="ambient-energy">Food</label><span class="val" id="food-value">1.55</span></div>
+                <input type="range" id="ambient-energy" min="0" max="2.5" step="0.05" value="1.55" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="repro-threshold">Breeding</label><span class="val" id="repro-value">0.45</span></div>
-                <input type="range" id="repro-threshold" min="0.1" max="0.8" step="0.05" value="0.45" />
+                <div class="row"><label for="repro-threshold">Breeding</label><span class="val" id="repro-value">0.50</span></div>
+                <input type="range" id="repro-threshold" min="0.15" max="0.85" step="0.02" value="0.50" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="death-chance">Mortality</label><span class="val" id="death-value">0.06</span></div>
-                <input type="range" id="death-chance" min="0.02" max="0.2" step="0.01" value="0.06" />
+                <div class="row"><label for="death-chance">Mortality</label><span class="val" id="death-value">0.025</span></div>
+                <input type="range" id="death-chance" min="0.0" max="0.15" step="0.005" value="0.025" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="predation-reach">Predators</label><span class="val" id="predation-value">8</span></div>
-                <input type="range" id="predation-reach" min="0" max="16" step="1" value="8" />
+                <div class="row"><label for="predation-reach">Predators</label><span class="val" id="predation-value">9</span></div>
+                <input type="range" id="predation-reach" min="0" max="16" step="1" value="9" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="energy-cost">Metabolism</label><span class="val" id="energy-value">0.22</span></div>
-                <input type="range" id="energy-cost" min="0.02" max="0.7" step="0.01" value="0.22" />
+                <div class="row"><label for="energy-cost">Metabolism</label><span class="val" id="energy-value">0.14</span></div>
+                <input type="range" id="energy-cost" min="0.02" max="0.5" step="0.01" value="0.14" />
               </div>
             </details>
 
-            <!-- Food field: how patches regrow, deplete, and persist -->
+            <!-- Food field -->
             <details class="group">
               <summary title="How the food field behaves over time">Food field</summary>
               <div class="ctrl">
-                <div class="row"><label for="food-regrow" title="How fast food patches grow back">Regrow</label><span class="val" id="food-regrow-value">0.040</span></div>
-                <input type="range" id="food-regrow" min="0" max="0.05" step="0.001" value="0.04" />
+                <div class="row"><label for="food-regrow">Regrow</label><span class="val" id="food-regrow-value">0.042</span></div>
+                <input type="range" id="food-regrow" min="0" max="0.08" step="0.002" value="0.042" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="food-graze" title="How fast creatures eat food down">Graze</label><span class="val" id="food-graze-value">0.025</span></div>
-                <input type="range" id="food-graze" min="0" max="0.08" step="0.005" value="0.025" />
+                <div class="row"><label for="food-graze">Graze</label><span class="val" id="food-graze-value">0.020</span></div>
+                <input type="range" id="food-graze" min="0" max="0.08" step="0.004" value="0.020" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="food-floor" title="How much food grazing always leaves behind (persistence)">Floor</label><span class="val" id="food-floor-value">0.12</span></div>
-                <input type="range" id="food-floor" min="0" max="0.5" step="0.01" value="0.12" />
+                <div class="row"><label for="food-floor">Floor</label><span class="val" id="food-floor-value">0.16</span></div>
+                <input type="range" id="food-floor" min="0" max="0.5" step="0.01" value="0.16" />
               </div>
             </details>
 
-            <!-- Motion & physics controls -->
+            <!-- Motion & physics -->
             <details class="group">
               <summary>Motion &amp; Physics</summary>
               <div class="ctrl">
                 <div class="row"><label for="sim-speed">Tempo</label><span class="val" id="sim-speed-value">30</span></div>
-                <input type="range" id="sim-speed" min="4" max="180" step="1" value="30" />
+                <input type="range" id="sim-speed" min="6" max="180" step="2" value="30" />
               </div>
               <div class="ctrl">
                 <div class="row"><label for="particle-force">Clustering</label><span class="val" id="pforce-value">0.15</span></div>
-                <input type="range" id="particle-force" min="0" max="2.0" step="0.1" value="0.15" />
+                <input type="range" id="particle-force" min="0" max="1.6" step="0.05" value="0.15" />
               </div>
               <div class="ctrl">
                 <div class="row"><label for="particle-friction">Drag</label><span class="val" id="pfriction-value">0.95</span></div>
@@ -261,27 +420,27 @@
               </div>
             </details>
 
-            <!-- Visuals: instant, purely-cosmetic eye-candy controls -->
+            <!-- Visuals -->
             <details class="group">
               <summary>Visuals</summary>
               <div class="actions">
-                <button id="color-mode" class="btn act" type="button" title="Cycle what creature colour shows: lineage, speed, health, behaviour">Colour: Lineage</button>
+                <button id="color-mode" class="btn act" type="button" title="Cycle what creature colour shows: lineage, diet, speed, armor/sense, health">Colour: Lineage</button>
               </div>
               <div class="ctrl">
-                <div class="row"><label for="glow">Glow</label><span class="val" id="glow-value">0.36</span></div>
-                <input type="range" id="glow" min="0" max="0.72" step="0.02" value="0.36" />
+                <div class="row"><label for="glow">Glow</label><span class="val" id="glow-value">0.40</span></div>
+                <input type="range" id="glow" min="0" max="0.80" step="0.02" value="0.40" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="trails">Trails</label><span class="val" id="trails-value">0.835</span></div>
-                <input type="range" id="trails" min="0.79" max="0.96" step="0.005" value="0.835" />
+                <div class="row"><label for="trails">Wakes</label><span class="val" id="trails-value">0.870</span></div>
+                <input type="range" id="trails" min="0.50" max="0.96" step="0.01" value="0.87" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="creature-size">Size</label><span class="val" id="size-value">0.20</span></div>
-                <input type="range" id="creature-size" min="0.05" max="0.35" step="0.025" value="0.2" />
+                <div class="row"><label for="creature-size">Size</label><span class="val" id="size-value">0.62</span></div>
+                <input type="range" id="creature-size" min="0.25" max="1.20" step="0.02" value="0.62" />
               </div>
               <div class="ctrl">
-                <div class="row"><label for="brightness">Brightness</label><span class="val" id="brightness-value">0.80</span></div>
-                <input type="range" id="brightness" min="0.4" max="1.2" step="0.05" value="0.8" />
+                <div class="row"><label for="brightness">Brightness</label><span class="val" id="brightness-value">0.92</span></div>
+                <input type="range" id="brightness" min="0.45" max="1.35" step="0.05" value="0.92" />
               </div>
               <div class="control-row" id="wake-row" hidden>
                 <label for="keep-awake">Keep screen awake</label>
@@ -289,7 +448,7 @@
               </div>
             </details>
 
-            <!-- Footer: companion essays, collection tools, support + TRE credit -->
+            <!-- Footer -->
             <div class="panel-footer">
               <div class="footer-row">
                 <a class="doclink" href="/biology">Biology</a>
@@ -317,17 +476,18 @@
             <button type="button" class="icon-btn" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
           </div>
           <div class="shortcuts-list">
-            <kbd>Click / Tap</kbd><span>Drop a renewable food cloud</span>
+            <kbd>Click creature</kbd><span>Inspect genome &amp; highlight clade</span>
+            <kbd>Click water</kbd><span>Drop a renewable food cloud</span>
             <kbd>Shift+Click / Dbl</kbd><span>Seed a burst of new life</span>
             <kbd>Drag / Pinch</kbd><span>Pan and zoom the camera</span>
+            <kbd>1 / 2 / 4 / 8</kbd><span>Set time warp (1×–8×)</span>
+            <kbd>E</kbd><span>Toggle evolution monitor</span>
             <kbd>Space</kbd><span>Pause or resume time</span>
             <kbd>A</kbd><span>Toggle autopilot camera</span>
             <kbd>F</kbd><span>Frame the whole swarm</span>
-            <kbd>N</kbd><span>Roll a new random universe</span>
-            <kbd>R</kbd><span>Restart current seed</span>
-            <kbd>M</kbd><span>Mute or unmute sound</span>
-            <kbd>↑ / ↓</kbd><span>Adjust sound volume</span>
-            <kbd>H / Esc</kbd><span>Toggle or close controls</span>
+            <kbd>N / R</kbd><span>New random seed / restart</span>
+            <kbd>M · ↑/↓</kbd><span>Mute or adjust sound volume</span>
+            <kbd>H / Esc</kbd><span>Toggle controls / clear selection</span>
           </div>
         </div>
       </main>
@@ -336,7 +496,6 @@
     <script src="js/sentry-config.js?v=dev"></script>
     <script src="js/sentry.js?v=dev" defer></script>
     <script type="module" src="js/app.js?v=dev"></script>
-    <!-- Cloudflare Web Analytics: anonymous visit counts, production origin only. -->
     <script>
       if (location.hostname.endsWith('tre.systems')) {
         const beacon = document.createElement('script');

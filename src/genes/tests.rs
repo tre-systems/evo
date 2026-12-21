@@ -16,10 +16,13 @@ fn test_genes_new_random() {
     assert!(genes.energy.loss_rate >= 0.05 && genes.energy.loss_rate <= 2.0);
     assert!(genes.energy.gain_rate >= 0.2 && genes.energy.gain_rate <= 4.5);
     assert!(genes.energy.size_factor >= 0.3 && genes.energy.size_factor <= 2.5);
+    assert!((0.0..=1.0).contains(&genes.energy.diet));
+    assert!((0.0..=1.0).contains(&genes.energy.armor));
 
     // Test reproduction genes
     assert!(genes.reproduction.rate >= 0.0005 && genes.reproduction.rate <= 0.15);
     assert!(genes.reproduction.mutation_rate >= 0.005 && genes.reproduction.mutation_rate <= 0.15);
+    assert!((0.22..=0.68).contains(&genes.reproduction.offspring_investment));
 
     // Test appearance genes
     assert!(genes.appearance.hue >= 0.0 && genes.appearance.hue <= 1.0);
@@ -67,23 +70,29 @@ fn test_genes_get_color() {
 #[test]
 fn test_genes_can_eat() {
     let mut rng = rng();
-    let predator_genes = Genes::new_random(&mut rng);
-    let prey_genes = Genes::new_random(&mut rng);
+    let mut predator_genes = Genes::new_random(&mut rng);
+    predator_genes.energy.diet = 0.85;
+    predator_genes.movement.speed = 4.0;
+    predator_genes.energy.armor = 0.1;
+
+    let mut prey_genes = Genes::new_random(&mut rng);
+    prey_genes.energy.diet = 0.15;
+    prey_genes.movement.speed = 2.0;
+    prey_genes.energy.armor = 0.1;
 
     let large_predator = Size { radius: 15.0 };
     let small_prey = Size { radius: 5.0 };
     let large_prey = Size { radius: 20.0 };
 
-    // Large predator should be able to eat small prey
-    let size_advantage = large_predator.radius / small_prey.radius;
-    let speed_advantage = predator_genes.movement.speed / prey_genes.movement.speed;
-
-    if size_advantage > 1.2 && speed_advantage > 0.8 {
-        assert!(predator_genes.can_eat(&prey_genes, &small_prey, &large_predator));
-    }
-
-    // Small entity should not be able to eat large entity
-    assert!(!prey_genes.can_eat(&predator_genes, &large_prey, &small_prey));
+    assert!(predator_genes.can_eat(&prey_genes, &small_prey, &large_predator));
+    // Pure herbivores cannot eat live prey even if larger
+    assert!(!prey_genes.can_eat(&predator_genes, &small_prey, &large_predator));
+    // Small entity cannot eat large entity
+    assert!(!predator_genes.can_eat(&prey_genes, &large_prey, &small_prey));
+    // Heavy armor protects moderately sized prey from predators
+    let mut armored_prey = prey_genes.clone();
+    armored_prey.energy.armor = 1.0;
+    assert!(!predator_genes.can_eat(&armored_prey, &Size { radius: 10.0 }, &large_predator));
 }
 
 #[test]
@@ -150,52 +159,55 @@ fn test_gene_similarity_calculation() {
 #[test]
 fn test_predation_preference() {
     let mut rng = rng();
-    let genes1 = Genes::new_random(&mut rng);
+    let mut genes1 = Genes::new_random(&mut rng);
+    genes1.behavior.gene_preference_strength = 0.85;
     let genes2 = Genes::new_random(&mut rng);
     let genes3 = genes1.clone();
 
-    // Preference for different genes should be higher than for similar genes
+    // Predators MUST prefer genetically distant prey over their own identical kin!
     let preference_different = genes1.get_predation_preference(&genes2);
     let preference_similar = genes1.get_predation_preference(&genes3);
 
-    // The test should account for the fact that when gene_preference_strength is low,
-    // the base preference (0.3) dominates, so we can't guarantee preference_different >= preference_similar
-    // Instead, let's test that the logic works correctly in both cases
+    assert!(
+        preference_different > preference_similar,
+        "Predators must prefer non-kin ({preference_different:.3}) over identical kin ({preference_similar:.3})"
+    );
 
-    // For identical genes, similarity should be 0.0, so preference should be:
-    // (1.0 - 0.0) * gene_preference_strength + (1.0 - gene_preference_strength) * 0.3
-    // = gene_preference_strength + (1.0 - gene_preference_strength) * 0.3
-    let expected_similar = genes1.behavior.gene_preference_strength
+    let expected_similar = (1.0 - genes1.behavior.gene_preference_strength) * 0.3;
+    assert!((preference_similar - expected_similar).abs() < 0.001);
+
+    let dist = genes1.calculate_gene_similarity(&genes2);
+    let expected_different = dist * genes1.behavior.gene_preference_strength
         + (1.0 - genes1.behavior.gene_preference_strength) * 0.3;
-    assert!(
-        (preference_similar - expected_similar).abs() < 0.001,
-        "Preference for identical genes should be {}, got: {}",
-        expected_similar,
-        preference_similar
-    );
+    assert!((preference_different - expected_different).abs() < 0.001);
+    assert!((0.0..=1.0).contains(&preference_different));
+    assert!((0.0..=1.0).contains(&preference_similar));
+}
 
-    // For different genes, similarity should be > 0.0, so preference should be higher than base
-    let gene_similarity = genes1.calculate_gene_similarity(&genes2);
-    let expected_different = (1.0 - gene_similarity) * genes1.behavior.gene_preference_strength
-        + (1.0 - genes1.behavior.gene_preference_strength) * 0.3;
-    assert!(
-        (preference_different - expected_different).abs() < 0.001,
-        "Preference for different genes should be {}, got: {}",
-        expected_different,
-        preference_different
-    );
+#[test]
+fn test_hue_mutation_wraps_circularly() {
+    use crate::simulation::FastRng;
+    use rand::SeedableRng;
 
-    // Preference should be in valid range
+    let mut rng = FastRng::seed_from_u64(42);
+    let mut g = Genes::new_random(&mut rng);
+    g.appearance.hue = 0.002;
+    g.reproduction.mutation_rate = 1.0;
+
+    let mut wrapped_high = false;
+    for _ in 0..200 {
+        let m = g.mutate(&mut rng);
+        assert!((0.0..1.0).contains(&m.appearance.hue));
+        if m.appearance.hue > 0.95 {
+            wrapped_high = true;
+        }
+    }
     assert!(
-        (0.0..=1.0).contains(&preference_different),
-        "Predation preference should be in [0,1], got: {}",
-        preference_different
+        wrapped_high,
+        "hue drift below 0 should wrap to ~0.99 instead of clamping at 0"
     );
-    assert!(
-        (0.0..=1.0).contains(&preference_similar),
-        "Predation preference should be in [0,1], got: {}",
-        preference_similar
-    );
+    // Circular distance between 0.01 and 0.99 must be tiny, not 0.98.
+    assert!(circular_hue_distance(0.01, 0.99) < 0.05);
 }
 
 #[test]

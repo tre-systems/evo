@@ -46,6 +46,7 @@ fn test_movement_system_update_movement() {
     system.update_movement(MovementUpdateParams {
         genes: &genes,
         size: &Size { radius: 5.0 },
+        clade_id: 1,
         new_pos: &mut new_pos,
         new_velocity: &mut new_velocity,
         new_energy: &mut new_energy,
@@ -129,6 +130,7 @@ fn test_edge_repulsion_moves_organism_inward_same_tick() {
     system.update_movement(MovementUpdateParams {
         genes: &genes,
         size: &Size { radius: 2.0 },
+        clade_id: 1,
         new_pos: &mut new_pos,
         new_velocity: &mut new_velocity,
         new_energy: &mut new_energy,
@@ -199,6 +201,7 @@ fn test_movement_system_with_target() {
     system.update_movement(MovementUpdateParams {
         genes: &genes,
         size: &Size { radius: 5.0 },
+        clade_id: 1,
         new_pos: &mut new_pos,
         new_velocity: &mut new_velocity,
         new_energy: &mut new_energy,
@@ -250,6 +253,7 @@ fn test_movement_drift_analysis() {
     movement_system.update_movement(MovementUpdateParams {
         genes: &Genes::new_random(&mut det_rng),
         size: &Size { radius: 5.0 },
+        clade_id: 1,
         new_pos: &mut pos,
         new_velocity: &mut velocity,
         new_energy: &mut energy,
@@ -360,6 +364,7 @@ fn test_velocity_distribution_analysis() {
         movement_system.update_movement(MovementUpdateParams {
             genes: &step_genes,
             size: &Size { radius: 5.0 },
+            clade_id: 1,
             new_pos: &mut pos,
             new_velocity: &mut velocity,
             new_energy: &mut energy,
@@ -463,6 +468,8 @@ fn test_movement_target_bias() {
     let mut predator_genes = Genes::new_random(&mut det_rng);
     predator_genes.movement.speed = 4.0;
     predator_genes.movement.sense_radius = 60.0;
+    predator_genes.energy.diet = 0.85;
+    predator_genes.energy.armor = 0.1;
     predator_genes.behavior.movement_style.style = MovementType::Predatory;
 
     let mut pos = Position { x: 0.0, y: 0.0 };
@@ -472,6 +479,7 @@ fn test_movement_target_bias() {
     movement_system.update_movement(MovementUpdateParams {
         genes: &predator_genes,
         size: &Size { radius: 6.0 },
+        clade_id: 2,
         new_pos: &mut pos,
         new_velocity: &mut velocity,
         new_energy: &mut energy,
@@ -516,6 +524,7 @@ fn test_long_term_drift_simulation() {
         movement_system.update_movement(MovementUpdateParams {
             genes: &genes,
             size: &Size { radius: 5.0 },
+            clade_id: 1,
             new_pos: &mut pos,
             new_velocity: &mut velocity,
             new_energy: &mut energy,
@@ -720,6 +729,8 @@ fn test_prey_evades_close_predator() {
 
     let mut pred_genes = Genes::new_random(&mut det_rng);
     pred_genes.movement.speed = 4.0;
+    pred_genes.energy.diet = 0.88;
+    pred_genes.energy.armor = 0.1;
     pred_genes.behavior.movement_style.style = MovementType::Predatory;
 
     let pred_pos = Position { x: 12.0, y: 0.0 };
@@ -754,6 +765,7 @@ fn test_prey_evades_close_predator() {
     system.update_movement(MovementUpdateParams {
         genes: &prey_genes,
         size: &Size { radius: 2.0 },
+        clade_id: 2,
         new_pos: &mut new_pos,
         new_velocity: &mut new_velocity,
         new_energy: &mut new_energy,

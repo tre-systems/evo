@@ -153,9 +153,13 @@ export class AudioEngine {
       predation: 0.0,
       diversity: 0.7,
       crowding: 0.2,
+      meanSpeed: 0.4,
+      meanSize: 0.4,
+      meanDiet: 0.3,
       zoom: 0.5,
       paused: false,
     };
+    this.lastSpeciationSoundTime = -10;
 
     // --- Master chain: gain → subsonic HP → tape saturator → master LP → comp → breath → out
     this.master = ctx.createGain();
@@ -365,6 +369,10 @@ export class AudioEngine {
     const predation = features.length > 9 ? features[9] : 0.0;
     const diversity = features.length > 10 ? features[10] : 0.6;
     const crowding = features.length > 11 ? features[11] : 0.2;
+    const meanSpeed = features.length > 12 ? features[12] : 0.4;
+    const meanSize = features.length > 13 ? features[13] : 0.4;
+    const meanDiet = features.length > 14 ? features[14] : 0.3;
+    const speciationHue = features.length > 15 ? features[15] : -1.0;
     const zoomNorm = Math.min(Math.max((Math.log2(Math.max(zoom, 0.2)) + 1) / 4, 0), 1);
     const popLevel = Math.min(pop / 480, 1);
 
@@ -376,9 +384,24 @@ export class AudioEngine {
       predation,
       diversity,
       crowding,
+      meanSpeed,
+      meanSize,
+      meanDiet,
       zoom: zoomNorm,
       paused,
     };
+
+    // Delicate speciation harmonic chord when a newly branched clade establishes itself.
+    if (
+      speciationHue >= 0 &&
+      this.enabled &&
+      !paused &&
+      this.ctx.state === "running" &&
+      t - this.lastSpeciationSoundTime > 4.5
+    ) {
+      this.lastSpeciationSoundTime = t;
+      this.speciationChime(speciationHue);
+    }
 
     // Slow autonomous LFOs (~70 s and ~125 s) + ~0.1 Hz calm breathing swell.
     const lfoA = 0.5 + 0.5 * Math.sin(t * 0.089);
@@ -476,8 +499,10 @@ export class AudioEngine {
     const within = ((this.degreeWalk % scale.length) + scale.length) % scale.length;
     const octave = Math.floor(this.degreeWalk / scale.length);
 
-    // Zooming in lifts register into delicate crystalline bells; pulling back deepens it.
-    const registerShift = Math.round(12 * f.zoom - 4);
+    // Zooming in + evolved small/fast swarms lift register; larger evolved
+    // leviathans resonate slightly deeper.
+    const evoShift = Math.round((f.meanSpeed - f.meanSize) * 6);
+    const registerShift = Math.round(12 * f.zoom - 4) + evoShift;
     let midi = Math.max(45, Math.min(86, 50 + scale[within] + octave * 12 + registerShift));
     let velocity = Math.min(0.10 + 0.16 * f.activity + 0.10 * f.health + 0.08 * Math.random(), 0.38);
     let duration = 2.4 + 2.6 * (1 - f.activity) + Math.random() * 1.4;
@@ -567,6 +592,48 @@ export class AudioEngine {
         spreadPan,
       );
     });
+  }
+
+  // Crystalline harmonic triad when a newly branched clade crosses viability.
+  speciationChime(hue = 0.5) {
+    if (!this.enabled || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const sector = Math.min(5, Math.max(0, Math.floor(hue * 6)));
+    const roots = [62, 64, 66, 69, 71, 73]; // D4 E4 F#4 A4 B4 C#5
+    const root = roots[sector];
+    const pan = (sector / 5) * 1.1 - 0.55;
+    [0, 7, 14].forEach((semi, i) => {
+      this._triggerChorusNote(
+        now + 0.02 + i * 0.09,
+        midiToHz(root + semi),
+        0.13 - i * 0.02,
+        2.6,
+        i === 0 ? "triangle" : "sine",
+        pan + (i - 1) * 0.16,
+      );
+    });
+  }
+
+  // Distinct musical cues for ecological selection shocks (0=Famine, 1=Predators, 2=Mutagen, 3=Bloom).
+  shockCue(kind) {
+    if (!this.enabled || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    if (kind === 0) {
+      // Famine: hollow descending fifth
+      this._triggerChorusNote(now + 0.01, midiToHz(57), 0.18, 2.4, "sine", -0.25);
+      this._triggerChorusNote(now + 0.16, midiToHz(50), 0.20, 2.8, "sine", 0.25);
+    } else if (kind === 1) {
+      // Predator wave: low Dorian fifth pulse
+      this._triggerChorusNote(now + 0.01, midiToHz(45), 0.22, 1.9, "triangle", -0.3);
+      this._triggerChorusNote(now + 0.08, midiToHz(53), 0.16, 2.1, "triangle", 0.3);
+    } else if (kind === 2) {
+      // Mutagen pulse: shimmering Lydian #4 arpeggio
+      [62, 68, 73, 78].forEach((m, i) => {
+        this._triggerChorusNote(now + 0.01 + i * 0.07, midiToHz(m), 0.14, 1.9, "sine", (i - 1.5) * 0.35);
+      });
+    } else {
+      this.bloomChime(0.5, 0.5);
+    }
   }
 
   // Deep gentle tidal sigh on Cull (non-startling, dissolves into reverb).

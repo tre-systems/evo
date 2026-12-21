@@ -4,9 +4,15 @@ set -euo pipefail
 
 echo "🚀 Building Evolution Simulation for Web..."
 
-# Generate cache busting version number
-if command -v git &> /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
+# Generate cache busting version number (append a timestamp on dirty local
+# trees so Cache-Control: immutable never pins a stale local WASM build).
+if [ -n "${CACHE_VERSION:-}" ]; then
+    echo "🔢 Using provided cache version: $CACHE_VERSION"
+elif command -v git &> /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
     CACHE_VERSION=$(git rev-parse --short HEAD)
+    if [ -n "$(git status --porcelain)" ]; then
+        CACHE_VERSION="${CACHE_VERSION}-$(date +%s)"
+    fi
     echo "🔢 Generated cache version from git: $CACHE_VERSION"
 else
     CACHE_VERSION=$(date +%s)
@@ -56,6 +62,7 @@ cp -r pkg web/pkg
 echo "🔄 Updating cache-busting versions in web/..."
 patch_file "s|from \"\.\./pkg/evo\.js?v=[^\"]*\"|from \"../pkg/evo.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./audio\.js?v=[^\"]*\"|from \"./audio.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html

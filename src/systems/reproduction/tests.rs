@@ -31,13 +31,14 @@ fn test_reproduction_system_create_offspring() {
     let parent_pos = Position { x: 0.0, y: 0.0 };
     let config = SimulationConfig::default();
 
-    let (pos, energy, size, _genes, color, velocity, _movement_style) = system.create_offspring(
-        &parent_genes,
-        parent_energy_max,
-        &parent_pos,
-        &config,
-        &mut rng,
-    );
+    let (pos, energy, size, _genes, color, velocity, _movement_style, _life) = system
+        .create_offspring(
+            &parent_genes,
+            parent_energy_max,
+            &parent_pos,
+            &config,
+            &mut rng,
+        );
 
     let distance = ((pos.x - parent_pos.x).powi(2) + (pos.y - parent_pos.y).powi(2)).sqrt();
     assert!(distance <= config.reproduction.child_spawn_radius);
@@ -101,8 +102,8 @@ fn test_reproduction_system_drift() {
     let mut simulation = Simulation::new_with_config(100.0, config);
     let start_entities = simulation.get_entities();
     let start_n = start_entities.len() as f32;
-    let start_x = start_entities.iter().map(|e| e.2).sum::<f32>() / start_n;
-    let start_y = start_entities.iter().map(|e| e.3).sum::<f32>() / start_n;
+    let start_x = start_entities.iter().map(|e| e.x).sum::<f32>() / start_n;
+    let start_y = start_entities.iter().map(|e| e.y).sum::<f32>() / start_n;
 
     for _ in 0..100 {
         simulation.update();
@@ -111,8 +112,8 @@ fn test_reproduction_system_drift() {
     let end_entities = simulation.get_entities();
     assert!(!end_entities.is_empty(), "population should remain alive");
     let end_n = end_entities.len() as f32;
-    let end_x = end_entities.iter().map(|e| e.2).sum::<f32>() / end_n;
-    let end_y = end_entities.iter().map(|e| e.3).sum::<f32>() / end_n;
+    let end_x = end_entities.iter().map(|e| e.x).sum::<f32>() / end_n;
+    let end_y = end_entities.iter().map(|e| e.y).sum::<f32>() / end_n;
 
     let drift_x = (end_x - start_x).abs();
     let drift_y = (end_y - start_y).abs();

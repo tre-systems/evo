@@ -150,6 +150,39 @@ fn default_death_floor_density() -> f32 {
     0.03
 }
 
+/// Spatial environmental habitat layout — shapes food distribution, ocean
+/// currents, thermal upkeep, and world-space visual seabed tinting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BiomeMode {
+    /// Lush central reef patches surrounded by cooler open pelagic water.
+    #[default]
+    Reef,
+    /// Two contrasting halves: warm calm coral lagoon (x < 0) vs. cold sparse
+    /// high-current pelagic abyss (x > 0), seeded from one ancestral species so
+    /// allopatric speciation is visible on screen.
+    SplitReef,
+    /// Concentrated hydrothermal mineral vents in a dark high-predation abyss.
+    ThermalVents,
+}
+
+impl BiomeMode {
+    pub fn as_u32(self) -> u32 {
+        match self {
+            BiomeMode::Reef => 0,
+            BiomeMode::SplitReef => 1,
+            BiomeMode::ThermalVents => 2,
+        }
+    }
+
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => BiomeMode::SplitReef,
+            2 => BiomeMode::ThermalVents,
+            _ => BiomeMode::Reef,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SimulationConfig {
     pub population: PopulationConfig,
@@ -158,6 +191,8 @@ pub struct SimulationConfig {
     pub reproduction: ReproductionConfig,
     #[serde(default)]
     pub food: FoodConfig,
+    #[serde(default)]
+    pub biome: BiomeMode,
 }
 
 impl Default for SimulationConfig {
@@ -184,9 +219,6 @@ impl Default for SimulationConfig {
             energy: EnergyConfig {
                 size_energy_cost_factor: 0.15,
                 movement_energy_cost: 0.1,
-                // A richer field than the bare-sustenance 0.9: it lifts the
-                // carrying capacity so even the weakest seeds stay comfortably
-                // above the safety floor while the boom/bust waves play out.
                 ambient_energy_gain: 1.3,
                 predator_graze_fraction: default_predator_graze_fraction(),
                 predator_upkeep: default_predator_upkeep(),
@@ -204,58 +236,38 @@ impl Default for SimulationConfig {
                 hue_crowding_factor: default_hue_crowding_factor(),
             },
             food: FoodConfig::default(),
+            biome: BiomeMode::Reef,
         }
     }
 }
 
 impl SimulationConfig {
-    /// The curated config the web frontend ships. `web/js/app.js` passes an empty
-    /// config string to [`crate::WebSimulation`], which selects this; the live panel then
-    /// tweaks individual parameters on top of it.
-    ///
-    /// It is deliberately *separate* from [`Default`]: `Default` is tuned for the
-    /// headless dynamics tests, whereas this is tuned for the **look on the site
-    /// over a long watch** — a full, lively population that swings in visible
-    /// boom/bust waves for ten-plus minutes without starving out or pinning at the
-    /// cap. The deltas below are the entire difference from `Default`; keep the
-    /// slider start values in `web/index.html` in sync with them. Guarded by
-    /// `test_browser_default_sustains_long_run` so the shipped balance can't
-    /// silently regress into a die-off again.
+    /// The curated config the web frontend ships. Tuned for a lush, lively
+    /// reef ecosystem (~550–1,200 live creatures) with genuine Darwinian
+    /// trade-offs, active clade turnover, and visible boom/bust patch cycles.
     pub fn browser_default() -> Self {
         let mut c = Self::default();
-        // Predators reach a touch further for prey, for a livelier food web.
-        c.physics.interaction_radius_offset = 8.0;
-        // Energy economy: a slightly leaner field and a higher size cost than the
-        // test default, so body size still has a real price, balanced to a healthy
-        // carrying capacity rather than the old starvation tuning.
-        c.energy.size_energy_cost_factor = 0.22;
-        c.energy.ambient_energy_gain = 1.1;
-        // Breed a little more eagerly and cull a little harder than the test
-        // default — together with the food dynamics below this sharpens the
-        // boom/bust swing while staying comfortably bounded.
-        c.reproduction.reproduction_energy_threshold = 0.45;
-        c.reproduction.death_chance_factor = 0.06;
-        // Patches regrow a touch slower and are grazed down faster and further than
-        // the test default, so a crowd visibly eats a patch out and must move on.
-        c.food.regen_rate = 0.04;
-        c.food.graze_rate = 0.025;
-        c.food.graze_floor = 0.12;
+        c.population.max_population = 4400;
+        c.population.initial_entities = 1200;
+        c.population.spawn_radius_factor = 0.42;
+        c.physics.interaction_radius_offset = 8.5;
+        c.energy.size_energy_cost_factor = 0.14;
+        c.energy.ambient_energy_gain = 1.55;
+        c.reproduction.reproduction_energy_threshold = 0.50;
+        c.reproduction.population_density_factor = 0.82;
+        c.reproduction.death_chance_factor = 0.025;
+        c.reproduction.hue_crowding_factor = 0.75;
+        c.food.patch_count = 8;
+        c.food.patch_fraction = 0.38;
+        c.food.regen_rate = 0.042;
+        c.food.graze_rate = 0.020;
+        c.food.graze_floor = 0.16;
         c
     }
 }
 
 impl Default for FoodConfig {
     fn default() -> Self {
-        // Production is split between a thin inexhaustible uniform base and a
-        // handful of broad, drifting patches. The base is the ecosystem's
-        // extinction floor — it keeps between-patch creatures alive so the
-        // population can never die out — while the patches are a *renewable
-        // resource* that the population grazes down and that regrows slowly. That
-        // graze-down/regrow loop, with a low `graze_floor` and a slow `regen_rate`
-        // against a heavier `graze_rate`, is the engine of the population's
-        // boom/bust: the crowd eats the patches out, starves back, and recovers as
-        // the patches refill. Tuned across many seeds to stay strictly bounded —
-        // never extinct, never pinned at the cap (see the dynamics tests).
         Self {
             patch_count: 7,
             patch_radius_frac: 0.11,

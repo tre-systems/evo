@@ -6,7 +6,7 @@
     <title>Generative Soundscape - Evo</title>
     <meta
       name="description"
-      content="How Evo's Web Audio soundscape maps 12 live simulation floats - population, health, six hue bins, activity, predation, diversity, and crowding - plus camera zoom into a synthesised D Lydian / D Dorian ambient score."
+      content="How Evo's Web Audio soundscape maps 16 live simulation floats - population, health, six hue bins, activity, predation, diversity, crowding, evolved traits, and clade speciation - into a synthesised D Lydian / D Dorian ambient score."
     />
     <link rel="canonical" href="https://evo.tre.systems/sound" />
     <meta property="og:type" content="article" />
@@ -48,17 +48,17 @@
       <p class="lede">
         All sound in Evo is synthesised live with the Web Audio API - no sample files or
         pre-recorded loops. Roughly eight times a second, Rust reduces the current population to
-        twelve floats and sends them across the WASM boundary to drive a continuous synthesis graph
-        and a look-ahead note scheduler.
+        sixteen floats and sends them across the WASM boundary to drive a continuous synthesis graph,
+        speciation chimes, and a look-ahead note scheduler.
       </p>
     </header>
 
     <main>
       <section>
-        <h2><span class="num">01</span>Twelve Telemetry Floats</h2>
+        <h2><span class="num">01</span>Sixteen Telemetry Floats</h2>
         <p>
           Every 120 ms (about eight times per second), JavaScript calls <code>audio_features()</code>
-          on the Rust simulation. One pass over the ECS world packs 12 <code>f32</code> values into
+          on the Rust simulation. One pass over the ECS world packs 16 <code>f32</code> values into
           a <code>Float32Array</code>, which JS passes to <code>AudioEngine.update()</code> alongside
           camera zoom and pause state:
         </p>
@@ -88,6 +88,13 @@
             even spread) raises the octave shimmer and pulls harmony toward Lydian. The simulation's
             lagged <code>crowding_pressure</code> raises pad filter resonance, pulls back delay
             feedback, and tilts harmony toward Dorian.
+          </li>
+          <li>
+            <strong>Evolved traits &amp; speciation (slots 12 to 15):</strong> mean normalised
+            speed, body size, and diet bias melodic register subtly (smaller faster swarms chime
+            higher; larger leviathans resonate deeper). Slot 15 carries the founder hue whenever a
+            newly branched clade crosses viability (22 living members), triggering a soft
+            three-note harmonic speciation triad panned by colour sector.
           </li>
         </ul>
       </section>
@@ -195,6 +202,11 @@
             semitones, <code>65 ms</code> apart) spread across stereo around the click position.
           </li>
           <li>
+            <strong>Selection shocks:</strong> Famine plays a hollow descending fifth, Predator
+            Wave triggers a low Dorian fifth pulse, Mutagen Pulse ripples a Lydian ♯4 arpeggio, and
+            Nutrients triggers the ascending bloom chord.
+          </li>
+          <li>
             <strong>Cull:</strong> glides a single sine oscillator down one octave
             (<code>A2</code> to <code>A1</code>) over <code>1.4 s</code> with a <code>0.25 s</code>
             attack into the hall reverb.
@@ -206,6 +218,13 @@
             zooming out drops the register, darkens the filters, and raises reverb wetness. Pausing
             dims the pad and sub-bass, mutes shimmer and sparkle, and pauses the note scheduler
             while reverb tails decay.
+          </li>
+          <li>
+            <strong>Evolved traits &amp; speciation (slots 12 to 15):</strong> mean normalised
+            speed, body size, and diet bias melodic register subtly (smaller faster swarms chime
+            higher; larger leviathans resonate deeper). Slot 15 carries the founder hue whenever a
+            newly branched clade crosses viability (22 living members), triggering a soft
+            three-note harmonic speciation triad panned by colour sector.
           </li>
         </ul>
         <div class="note info">

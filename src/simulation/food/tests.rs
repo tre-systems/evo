@@ -79,7 +79,7 @@ fn dropped_food_is_renewable() {
     );
     // Left alone it regrows and is never removed — self-sustaining like the field.
     for _ in 0..300 {
-        field.update(5, 1);
+        field.update(5, 1, 1.0);
     }
     assert_eq!(field.patches().len(), n0 + 1, "dropped food persists");
     assert!(
@@ -93,7 +93,7 @@ fn update_is_deterministic_for_same_seed() {
     let snapshot = |seed: u64| {
         let mut field = FoodField::new(seed, 846.0, test_cfg());
         for step in 1..200 {
-            field.update(seed, step);
+            field.update(seed, step, 1.0);
             // Simulate some grazing so depletion/respawn paths are exercised.
             let (x, y) = (field.patches()[0].x, field.patches()[0].y);
             field.graze(x, y, 100.0);
@@ -114,7 +114,7 @@ fn patches_stay_inside_world_while_drifting() {
     let mut field = FoodField::new(seed, 846.0, test_cfg());
     let bound = 846.0 / 2.0;
     for step in 1..2000 {
-        field.update(seed, step);
+        field.update(seed, step, 1.0);
         for p in field.patches() {
             assert!(
                 p.x.abs() <= bound && p.y.abs() <= bound,
@@ -161,7 +161,7 @@ fn carrion_bursts_decay_and_expire() {
 
     let initial = field.patches()[base_count].intensity;
     for step in 1..40 {
-        field.update(9, step);
+        field.update(9, step, 1.0);
     }
     assert!(
         field.patches().len() == base_count || field.patches()[base_count].intensity < initial,
@@ -169,7 +169,7 @@ fn carrion_bursts_decay_and_expire() {
     );
 
     for step in 40..400 {
-        field.update(9, step);
+        field.update(9, step, 1.0);
     }
     assert_eq!(
         field.patches().len(),

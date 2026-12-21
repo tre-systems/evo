@@ -1,12 +1,5 @@
-//! HDR scene target + 3-tier multi-scale bloom + AgX filmic post-processing.
-//!
-//! Pipeline each frame:
-//!   1. `fade_scene` — decay the persisted HDR scene for silky motion ribbons
-//!   2. Scene pass — marine snow, food clouds, creatures, transient effects
-//!   3. `bright_pass` (Full → 1/2) — 5-tap Karis-averaged soft-knee extraction
-//!   4. `downsample` (1/2 → 1/4) + separable Gaussian `blur_h`/`blur_v`
-//!   5. `downsample` (1/4 → 1/8) — broad airy atmospheric glow
-//!   6. `composite` — multi-scale bloom + abyssal caustic backdrop + AgX + IGN dither
+//! HDR scene target + ping-pong world-reprojected half-res wake trails +
+//! 3-tier multi-scale bloom + AgX Punchy filmic post-processing.
 
 use wgpu::util::DeviceExt;
 
@@ -14,11 +7,15 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 struct Targets {
     scene_view: wgpu::TextureView,
+    trail_a_view: wgpu::TextureView,
+    trail_b_view: wgpu::TextureView,
     bloom_half_view: wgpu::TextureView,
     bloom_q_a_view: wgpu::TextureView,
     bloom_q_b_view: wgpu::TextureView,
     bloom_eighth_view: wgpu::TextureView,
     scene_bg: wgpu::BindGroup,
+    trail_a_bg: wgpu::BindGroup,
+    trail_b_bg: wgpu::BindGroup,
     bloom_half_bg: wgpu::BindGroup,
     bloom_q_a_bg: wgpu::BindGroup,
     bloom_q_b_bg: wgpu::BindGroup,
@@ -29,7 +26,8 @@ pub struct PostProcess {
     blur_layout: wgpu::BindGroupLayout,
     bloom_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    fade_pipeline: wgpu::RenderPipeline,
+    fade_trails_pipeline: wgpu::RenderPipeline,
+    composite_trails_pipeline: wgpu::RenderPipeline,
     bright_pipeline: wgpu::RenderPipeline,
     downsample_pipeline: wgpu::RenderPipeline,
     blur_h_pipeline: wgpu::RenderPipeline,
@@ -39,6 +37,8 @@ pub struct PostProcess {
     post_bg: wgpu::BindGroup,
     params: [f32; 8],
     targets: Targets,
+    trail_flip: bool,
+    prev_cam: Option<(f32, f32, f32)>, // (zoom, x, y)
 }
 
 impl PostProcess {
@@ -96,7 +96,7 @@ impl PostProcess {
         });
 
         let encode_srgb = if surface_format.is_srgb() { 0.0 } else { 1.0 };
-        let params = [0.36f32, 0.835, 0.8, 0.0, encode_srgb, 0.0, 0.0, 0.0];
+        let params = [0.40f32, 0.87, 0.92, 0.0, encode_srgb, 1.0, 0.0, 0.0];
         let post_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Post Params Buffer"),
             contents: bytemuck::cast_slice(&params),
@@ -116,6 +116,11 @@ impl PostProcess {
             bind_group_layouts: &[Some(&blur_layout)],
             immediate_size: 0,
         });
+        let fade_trails_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Post Fade Trails Pipeline Layout"),
+            bind_group_layouts: &[Some(&blur_layout), None, None, Some(&post_layout)],
+            immediate_size: 0,
+        });
         let composite_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Post Composite Pipeline Layout"),
             bind_group_layouts: &[
@@ -127,7 +132,10 @@ impl PostProcess {
             immediate_size: 0,
         });
 
-        let pipeline = |entry: &str, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat| {
+        let pipeline = |entry: &str,
+                        layout: &wgpu::PipelineLayout,
+                        format: wgpu::TextureFormat,
+                        blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(layout),
@@ -142,7 +150,7 @@ impl PostProcess {
                     entry_point: Some(entry),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: None,
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -155,42 +163,27 @@ impl PostProcess {
             })
         };
 
-        let bright_pipeline = pipeline("bright_pass", &blur_pl, HDR_FORMAT);
-        let downsample_pipeline = pipeline("downsample", &blur_pl, HDR_FORMAT);
-        let blur_h_pipeline = pipeline("blur_h", &blur_pl, HDR_FORMAT);
-        let blur_v_pipeline = pipeline("blur_v", &blur_pl, HDR_FORMAT);
-        let composite_pipeline = pipeline("composite", &composite_pl, surface_format);
-
-        let fade_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Post Fade Pipeline Layout"),
-            bind_group_layouts: &[None, None, None, Some(&post_layout)],
-            immediate_size: 0,
-        });
-        let fade_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("fade"),
-            layout: Some(&fade_pl),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("fs_vert"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        let additive = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fade"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
         });
+
+        let fade_trails_pipeline = pipeline("fade_trails", &fade_trails_pl, HDR_FORMAT, None);
+        let composite_trails_pipeline =
+            pipeline("composite_trails", &blur_pl, HDR_FORMAT, additive);
+        let bright_pipeline = pipeline("bright_pass", &blur_pl, HDR_FORMAT, None);
+        let downsample_pipeline = pipeline("downsample", &blur_pl, HDR_FORMAT, None);
+        let blur_h_pipeline = pipeline("blur_h", &blur_pl, HDR_FORMAT, None);
+        let blur_v_pipeline = pipeline("blur_v", &blur_pl, HDR_FORMAT, None);
+        let composite_pipeline = pipeline("composite", &composite_pl, surface_format, None);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Post Sampler"),
@@ -209,7 +202,8 @@ impl PostProcess {
             blur_layout,
             bloom_layout,
             sampler,
-            fade_pipeline,
+            fade_trails_pipeline,
+            composite_trails_pipeline,
             bright_pipeline,
             downsample_pipeline,
             blur_h_pipeline,
@@ -219,6 +213,8 @@ impl PostProcess {
             post_bg,
             params,
             targets,
+            trail_flip: false,
+            prev_cam: None,
         }
     }
 
@@ -235,9 +231,40 @@ impl PostProcess {
         queue.write_buffer(&self.post_buffer, 0, bytemuck::cast_slice(&self.params));
     }
 
-    pub fn set_time(&mut self, queue: &wgpu::Queue, time: f32) {
+    /// Update time and camera-reprojection deltas for world-anchored wake trails.
+    pub fn set_frame_state(
+        &mut self,
+        queue: &wgpu::Queue,
+        time: f32,
+        cam_zoom: f32,
+        cam_x: f32,
+        cam_y: f32,
+        aspect: f32,
+    ) {
+        let a = aspect.max(0.001);
+        let ascale_x = 1.0f32.min(1.0 / a);
+        let ascale_y = 1.0f32.min(a);
+
+        let (zoom_ratio, shift_x, shift_y) = if let Some((pz, px, py)) = self.prev_cam {
+            let zr = pz / cam_zoom.max(1e-4);
+            let sx = (px - cam_x) * pz * ascale_x;
+            let sy = (py - cam_y) * pz * ascale_y;
+            (zr, sx, sy)
+        } else {
+            (1.0, 0.0, 0.0)
+        };
+        self.prev_cam = Some((cam_zoom, cam_x, cam_y));
+
         self.params[3] = time;
+        self.params[5] = zoom_ratio;
+        self.params[6] = shift_x;
+        self.params[7] = shift_y;
         queue.write_buffer(&self.post_buffer, 0, bytemuck::cast_slice(&self.params));
+    }
+
+    /// Clear camera memory (e.g. on reset/world switch) so old trails drop cleanly.
+    pub fn reset_trails(&mut self) {
+        self.prev_cam = None;
     }
 
     fn make_targets(
@@ -268,6 +295,8 @@ impl PostProcess {
         };
 
         let scene_view = target(size.0, size.1, "Scene HDR");
+        let trail_a_view = target(size.0 / 2, size.1 / 2, "Trail HDR A");
+        let trail_b_view = target(size.0 / 2, size.1 / 2, "Trail HDR B");
         let bloom_half_view = target(size.0 / 2, size.1 / 2, "Bloom Half");
         let bloom_q_a_view = target(size.0 / 4, size.1 / 4, "Bloom Quarter A");
         let bloom_q_b_view = target(size.0 / 4, size.1 / 4, "Bloom Quarter B");
@@ -311,11 +340,15 @@ impl PostProcess {
 
         Targets {
             scene_bg: blur_bg(&scene_view, "Scene BG"),
+            trail_a_bg: blur_bg(&trail_a_view, "Trail A BG"),
+            trail_b_bg: blur_bg(&trail_b_view, "Trail B BG"),
             bloom_half_bg: blur_bg(&bloom_half_view, "Bloom Half BG"),
             bloom_q_a_bg: blur_bg(&bloom_q_a_view, "Bloom Quarter A BG"),
             bloom_q_b_bg: blur_bg(&bloom_q_b_view, "Bloom Quarter B BG"),
             bloom_pyramid_bg,
             scene_view,
+            trail_a_view,
+            trail_b_view,
             bloom_half_view,
             bloom_q_a_view,
             bloom_q_b_view,
@@ -331,37 +364,55 @@ impl PostProcess {
             &self.sampler,
             size,
         );
+        self.prev_cam = None;
     }
 
     pub fn scene_view(&self) -> &wgpu::TextureView {
         &self.targets.scene_view
     }
 
-    pub fn fade_scene(&self, encoder: &mut wgpu::CommandEncoder) {
-        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Trail Fade"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.targets.scene_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        rp.set_pipeline(&self.fade_pipeline);
-        rp.set_bind_group(3, &self.post_bg, &[]);
-        rp.draw(0..3, 0..1);
+    /// Current destination wake-trail view (after `advance_trails` flips).
+    pub fn trail_dst_view(&self) -> &wgpu::TextureView {
+        if self.trail_flip {
+            &self.targets.trail_b_view
+        } else {
+            &self.targets.trail_a_view
+        }
+    }
+
+    /// Reproject & decay the previous frame's wake buffer into the new target.
+    pub fn advance_trails(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        self.trail_flip = !self.trail_flip;
+        let (src_bg, dst_view) = if self.trail_flip {
+            (&self.targets.trail_a_bg, &self.targets.trail_b_view)
+        } else {
+            (&self.targets.trail_b_bg, &self.targets.trail_a_view)
+        };
+        self.pass(
+            encoder,
+            dst_view,
+            &self.fade_trails_pipeline,
+            src_bg,
+            None,
+            Some(&self.post_bg),
+            "Reproject Wake Trails",
+        );
+    }
+
+    /// Draw the current wake trail layer additively into the active scene pass.
+    pub fn draw_trails_into_scene<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>) {
+        let src_bg = if self.trail_flip {
+            &self.targets.trail_b_bg
+        } else {
+            &self.targets.trail_a_bg
+        };
+        render_pass.set_pipeline(&self.composite_trails_pipeline);
+        render_pass.set_bind_group(0, src_bg, &[]);
+        render_pass.draw(0..3, 0..1);
     }
 
     /// Run 3-tier Karis/tent/Gaussian bloom + AgX composite into `output`.
     pub fn run(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
-        // Full -> 1/2 Karis soft-knee bright pass
         self.pass(
             encoder,
             &self.targets.bloom_half_view,
@@ -371,7 +422,6 @@ impl PostProcess {
             None,
             "Bloom Bright",
         );
-        // 1/2 -> 1/4 radial tent downsample
         self.pass(
             encoder,
             &self.targets.bloom_q_a_view,
@@ -381,7 +431,6 @@ impl PostProcess {
             None,
             "Bloom Downsample 1/4",
         );
-        // 1/4 separable Gaussian blur (H, V)
         self.pass(
             encoder,
             &self.targets.bloom_q_b_view,
@@ -400,7 +449,6 @@ impl PostProcess {
             None,
             "Bloom Blur V",
         );
-        // 1/4 -> 1/8 wide airy tent downsample
         self.pass(
             encoder,
             &self.targets.bloom_eighth_view,
@@ -410,7 +458,6 @@ impl PostProcess {
             None,
             "Bloom Downsample 1/8",
         );
-        // Multi-scale combine + abyssal backdrop + AgX filmic tonemap
         self.pass(
             encoder,
             output,

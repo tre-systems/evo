@@ -94,6 +94,16 @@ async function checkPrimaryBoot(browser) {
       { timeout: 5_000 },
     );
 
+    // Evolution Monitor HUD is visible and warp toolbar toggles cleanly.
+    const hudVisible = await page.locator("#evo-hud").evaluate((el) => !el.hidden);
+    assert.equal(hudVisible, true, "evolution monitor HUD must be visible when WebGPU is active");
+    await page.locator('#warp-toolbar button[data-warp="4"]').click();
+    const warpPressed = await page
+      .locator('#warp-toolbar button[data-warp="4"]')
+      .getAttribute("aria-pressed");
+    assert.equal(warpPressed, "true", "4x warp button must toggle aria-pressed");
+    await page.locator('#warp-toolbar button[data-warp="1"]').click();
+
     // Controls start collapsed so the simulation stays full-bleed by default.
     const collapsedInitial = await page
       .locator("#controls")
@@ -107,7 +117,8 @@ async function checkPrimaryBoot(browser) {
       .evaluate((el) => !el.classList.contains("collapsed"));
     assert.equal(expanded, true, "clicking controls toggle must expand panel");
 
-    // Switching scenarios and opening the shortcuts popover work cleanly.
+    // Switching scenarios (including Split Reef) and opening the shortcuts popover work cleanly.
+    await page.locator("#scenario-select").selectOption("split");
     await page.locator("#scenario-select").selectOption("hunt");
     await page.locator("#shortcuts-btn").click();
     const popoverOpen = await page

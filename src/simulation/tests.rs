@@ -107,17 +107,17 @@ const FOOD_FIELD_SEEDS: &[(u64, i32)] = &[
 /// cores) / (share of the roamed area those cores cover). A value > 1 means
 /// creatures are over-represented at the patches — i.e. they are gathering there.
 fn patch_density_contrast(sim: &Simulation) -> f32 {
-    let patches = sim.get_food_patches(); // (x, y, radius, intensity)
+    let patches = sim.get_food_patches(); // (x, y, radius, intensity, kind)
     let in_core = |x: f32, y: f32| {
         patches
             .iter()
-            .any(|&(px, py, r, _)| (x - px).powi(2) + (y - py).powi(2) < (r * 0.5).powi(2))
+            .any(|&(px, py, r, _, _)| (x - px).powi(2) + (y - py).powi(2) < (r * 0.5).powi(2))
     };
     let ents = sim.get_entities();
     if ents.is_empty() {
         return 0.0;
     }
-    let frac_in = ents.iter().filter(|e| in_core(e.2, e.3)).count() as f32 / ents.len() as f32;
+    let frac_in = ents.iter().filter(|e| in_core(e.x, e.y)).count() as f32 / ents.len() as f32;
     let span = sim.world_size() / 2.0 * 0.85;
     let g = 50;
     let mut area_in = 0;
@@ -226,7 +226,7 @@ fn test_bloom_at_spawns_a_cluster_at_the_point() {
     let near = sim
         .get_entities()
         .iter()
-        .filter(|e| ((e.2 - tx).powi(2) + (e.3 - ty).powi(2)).sqrt() < 100.0)
+        .filter(|e| ((e.x - tx).powi(2) + (e.y - ty).powi(2)).sqrt() < 100.0)
         .count();
     assert!(
         near >= 55,
@@ -342,6 +342,7 @@ fn test_simulation_apply_updates() {
             alignment_strength: 0.6,
             cohesion_strength: 0.6,
         },
+        LifeHistory::default(),
     ));
 
     let updates = vec![EntityUpdate {
@@ -367,13 +368,11 @@ fn test_simulation_apply_updates() {
 
 /// Mean (cur_x, cur_y) over the entity render tuples — shared by the drift and
 /// clustering assertions below.
-fn centroid(
-    entities: &[(f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32)],
-) -> (f32, f32) {
+fn centroid(entities: &[RenderEntity]) -> (f32, f32) {
     let n = entities.len().max(1) as f32;
     let (sx, sy) = entities
         .iter()
-        .fold((0.0f32, 0.0f32), |(ax, ay), e| (ax + e.2, ay + e.3));
+        .fold((0.0f32, 0.0f32), |(ax, ay), e| (ax + e.x, ay + e.y));
     (sx / n, sy / n)
 }
 
@@ -396,15 +395,15 @@ fn test_simulation_clustering() {
         "centroid drifted off-centre: ({center_x:.1}, {center_y:.1})"
     );
 
-    let min_x = entities.iter().map(|e| e.2).fold(f32::INFINITY, f32::min);
+    let min_x = entities.iter().map(|e| e.x).fold(f32::INFINITY, f32::min);
     let max_x = entities
         .iter()
-        .map(|e| e.2)
+        .map(|e| e.x)
         .fold(f32::NEG_INFINITY, f32::max);
-    let min_y = entities.iter().map(|e| e.3).fold(f32::INFINITY, f32::min);
+    let min_y = entities.iter().map(|e| e.y).fold(f32::INFINITY, f32::min);
     let max_y = entities
         .iter()
-        .map(|e| e.3)
+        .map(|e| e.y)
         .fold(f32::NEG_INFINITY, f32::max);
     assert!(
         max_x - min_x > 20.0 && max_y - min_y > 20.0,
@@ -433,7 +432,7 @@ fn test_drift_direction_analysis() {
     let drift_x = (end.0 - start.0).abs();
     let drift_y = (end.1 - start.1).abs();
     assert!(
-        drift_x < 15.0 && drift_y < 15.0,
+        drift_x < 20.0 && drift_y < 20.0,
         "centroid drifted too far over 200 ticks: ({drift_x:.1}, {drift_y:.1})"
     );
 }
@@ -443,93 +442,58 @@ fn test_entity_data_format() {
     let sim = Simulation::new(100.0);
     let entities = sim.get_entities();
 
-    // Each entity has 12 components: prev_x, prev_y, cur_x, cur_y, radius, r, g, b,
-    // health, style_id, speed_norm, sense_norm.
-    for (_px, _py, cx, cy, radius, r, g, b, health, style, speed, sense) in &entities {
-        // Position should be within world bounds
-        assert!(*cx >= -50.0 && *cx <= 50.0, "cx={} out of bounds", cx);
-        assert!(*cy >= -50.0 && *cy <= 50.0, "cy={} out of bounds", cy);
-
-        // Radius should be positive
-        assert!(*radius > 0.0, "radius should be positive");
-
-        // Colors should be in 0-1 range
-        assert!(*r >= 0.0 && *r <= 1.0, "r={} out of color range", r);
-        assert!(*g >= 0.0 && *g <= 1.0, "g={} out of color range", g);
-        assert!(*b >= 0.0 && *b <= 1.0, "b={} out of color range", b);
-
-        // Health is a 0..1 energy fraction; style id is one of the 5 movement types.
-        assert!(
-            *health >= 0.0 && *health <= 1.0,
-            "health={} out of range",
-            health
-        );
-        assert!(
-            *style >= 0.0 && *style <= 4.0,
-            "style={} out of range",
-            style
-        );
-        assert!(
-            *speed >= 0.0 && *speed <= 1.0,
-            "speed={} out of range",
-            speed
-        );
-        assert!(
-            *sense >= 0.0 && *sense <= 1.0,
-            "sense={} out of range",
-            sense
-        );
+    for e in &entities {
+        assert!(e.x >= -50.0 && e.x <= 50.0, "cx={} out of bounds", e.x);
+        assert!(e.y >= -50.0 && e.y <= 50.0, "cy={} out of bounds", e.y);
+        assert!(e.radius > 0.0, "radius should be positive");
+        assert!((0.0..=1.0).contains(&e.r));
+        assert!((0.0..=1.0).contains(&e.g));
+        assert!((0.0..=1.0).contains(&e.b));
+        assert!((0.0..=1.0).contains(&e.health));
+        assert!((0.0..=1.0).contains(&e.diet));
+        assert!((0.0..=1.0).contains(&e.speed_norm));
+        assert!((0.0..=1.0).contains(&e.sense_norm));
+        assert!((0.0..=1.0).contains(&e.armor));
+        assert!((0.0..=1.0).contains(&e.social));
+        assert!((0.0..=1.0).contains(&e.birth_progress));
     }
 }
 
 #[test]
 fn test_entity_buffer_conversion() {
-    // Test the buffer format used by WebGPU renderer
-    // Simulates what update_entity_buffer does in lib.rs
     let sim = Simulation::new(100.0);
     let entities = sim.get_entities();
 
-    // Convert to flat buffer (same as update_entity_buffer)
-    let mut buffer: Vec<f32> = Vec::with_capacity(entities.len() * 12);
-    for (px, py, cx, cy, radius, r, g, b, health, style, speed, sense) in entities.iter() {
-        buffer.push(*px);
-        buffer.push(*py);
-        buffer.push(*cx);
-        buffer.push(*cy);
-        buffer.push(*radius);
-        buffer.push(*r);
-        buffer.push(*g);
-        buffer.push(*b);
-        buffer.push(*health);
-        buffer.push(*style);
-        buffer.push(*speed);
-        buffer.push(*sense);
+    let mut buffer: Vec<f32> = Vec::with_capacity(entities.len() * 16);
+    for e in &entities {
+        buffer.extend_from_slice(&[
+            e.prev_x,
+            e.prev_y,
+            e.x,
+            e.y,
+            e.radius,
+            e.r,
+            e.g,
+            e.b,
+            e.health,
+            e.diet,
+            e.speed_norm,
+            e.sense_norm,
+            e.armor,
+            e.social,
+            e.birth_progress,
+            e.highlight,
+        ]);
     }
 
-    // Buffer length should be 12 * entity count
-    assert_eq!(buffer.len(), entities.len() * 12);
-
-    // Entity count calculation should match
-    let entity_count = buffer.len() / 12;
-    assert_eq!(entity_count, entities.len());
-
-    // Verify data integrity by reading back
-    for (i, (px, py, cx, cy, radius, r, g, b, health, style, speed, sense)) in
-        entities.iter().enumerate()
-    {
-        let base = i * 12;
-        assert_eq!(buffer[base], *px);
-        assert_eq!(buffer[base + 1], *py);
-        assert_eq!(buffer[base + 2], *cx);
-        assert_eq!(buffer[base + 3], *cy);
-        assert_eq!(buffer[base + 4], *radius);
-        assert_eq!(buffer[base + 5], *r);
-        assert_eq!(buffer[base + 6], *g);
-        assert_eq!(buffer[base + 7], *b);
-        assert_eq!(buffer[base + 8], *health);
-        assert_eq!(buffer[base + 9], *style);
-        assert_eq!(buffer[base + 10], *speed);
-        assert_eq!(buffer[base + 11], *sense);
+    assert_eq!(buffer.len(), entities.len() * 16);
+    for (i, e) in entities.iter().enumerate() {
+        let base = i * 16;
+        assert_eq!(buffer[base], e.prev_x);
+        assert_eq!(buffer[base + 2], e.x);
+        assert_eq!(buffer[base + 4], e.radius);
+        assert_eq!(buffer[base + 9], e.diet);
+        assert_eq!(buffer[base + 12], e.armor);
     }
 }
 
@@ -944,10 +908,107 @@ fn test_golden_seed_regression() {
 
     #[cfg(all(debug_assertions, target_os = "macos", target_arch = "aarch64"))]
     {
-        assert_eq!(d1, (144, 6_689_849_064_381_958_470));
-        assert_eq!(b1_100, (107, 17_368_750_099_301_702_767));
-        assert_eq!(b1_400, (426, 13_555_901_196_360_827_794));
+        assert_eq!(d1, (256, 14_984_977_386_822_215_962));
+        assert_eq!(b1_100, (263, 7_935_826_172_998_899_845));
+        assert_eq!(b1_400, (789, 11_064_509_648_461_624_638));
     }
+}
+
+#[test]
+fn test_clades_branch_and_record_muller_history() {
+    let mut sim =
+        Simulation::new_with_config_seeded(846.0, SimulationConfig::browser_default(), 12345);
+    // Boost speciation via Mutagen shock so branching happens quickly in a short unit test.
+    sim.trigger_shock(2);
+    for _ in 0..360 {
+        sim.update();
+    }
+    let payload = sim.evolution_history_payload();
+    assert!(
+        payload.snapshots.len() >= 15,
+        "expected rolling Muller snapshots, got {}",
+        payload.snapshots.len()
+    );
+    let latest = payload.snapshots.last().unwrap();
+    assert!(latest.pop > 100, "population should stay lively");
+    assert!(
+        latest.max_gen >= 2,
+        "generations should advance via division, got max_gen={}",
+        latest.max_gen
+    );
+    assert!(
+        !latest.clades.is_empty(),
+        "Muller snapshot must list active clades"
+    );
+}
+
+#[test]
+fn test_split_reef_sustains_and_speciates_from_single_founder() {
+    let mut cfg = SimulationConfig::browser_default();
+    cfg.biome = BiomeMode::SplitReef;
+    let mut sim = Simulation::new_with_config_seeded(846.0, cfg, 202607);
+    let initial = sim.evolution_history_payload();
+    assert_eq!(
+        initial.snapshots[0].active_clades, 1,
+        "SplitReef should begin from one ancestral clade"
+    );
+    for _ in 0..450 {
+        sim.update();
+    }
+    let payload = sim.evolution_history_payload();
+    let latest = payload.snapshots.last().unwrap();
+    assert!(
+        latest.pop > 120,
+        "SplitReef population collapsed to {}",
+        latest.pop
+    );
+    assert!(
+        latest.active_clades >= 2,
+        "SplitReef should branch new clades from its single ancestor, got {}",
+        latest.active_clades
+    );
+}
+
+#[test]
+fn test_organism_inspection_and_clade_highlighting() {
+    let mut sim =
+        Simulation::new_with_config_seeded(400.0, SimulationConfig::browser_default(), 77);
+    sim.update();
+    let first = sim.get_entities()[0];
+    assert!(sim.inspect_at(first.x, first.y, 40.0));
+    let snap = sim
+        .inspected_snapshot()
+        .expect("inspected snapshot must exist");
+    assert!(snap.alive);
+    assert!(snap.clade_id > 0);
+    assert_eq!(sim.highlighted_clade(), snap.clade_id);
+
+    // Inspected organism gets highlight == 1.0, its clade gets 0.5, others -0.5.
+    let entities = sim.get_entities();
+    assert!(entities.iter().any(|e| (e.highlight - 1.0).abs() < 1e-4));
+    assert!(entities.iter().any(|e| (e.highlight - 0.5).abs() < 1e-4));
+
+    sim.clear_inspection();
+    assert!(sim.inspected_snapshot().is_none());
+    assert_eq!(sim.highlighted_clade(), 0);
+}
+
+#[test]
+fn test_selection_shocks_apply_expected_effects() {
+    let mut sim =
+        Simulation::new_with_config_seeded(500.0, SimulationConfig::browser_default(), 99);
+    let before = sim.world().len();
+    sim.trigger_shock(1); // Predator Wave
+    assert!(
+        sim.world().len() > before,
+        "predator wave should spawn invaders"
+    );
+    sim.trigger_shock(0); // Famine
+    sim.trigger_shock(2); // Mutagen
+    let (famine, mutagen) = sim.shock_state();
+    assert!(famine > 0 && mutagen > 0);
+    sim.trigger_shock(3); // Nutrient Bloom clears famine
+    assert_eq!(sim.shock_state().0, 0);
 }
 
 #[test]

@@ -2,17 +2,15 @@ use super::*;
 use crate::components::{Position, Size};
 use crate::config::SimulationConfig;
 use crate::genes::Genes;
-use crate::simulation::{FastRng, Simulation};
+use crate::simulation::{FastRng, RenderEntity, Simulation};
 use crate::systems::NeighborCache;
 use rand::SeedableRng;
 
-type EntityTuple = (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32);
-
-fn centroid(entities: &[EntityTuple]) -> (f32, f32) {
+fn centroid(entities: &[RenderEntity]) -> (f32, f32) {
     let n = entities.len().max(1) as f32;
     let (sx, sy) = entities
         .iter()
-        .fold((0.0f32, 0.0f32), |(ax, ay), e| (ax + e.2, ay + e.3));
+        .fold((0.0f32, 0.0f32), |(ax, ay), e| (ax + e.x, ay + e.y));
     (sx / n, sy / n)
 }
 
@@ -30,9 +28,11 @@ fn test_interaction_system_handle_interactions() {
 
     let eaten = system.handle_interactions(InteractionParams {
         new_energy: &mut new_energy,
+        energy_max: 100.0,
         new_pos: &new_pos,
         size: &size,
         genes: &genes,
+        clade_id: 1,
         nearby_entities: &nearby_entities,
         cache: &cache,
         config: &config,
@@ -78,7 +78,7 @@ fn test_interaction_processing_order() {
         simulation.update();
         if step % 10 == 0 {
             for e in simulation.get_entities() {
-                samples.push((e.2, e.3));
+                samples.push((e.x, e.y));
             }
         }
     }

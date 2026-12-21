@@ -22,6 +22,7 @@ impl crate::systems::System for MovementSystem {
         self.update_movement(MovementUpdateParams {
             genes: ctx.genes,
             size: ctx.size,
+            clade_id: ctx.clade_id,
             new_pos: &mut ctx.new_pos,
             new_velocity: &mut ctx.new_velocity,
             new_energy: &mut ctx.new_energy,
@@ -47,6 +48,7 @@ impl crate::systems::System for MovementSystem {
 pub struct MovementUpdateParams<'a> {
     pub genes: &'a Genes,
     pub size: &'a Size,
+    pub clade_id: u32,
     pub new_pos: &'a mut Position,
     pub new_velocity: &'a mut Velocity,
     pub new_energy: &'a mut f32,
@@ -66,6 +68,7 @@ impl MovementSystem {
         let MovementUpdateParams {
             genes,
             size,
+            clade_id,
             new_pos,
             new_velocity,
             new_energy,
@@ -80,7 +83,15 @@ impl MovementSystem {
             rng,
         } = params;
 
-        let acc = accumulate_neighbors(genes, size, pos, nearby_entities, cache, particle_matrix);
+        let acc = accumulate_neighbors(
+            genes,
+            size,
+            pos,
+            clade_id,
+            nearby_entities,
+            cache,
+            particle_matrix,
+        );
 
         apply_primary_steering(pos, &acc, genes, new_velocity, config, rng);
         apply_flocking_forces(pos, &acc, genes, new_velocity);
@@ -90,7 +101,7 @@ impl MovementSystem {
         new_velocity.x += acc.particle_force_x * config.physics.particle_force_scale;
         new_velocity.y += acc.particle_force_y * config.physics.particle_force_scale;
 
-        apply_food_seeking(pos, new_velocity, genes, food_field, config);
+        apply_food_seeking(pos, &acc, new_velocity, genes, food_field, config);
 
         new_velocity.x *= config.physics.particle_friction;
         new_velocity.y *= config.physics.particle_friction;
@@ -100,7 +111,7 @@ impl MovementSystem {
 
         new_pos.x += new_velocity.x;
         new_pos.y += new_velocity.y;
-        advect_by_ocean_current(new_pos, world_size, flow_phase);
+        advect_by_ocean_current(new_pos, world_size, flow_phase, config.biome);
         validate_position(new_pos);
         apply_movement_cost(new_velocity, new_energy, genes, config);
     }
