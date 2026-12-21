@@ -173,6 +173,47 @@ async function checkPrimaryBoot(browser) {
           diag,
         }),
       );
+      if (process.env.CI) {
+        const probe = async (label, url, launchOpts = {}) => {
+          let pb;
+          try {
+            pb = await chromium.launch(launchOpts);
+            const pctx = await pb.newContext({ viewport: { width: 1280, height: 800 } });
+            const pp = await pctx.newPage();
+            const ev = attachListeners(pp, url);
+            await pp.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
+            await pp
+              .waitForFunction(() => document.body.dataset.evoReady === "1", null, { timeout: 10_000 })
+              .catch(() => {});
+            await pp.waitForTimeout(4000);
+            const ready = await pp.evaluate(() => ({
+              evoReady: document.body.dataset.evoReady || null,
+              noticeHidden: document.getElementById("status-notice")?.hidden,
+              noticeTitle: document.getElementById("status-notice-title")?.textContent || "",
+              dockHidden: document.getElementById("dock")?.hidden,
+            }));
+            console.error(`SMOKE_PROBE[${label}]:`, JSON.stringify({ ready, ...ev }));
+          } catch (pe) {
+            console.error(`SMOKE_PROBE[${label}]_ERR:`, pe?.message || String(pe));
+          } finally {
+            await pb?.close().catch(() => {});
+          }
+        };
+        const baseArgs = [
+          "--enable-unsafe-webgpu",
+          "--use-gl=angle",
+          "--use-angle=swiftshader",
+          "--enable-unsafe-swiftshader",
+          "--disable-gpu-sandbox",
+          "--disable-dev-shm-usage",
+        ];
+        await probe("live-21ba090", "https://evo.tre.systems/", { headless: true, args: baseArgs });
+        await probe("head-full-chromium", origin, { headless: true, channel: "chromium", args: baseArgs });
+        await probe("head-no-watchdog", origin, {
+          headless: true,
+          args: [...baseArgs, "--disable-gpu-watchdog"],
+        });
+      }
       throw err;
     }
 
