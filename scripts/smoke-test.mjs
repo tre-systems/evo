@@ -53,6 +53,26 @@ function attachListeners(page, originUrl) {
   return { pageErrors, consoleErrors, consoleLogs, failedRequests };
 }
 
+/** Reveal the dock and rest the pointer on it, which keeps it from hiding however slowly the page runs. */
+async function holdDock(page) {
+  const { width } = page.viewportSize();
+  // Slow SwiftShader frames can make the CSS fade-in outlast the 3s ui-idle timer, so keep waking it.
+  const fadeDeadline = Date.now() + 15_000;
+  let dockReady = false;
+  for (let i = 0; Date.now() < fadeDeadline; i++) {
+    await page.mouse.move(width / 2 + (i % 2), 400);
+    dockReady = await page.evaluate(() => {
+      const st = getComputedStyle(document.getElementById("dock"));
+      return st.pointerEvents !== "none" && Number.parseFloat(st.opacity) > 0.95;
+    });
+    if (dockReady) break;
+    await page.waitForTimeout(300);
+  }
+  assert.equal(dockReady, true, "dock UI must finish fading in and accept pointer events");
+  const box = await page.locator("#dock").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+}
+
 async function checkPrimaryBoot(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -130,25 +150,7 @@ async function checkPrimaryBoot(browser) {
       const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
       assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
 
-      // Keep waking the dock until the CSS fade-in finishes (slow SwiftShader frames can exceed the 3s ui-idle timer).
-      const fadeDeadline = Date.now() + 15_000;
-      let dockReady = false;
-      for (let i = 0; Date.now() < fadeDeadline; i++) {
-        dockReady = await page.evaluate(() => {
-          const dock = document.getElementById("dock");
-          if (!dock) return false;
-          const st = getComputedStyle(dock);
-          return st.pointerEvents !== "none" && Number.parseFloat(st.opacity) > 0.95;
-        });
-        if (dockReady) break;
-        await page.mouse.move(640 + (i % 2), 400);
-        await page.waitForTimeout(300);
-      }
-      assert.equal(dockReady, true, "dock UI must finish fading in and accept pointer events");
-      const dockBox = await page.locator("#dock").boundingBox();
-      if (dockBox) {
-        await page.mouse.move(dockBox.x + dockBox.width / 2, dockBox.y + dockBox.height / 2);
-      }
+      await holdDock(page);
 
       // Warp toolbar & Fossil drawer toggle cleanly.
       await page.locator('#warp-toolbar button[data-warp="4"]').click();
@@ -441,6 +443,7 @@ async function checkMobileDock(browser) {
       );
     }
 
+    await holdDock(page);
     await page.locator("#controls-toggle").click();
     const controlsBox = await page.locator("#controls").boundingBox();
     assert.ok(
@@ -449,6 +452,7 @@ async function checkMobileDock(browser) {
     );
     await page.locator("#controls-close").click();
 
+    await holdDock(page);
     await page.locator("#fossils-btn").click();
     const fossilsBox = await page.locator("#fossil-drawer").boundingBox();
     assert.ok(
