@@ -371,6 +371,102 @@ fn test_strict_mitosis_energy_conservation() {
 }
 
 #[test]
+fn test_sustained_grapple_dismemberment_and_debris() {
+    use crate::genes::{CellModule, CellType, Genome};
+    let cfg = SimulationConfig {
+        initial_organisms: 2,
+        max_population: 8,
+        rescue_floor: 0,
+        predation: 1.0,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 909);
+
+    // Build a jawed predator (hue 0.0) and a 3-cell photosynthetic prey (hue 0.52).
+    let mut pred_g = Genome::primitive_founder(0.0, false, &mut FastRng::seed_from_u64(11));
+    pred_g.body.modules.push(CellModule {
+        parent: 0,
+        angle: 0.0,
+        radius: 6.0,
+        cell_type: CellType::Jaw,
+        mirror: false,
+        phase: 0.0,
+    });
+    let mut prey_g = Genome::primitive_founder(0.52, false, &mut FastRng::seed_from_u64(22));
+    prey_g.body.modules.push(CellModule {
+        parent: 0,
+        angle: 0.0,
+        radius: 5.5,
+        cell_type: CellType::Photo,
+        mirror: false,
+        phase: 0.0,
+    });
+
+    sim.organisms[0] = Organism::spawn(1, 1, 0, 1, 0.0, 0.0, 0.0, 0.9, pred_g, 0.0, 30);
+    sim.organisms[1] = Organism::spawn(2, 2, 0, 1, 16.0, 0.0, 0.0, 0.95, prey_g, 0.0, 30);
+    assert!(sim.organisms[1].body.cells.len() >= 2);
+
+    // Step collisions & predation manually so no ambient drift pulls them apart first.
+    let mut rng = FastRng::seed_from_u64(42);
+    sim.resolve_collisions_and_predation(400.0, 386.0, &mut rng);
+
+    assert!(
+        sim.organisms[1].energy > 0.0,
+        "prey must survive the first chomp rather than blinking out on touch"
+    );
+    assert!(
+        sim.organisms[0].grapple.is_some(),
+        "predator jaw must latch a grapple onto the prey cell"
+    );
+    assert!(
+        sim.organisms[1].cell_hp.iter().any(|&hp| hp < 1.0),
+        "first chomp must visibly crack the struck prey cell"
+    );
+
+    // Run repeated chewing ticks until the prey is dismembered and shattered into debris.
+    let mut saw_debris = false;
+    let mut killed = false;
+    for _ in 0..80 {
+        for o in &mut sim.organisms {
+            for cd in &mut o.jaw_cooldowns {
+                *cd = cd.saturating_sub(1);
+            }
+            o.vx *= 0.6;
+            o.vy *= 0.6;
+            o.snapshot_prev_world_cells();
+            o.x += o.vx;
+            o.y += o.vy;
+            o.update_world_cells();
+        }
+        sim.resolve_collisions_and_predation(400.0, 386.0, &mut rng);
+        if !sim.debris.is_empty() {
+            saw_debris = true;
+        }
+        if sim.organisms[0].kills > 0 || sim.organisms[1].energy <= 0.0 {
+            killed = true;
+            break;
+        }
+    }
+    assert!(
+        saw_debris,
+        "sustained chewing must rip off tumbling debris cells"
+    );
+    assert!(killed, "repeated chewing must eventually finish the prey");
+
+    // Verify export emits detached debris with extra.w in (1.0, 2.0].
+    let mut cell_buf = Vec::new();
+    let mut bond_buf = Vec::new();
+    sim.write_render_geometry_into(&mut cell_buf, &mut bond_buf);
+    let has_debris_flag = cell_buf
+        .chunks_exact(crate::simulation::FLOATS_PER_CELL)
+        .any(|c| c[19] > 1.0 && c[19] <= 2.0);
+    assert!(
+        has_debris_flag,
+        "exported RenderCell buffer must encode tumbling debris in extra.w"
+    );
+}
+
+#[test]
 #[ignore]
 fn test_after_soak_metrics() {
     use rand::seq::SliceRandom;

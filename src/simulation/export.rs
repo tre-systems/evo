@@ -43,6 +43,9 @@ impl Simulation {
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
 
             for &(p_idx, c_idx) in &org.body.bonds {
+                if !org.is_cell_alive(p_idx as usize) || !org.is_cell_alive(c_idx as usize) {
+                    continue;
+                }
                 let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
                 let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
                 let (px, py, pr, _) = org.world_cells[p_idx as usize];
@@ -61,6 +64,10 @@ impl Simulation {
             }
 
             for (ci, c) in org.body.cells.iter().enumerate() {
+                if !org.is_cell_alive(ci) {
+                    continue;
+                }
+                let damage = (1.0 - org.cell_hp.get(ci).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
                 let (wx, wy, rad, wa) = org.world_cells[ci];
                 let (px, py) = org.prev_world_cells[ci];
                 let wave_phase = org.brain.cpg_phase + c.phase;
@@ -98,9 +105,36 @@ impl Simulation {
                     age_frac,
                     seed,
                     squash,
-                    0.0,
+                    damage,
                 ]);
             }
+        }
+
+        // Detached, tumbling ruptured debris cells (`extra.w` in `(1.0, 2.0]`, fade = `extra.w - 1.0`).
+        for d in &self.debris {
+            let fade = (1.0 - d.age as f32 / d.max_age.max(1) as f32).clamp(0.01, 1.0);
+            cell_out.extend_from_slice(&[
+                d.prev_x,
+                d.prev_y,
+                d.x,
+                d.y,
+                d.radius * (0.72 + 0.28 * fade),
+                d.r,
+                d.g,
+                d.b,
+                d.cell_type,
+                d.angle,
+                (0.25 + 0.70 * fade).clamp(0.1, 1.0),
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.85,
+                d.seed,
+                (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
+                1.0 + fade,
+            ]);
         }
     }
 
@@ -169,6 +203,9 @@ impl Simulation {
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
 
             for &(p_idx, c_idx) in &org.body.bonds {
+                if !org.is_cell_alive(p_idx as usize) || !org.is_cell_alive(c_idx as usize) {
+                    continue;
+                }
                 let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
                 let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
                 let (px, py, pr, _) = org.world_cells[p_idx as usize];
@@ -199,6 +236,10 @@ impl Simulation {
             }
 
             for (ci, c) in org.body.cells.iter().enumerate() {
+                if !org.is_cell_alive(ci) {
+                    continue;
+                }
+                let damage = (1.0 - org.cell_hp.get(ci).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
                 let (wx, wy, rad, wa) = org.world_cells[ci];
                 let (px, py) = org.prev_world_cells[ci];
                 let wave_phase = org.brain.cpg_phase + c.phase;
@@ -236,9 +277,35 @@ impl Simulation {
                     age_frac,
                     org_seed: seed,
                     squash,
-                    _pad: 0.0,
+                    _pad: damage,
                 });
             }
+        }
+
+        for d in &self.debris {
+            let fade = (1.0 - d.age as f32 / d.max_age.max(1) as f32).clamp(0.01, 1.0);
+            cells.push(RenderCell {
+                prev_x: d.prev_x,
+                prev_y: d.prev_y,
+                x: d.x,
+                y: d.y,
+                radius: d.radius * (0.72 + 0.28 * fade),
+                r: d.r,
+                g: d.g,
+                b: d.b,
+                cell_type: d.cell_type,
+                world_angle: d.angle,
+                health: (0.25 + 0.70 * fade).clamp(0.1, 1.0),
+                neural_activity: 0.0,
+                phase_drive: 0.0,
+                birth_progress: 1.0,
+                highlight: 0.0,
+                ancestor_flag: 0.0,
+                age_frac: 0.85,
+                org_seed: d.seed,
+                squash: (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
+                _pad: 1.0 + fade,
+            });
         }
 
         (cells, bonds)

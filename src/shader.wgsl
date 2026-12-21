@@ -796,10 +796,20 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let old = smoothstep(0.58, 1.0, age);
     let seed = in.extra.y;
     let sq = clamp(in.extra.z, -0.35, 0.35);
+    let raw_dmg = in.extra.w;
+    let is_debris = raw_dmg > 1.0;
+    let debris_fade = select(1.0, clamp(raw_dmg - 1.0, 0.0, 1.0), is_debris);
+    let dmg = select(clamp(raw_dmg, 0.0, 1.0), 1.0, is_debris);
 
-    // Volume-preserving elastic deformation for turns & bites (keeps UI reticles circular).
+    // Volume-preserving elastic deformation for turns & bites + membrane wobble when damaged.
     let sx = 1.0 + sq * 0.28;
-    let p = vec2<f32>(raw_p.x / sx, raw_p.y * sx);
+    var p = vec2<f32>(raw_p.x / sx, raw_p.y * sx);
+    if (dmg > 0.02) {
+        let ang_w = atan2(p.y, p.x);
+        let wobble = sin(ang_w * 5.0 + seed * 19.3 + uniforms.time * 9.0) * 0.065 * dmg
+            + sin(ang_w * 9.0 - seed * 11.7) * 0.045 * dmg;
+        p *= (1.0 + wobble);
+    }
     let r = length(p);
     let raw_r = length(raw_p);
 
@@ -1000,6 +1010,28 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         let b_ring = smoothstep(0.14, 0.0, abs(raw_r - b_r)) * (1.0 - birth) * 0.72;
         rgb += mix(col, white, 0.58) * b_ring;
         alpha = max(alpha, b_ring * 0.65);
+    }
+
+    // Progressive rupture fissures & torn-open bilayer edges on wounded / dismembered cells.
+    if (dmg > 0.02) {
+        let wound_n = fbm2(p * 3.8 + vec2<f32>(seed * 9.1, seed * 4.7));
+        let fissure = smoothstep(0.11 * dmg + 0.02, 0.0, abs(wound_n - 0.50)) * smoothstep(1.02, 0.22, r);
+        let bruise = smoothstep(0.45, 0.85, wound_n) * dmg * 0.38;
+        let hot_wound = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.55, 0.38)), 0.52);
+        rgb = rgb * (1.0 - bruise) + hot_wound * fissure * (0.85 + 0.45 * dmg) * lum;
+        alpha = max(alpha, fissure * 0.55 * dmg);
+    }
+    if (is_debris) {
+        // Carve a jagged ripped chunk out of the severed cell with a curling bright torn lipid edge.
+        let tear_n = fbm2(p * 2.9 + vec2<f32>(seed * 14.3, -seed * 6.9));
+        let tear_cut = p.x * 0.55 + (tear_n - 0.5) * 0.92;
+        let dissolve_shift = (1.0 - debris_fade) * 0.85;
+        let keep_mask = smoothstep(0.18 - dissolve_shift, 0.42 - dissolve_shift, -tear_cut);
+        let rip_edge = smoothstep(0.11, 0.0, abs(-tear_cut - (0.30 - dissolve_shift))) * smoothstep(1.05, 0.15, r);
+        let hot_lip = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.92, 0.78)), 0.58);
+        let d_a = (alpha * keep_mask + rip_edge * 0.85) * debris_fade;
+        rgb = (rgb * keep_mask * (0.72 + 0.28 * debris_fade) + hot_lip * rip_edge * 1.15) * debris_fade;
+        alpha = clamp(d_a, 0.0, 0.95);
     }
 
     alpha = clamp(alpha * fade_a, 0.0, 0.98);

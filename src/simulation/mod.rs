@@ -27,10 +27,10 @@ pub use export::{
     FLOATS_PER_ROCK,
 };
 pub use organism::{
-    org_seed, EffectRenderTuple, InspectedSpecimen, Organism, RenderBond, RenderCell,
+    org_seed, EffectRenderTuple, GrappleState, InspectedSpecimen, Organism, RenderBond, RenderCell,
     RenderNutrient, RenderRock,
 };
-pub(crate) use organism::{Effect, BIRTH_ANIM_TICKS};
+pub(crate) use organism::{DebrisCell, Effect, BIRTH_ANIM_TICKS};
 use physics::BiteEvent;
 pub use rng::FastRng;
 use rng::{mix_seed, DEFAULT_SEED};
@@ -38,6 +38,7 @@ use sense_eval::{evaluate_organism, OrgSenseProxy, ParallelEval};
 
 const HISTORY_STRIDE: u32 = 24;
 const EFFECT_CAP: usize = 360;
+const DEBRIS_CAP: usize = 180;
 const ANCESTOR_SALT: u64 = 0xA4CE_5704_0000_0001;
 const MUTAGEN_DURATION_TICKS: f32 = 360.0;
 
@@ -55,6 +56,7 @@ pub struct Simulation {
     action_nonce: u64,
     effect_nonce: u32,
     effects: VecDeque<Effect>,
+    debris: VecDeque<DebrisCell>,
     /// Preserved original Gen-0 ancestral genome for "Drop Gen 0 Ancestors" & mode-valid spores.
     founder_genome: Genome,
     founder_clade_id: u32,
@@ -207,6 +209,7 @@ impl Simulation {
             action_nonce: 0,
             effect_nonce: 0,
             effects: VecDeque::with_capacity(EFFECT_CAP),
+            debris: VecDeque::with_capacity(DEBRIS_CAP),
             founder_genome,
             founder_clade_id,
             starter_genomes,
@@ -369,11 +372,43 @@ impl Simulation {
         self.reap_dead(&mut tick_rng);
         self.maybe_rescue_inflow(half);
 
-        // 9. Age transient effects, refresh tracked endpoints, and record periodic telemetry.
+        // 9. Age transient effects & tumbling cell debris, refresh tracked endpoints, and record telemetry.
+        self.update_debris(flow_phase, half);
         self.update_effects();
         if self.step.is_multiple_of(HISTORY_STRIDE) {
             self.record_telemetry();
         }
+    }
+
+    pub(crate) fn add_debris(&mut self, cell: DebrisCell) {
+        if self.debris.len() >= DEBRIS_CAP {
+            self.debris.pop_front();
+        }
+        self.debris.push_back(cell);
+    }
+
+    fn update_debris(&mut self, flow_phase: f32, half: f32) {
+        let world_size = self.habitat.world_size;
+        let mode = self.config.habitat;
+        let current_strength = self.config.current_strength * 0.45;
+        let lim = (half - 10.0).max(40.0);
+        self.debris.retain_mut(|d| {
+            d.age = d.age.saturating_add(1);
+            if d.age >= d.max_age {
+                return false;
+            }
+            d.prev_x = d.x;
+            d.prev_y = d.y;
+            let (cx, cy) =
+                Habitat::current_raw(world_size, mode, d.x, d.y, flow_phase, current_strength);
+            d.vx *= 0.962;
+            d.vy *= 0.962;
+            d.omega *= 0.982;
+            d.x = (d.x + d.vx + cx).clamp(-lim, lim);
+            d.y = (d.y + d.vy + cy).clamp(-lim, lim);
+            d.angle = (d.angle + d.omega).rem_euclid(TAU);
+            true
+        });
     }
 
     fn update_effects(&mut self) {

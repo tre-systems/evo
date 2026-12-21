@@ -32,7 +32,38 @@ pub struct RenderCell {
     pub age_frac: f32,
     pub org_seed: f32,
     pub squash: f32,
+    /// `0.0` = healthy, `(0.0, 1.0]` = live cell rupture damage, `(1.0, 2.0]` = tumbling debris (`fade = extra.w - 1.0`).
     pub _pad: f32,
+}
+
+/// Active mandible grapple lock held by a predator jaw cell onto a prey cell.
+#[derive(Copy, Clone, Debug)]
+pub struct GrappleState {
+    pub victim_id: u32,
+    pub att_cell: u8,
+    pub vic_cell: u8,
+    pub hold_ticks: u8,
+}
+
+/// Detached, tumbling ruptured cell corpse spawned when prey is dismembered or killed.
+#[derive(Clone, Debug)]
+pub(crate) struct DebrisCell {
+    pub prev_x: f32,
+    pub prev_y: f32,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub radius: f32,
+    pub angle: f32,
+    pub omega: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub cell_type: f32,
+    pub seed: f32,
+    pub age: u16,
+    pub max_age: u16,
 }
 
 /// Packed inter-cellular cytoplasmic bridge (12 floats = 48 bytes).
@@ -201,6 +232,10 @@ pub struct Organism {
     pub brain: BrainState,
     /// Per-cell bite cooldown ticks (prevents continuous zero-cooldown jaw spam).
     pub jaw_cooldowns: Vec<u8>,
+    /// Per-cell structural integrity (`1.0` = intact, `0.0` = torn off / dismembered).
+    pub cell_hp: Vec<f32>,
+    /// Active mandible grapple lock while tearing apart a prey cell.
+    pub grapple: Option<GrappleState>,
     /// Cached world-space cell positions `(cx, cy, radius, world_angle)` for collisions & render.
     pub world_cells: Vec<(f32, f32, f32, f32)>,
     /// Previous tick world-space cell positions `(px, py)` for GPU motion interpolation & wakes.
@@ -292,6 +327,8 @@ impl Organism {
             body,
             brain: BrainState::new_with_phase(phase),
             jaw_cooldowns: vec![0; cell_count],
+            cell_hp: vec![1.0; cell_count],
+            grapple: None,
             world_cells: Vec::with_capacity(cell_count),
             prev_world_cells: Vec::with_capacity(cell_count),
         };
@@ -339,6 +376,36 @@ impl Organism {
             let wa = self.heading + c.local_angle;
             self.world_cells[idx] = (wx, wy, c.radius, wa);
         }
+    }
+
+    #[inline]
+    pub(crate) fn is_cell_alive(&self, idx: usize) -> bool {
+        self.cell_hp.get(idx).copied().unwrap_or(0.0) > 0.0
+    }
+
+    /// Sever `root_idx` and any downstream cells attached only through it (never severing `Core` `0`).
+    /// Returns the list of newly severed cell indices.
+    pub(crate) fn sever_cell_subtree(&mut self, root_idx: usize) -> Vec<usize> {
+        if root_idx == 0 || !self.is_cell_alive(root_idx) {
+            return Vec::new();
+        }
+        let mut severed = vec![root_idx];
+        self.cell_hp[root_idx] = 0.0;
+        let mut cursor = 0;
+        while cursor < severed.len() {
+            let parent = severed[cursor] as u8;
+            cursor += 1;
+            for &(p, c) in &self.body.bonds {
+                if p == parent {
+                    let ci = c as usize;
+                    if ci != 0 && self.is_cell_alive(ci) {
+                        self.cell_hp[ci] = 0.0;
+                        severed.push(ci);
+                    }
+                }
+            }
+        }
+        severed
     }
 
     #[inline]

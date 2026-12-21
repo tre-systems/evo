@@ -157,12 +157,50 @@ impl Simulation {
         self.organisms.append(&mut self.newborns_buf);
     }
 
-    /// Step 7: Remove dead organisms and recycle their biomass into carrion detritus.
+    /// Step 7: Remove dead organisms, drift apart any remaining intact cells as debris,
+    /// and recycle their biomass into carrion detritus.
     pub(crate) fn reap_dead(&mut self, tick_rng: &mut FastRng) {
         let mut i = 0;
         while i < self.organisms.len() {
             if self.organisms[i].energy <= 0.0 {
                 let dead = self.organisms.swap_remove(i);
+                let [r, g, b] = dead.genome.lineage_linear_rgb();
+                for ci in 0..dead.cell_hp.len() {
+                    if dead.cell_hp[ci] > 0.0 {
+                        let (wx, wy, rad, wa) = dead.world_cells[ci];
+                        let rx = wx - dead.x;
+                        let ry = wy - dead.y;
+                        let rd = (rx * rx + ry * ry).sqrt();
+                        let (dx, dy) = if rd > 0.5 {
+                            (rx / rd, ry / rd)
+                        } else {
+                            let a = tick_rng.random_range(0.0..std::f32::consts::TAU);
+                            (a.cos(), a.sin())
+                        };
+                        let speed = tick_rng.random_range(0.35..0.95);
+                        self.add_debris(crate::simulation::DebrisCell {
+                            prev_x: wx,
+                            prev_y: wy,
+                            x: wx,
+                            y: wy,
+                            vx: dead.vx * 0.4 + dx * speed,
+                            vy: dead.vy * 0.4 + dy * speed,
+                            radius: rad,
+                            angle: wa,
+                            omega: (if tick_rng.random_bool(0.5) { 1.0 } else { -1.0 })
+                                * tick_rng.random_range(0.05..0.14),
+                            r,
+                            g,
+                            b,
+                            cell_type: dead.body.cells[ci].cell_type.as_f32(),
+                            seed: crate::simulation::org_seed(
+                                dead.id.wrapping_mul(31).wrapping_add(ci as u32),
+                            ),
+                            age: 0,
+                            max_age: tick_rng.random_range(42..80),
+                        });
+                    }
+                }
                 let biomass =
                     (dead.body.repro_cost * 0.52 + dead.energy.max(0.0) * 0.52).clamp(12.0, 120.0);
                 self.habitat

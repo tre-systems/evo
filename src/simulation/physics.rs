@@ -3,19 +3,68 @@
 
 use crate::genes::CellType;
 use crate::habitat::{Habitat, NutrientKind, RockObstacle};
-use crate::simulation::organism::deterministic_unit_vec;
+use crate::simulation::organism::{deterministic_unit_vec, org_seed, DebrisCell, GrappleState};
 use crate::simulation::rng::FastRng;
 use crate::simulation::{Organism, Simulation, BIRTH_ANIM_TICKS};
+use rand::Rng;
 use std::f32::consts::TAU;
 
-const JAW_COOLDOWN_TICKS: u8 = 8;
-const BITE_ENERGY_COST: f32 = 1.2;
-const TROPHIC_TRANSFER: f32 = 0.52;
-const CARRION_SPILL_FRAC: f32 = 0.40;
-/// Continuous genetic distance threshold preventing immediate mother-daughter matricide.
-const BITE_MIN_GENETIC_DIST: f32 = 0.14;
+const JAW_COOLDOWN_TICKS: u8 = 9;
+const BITE_ENERGY_COST: f32 = 0.9;
+const TROPHIC_TRANSFER: f32 = 0.68;
+const CARRION_SPILL_FRAC: f32 = 0.36;
+const GRAPPLE_HOLD_TICKS: u8 = 22;
+/// Continuous genetic distance threshold preventing immediate mother-daughter matricide
+/// while allowing unrelated starter clades and divergent mutants to hunt each other.
+const BITE_MIN_GENETIC_DIST: f32 = 0.05;
 /// Lower threshold allowing starvation cannibalism on distinct kin when critically low.
-const STARVATION_BITE_DIST: f32 = 0.04;
+const STARVATION_BITE_DIST: f32 = 0.02;
+
+fn cell_durability(ctype: CellType) -> f32 {
+    match ctype {
+        CellType::Armor => 0.24,
+        CellType::Core => 0.52,
+        CellType::Jaw => 0.78,
+        CellType::Photo | CellType::Eye | CellType::Flagellum => 1.0,
+    }
+}
+
+/// Spawn a tumbling ruptured `DebrisCell` from `org`'s cell `ci`.
+fn make_debris_cell(
+    org: &Organism,
+    ci: usize,
+    dir_x: f32,
+    dir_y: f32,
+    speed: f32,
+    rng: &mut FastRng,
+) -> DebrisCell {
+    let (wx, wy, rad, wa) = org.world_cells[ci];
+    let [r, g, b] = org.genome.lineage_linear_rgb();
+    let spin_sign = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
+    let spread: f32 = rng.random_range(-0.65..0.65);
+    let cs = spread.cos();
+    let sn = spread.sin();
+    let dx = dir_x * cs - dir_y * sn;
+    let dy = dir_x * sn + dir_y * cs;
+    DebrisCell {
+        prev_x: wx,
+        prev_y: wy,
+        x: wx,
+        y: wy,
+        vx: org.vx * 0.35 + dx * speed,
+        vy: org.vy * 0.35 + dy * speed,
+        radius: rad,
+        angle: wa,
+        omega: org.omega * 0.4 + spin_sign * rng.random_range(0.10..0.28),
+        r,
+        g,
+        b,
+        cell_type: org.body.cells[ci].cell_type.as_f32(),
+        seed: org_seed(org.id.wrapping_mul(31).wrapping_add(ci as u32)),
+        age: 0,
+        max_age: rng.random_range(50..96),
+    }
+}
 
 pub(crate) struct BiteEvent {
     pub attacker: usize,
@@ -230,6 +279,26 @@ impl Simulation {
             };
             org.photo_energy_gained += eval.photo_gain;
             org.energy = (org.energy + eval.energy_delta - senescence).min(org.body.max_energy);
+
+            // Survivors slowly heal cracked cells and regrow severed peripheral organs when well-fed.
+            for hp in &mut org.cell_hp {
+                if *hp > 0.0 && *hp < 1.0 {
+                    *hp = (*hp + 0.0045).min(1.0);
+                }
+            }
+            if org.energy > org.body.max_energy * 0.66 && org.age.is_multiple_of(40) {
+                for ci in 1..org.cell_hp.len() {
+                    if org.cell_hp[ci] <= 0.0 {
+                        let parent =
+                            org.body.cells.get(ci).map(|c| c.parent_cell).unwrap_or(0) as usize;
+                        if org.is_cell_alive(parent) {
+                            org.cell_hp[ci] = 0.40;
+                            org.energy -= 6.0;
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -254,6 +323,9 @@ impl Simulation {
                     continue;
                 }
                 for (ci, &(cx, cy, cr, _)) in org.world_cells.iter().enumerate() {
+                    if !org.is_cell_alive(ci) {
+                        continue;
+                    }
                     let ctype = org.body.cells[ci].cell_type;
                     let eff = nutrient_efficiency(nut.kind, ctype);
                     if eff <= 0.0 {
@@ -291,6 +363,100 @@ impl Simulation {
         self.bite_events_buf.clear();
         let predation = self.config.predation;
 
+        // Active mandible grapple phase: pull latched prey into snapping jaws and thrash violently.
+        for i in 0..n {
+            let Some(mut g) = self.organisms[i].grapple else {
+                continue;
+            };
+            if self.organisms[i].energy <= 0.0
+                || !self.organisms[i].is_cell_alive(g.att_cell as usize)
+            {
+                self.organisms[i].grapple = None;
+                continue;
+            }
+            let Some(j) = self.organisms.iter().position(|o| o.id == g.victim_id) else {
+                self.organisms[i].grapple = None;
+                continue;
+            };
+            if j == i
+                || self.organisms[j].energy <= 0.0
+                || !self.organisms[j].is_cell_alive(g.vic_cell as usize)
+                || g.hold_ticks == 0
+            {
+                self.organisms[i].grapple = None;
+                continue;
+            }
+            let (ax, ay, ar, _) = self.organisms[i].world_cells[g.att_cell as usize];
+            let (bx, by, br, _) = self.organisms[j].world_cells[g.vic_cell as usize];
+            let dx = bx - ax;
+            let dy = by - ay;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let reach = ar + br;
+            if dist > reach * 2.85 {
+                self.organisms[i].grapple = None;
+                continue;
+            }
+            g.hold_ticks = g.hold_ticks.saturating_sub(1);
+            self.organisms[i].grapple = Some(g);
+
+            // Spring tether pulls prey tight into predator mandibles while shaking both sideways.
+            let (nx, ny) = if dist > 1e-3 {
+                (dx / dist, dy / dist)
+            } else {
+                deterministic_unit_vec(
+                    self.organisms[i].id,
+                    self.organisms[j].id,
+                    g.att_cell as u32,
+                    g.vic_cell as u32,
+                )
+            };
+            let px_dir = -ny;
+            let py_dir = nx;
+            let thrash = (self.step as f32 * 1.85 + self.organisms[i].id as f32 * 0.73).sin();
+            let pull = (dist - reach * 0.72).max(0.0) * 0.16;
+
+            let inv_mi = 1.0 / self.organisms[i].body.total_mass.max(0.5);
+            let inv_mj = 1.0 / self.organisms[j].body.total_mass.max(0.5);
+            let inv_sum = (inv_mi + inv_mj).max(1e-4);
+            let si = inv_mi / inv_sum;
+            let sj = inv_mj / inv_sum;
+
+            self.organisms[i].vx += nx * pull * si + px_dir * thrash * 0.24;
+            self.organisms[i].vy += ny * pull * si + py_dir * thrash * 0.24;
+            self.organisms[j].vx -= nx * pull * sj + px_dir * thrash * 0.42;
+            self.organisms[j].vy -= ny * pull * sj + py_dir * thrash * 0.42;
+            self.organisms[i].omega += thrash * 0.045;
+            self.organisms[j].omega -= thrash * 0.075;
+            self.organisms[i].squash = (self.organisms[i].squash + thrash * 0.18).clamp(-1.0, 1.0);
+            self.organisms[j].squash = (self.organisms[j].squash - thrash * 0.26).clamp(-1.0, 1.0);
+            self.organisms[j].hurt_flash = self.organisms[j].hurt_flash.max(0.32);
+
+            // Chew repeatedly every time the latched jaw comes off cooldown.
+            let cd = self.organisms[i]
+                .jaw_cooldowns
+                .get(g.att_cell as usize)
+                .copied()
+                .unwrap_or(0);
+            if cd == 0 && self.organisms[i].energy >= BITE_ENERGY_COST {
+                let tb = self.organisms[j].body.cells[g.vic_cell as usize].cell_type;
+                let blocked = tb == CellType::Armor;
+                let base = (5.4 + ar * 0.90) * predation;
+                let dmg = if blocked { base * 0.20 } else { base };
+                self.bite_events_buf.push(BiteEvent {
+                    attacker: i,
+                    victim: j,
+                    att_cell: g.att_cell,
+                    vic_cell: g.vic_cell,
+                    dmg,
+                    jx: ax,
+                    jy: ay,
+                    px: bx,
+                    py: by,
+                    blocked,
+                });
+            }
+        }
+
         for i in 0..n {
             for j in (i + 1)..n {
                 let dx_o = self.organisms[j].x - self.organisms[i].x;
@@ -320,10 +486,16 @@ impl Simulation {
                 let ci_len = self.organisms[i].world_cells.len();
                 let cj_len = self.organisms[j].world_cells.len();
                 for a in 0..ci_len {
+                    if !self.organisms[i].is_cell_alive(a) {
+                        continue;
+                    }
                     let (ax, ay, ar, _) = self.organisms[i].world_cells[a];
                     let ta = self.organisms[i].body.cells[a].cell_type;
                     let cd_a = self.organisms[i].jaw_cooldowns.get(a).copied().unwrap_or(0);
                     for b in 0..cj_len {
+                        if !self.organisms[j].is_cell_alive(b) {
+                            continue;
+                        }
                         let (bx, by, br, _) = self.organisms[j].world_cells[b];
                         let tb = self.organisms[j].body.cells[b].cell_type;
                         let cd_b = self.organisms[j].jaw_cooldowns.get(b).copied().unwrap_or(0);
@@ -356,15 +528,18 @@ impl Simulation {
                                         .genome
                                         .evolutionary_distance(&self.organisms[j].genome)
                                 });
-                                if ta == CellType::Jaw && cd_a == 0 {
+                                if ta == CellType::Jaw
+                                    && cd_a == 0
+                                    && self.organisms[i].energy >= BITE_ENERGY_COST
+                                {
                                     let starving = self.organisms[i].energy
                                         < self.organisms[i].body.max_energy * 0.25;
                                     let can_bite = dist > BITE_MIN_GENETIC_DIST
                                         || (starving && dist > STARVATION_BITE_DIST);
                                     if can_bite {
                                         let blocked = tb == CellType::Armor;
-                                        let base = (9.5 + ar * 1.45 + rel_spd * 2.6) * predation;
-                                        let dmg = if blocked { base * 0.18 } else { base };
+                                        let base = (5.4 + ar * 0.90 + rel_spd * 1.3) * predation;
+                                        let dmg = if blocked { base * 0.20 } else { base };
                                         self.bite_events_buf.push(BiteEvent {
                                             attacker: i,
                                             victim: j,
@@ -379,15 +554,18 @@ impl Simulation {
                                         });
                                     }
                                 }
-                                if tb == CellType::Jaw && cd_b == 0 {
+                                if tb == CellType::Jaw
+                                    && cd_b == 0
+                                    && self.organisms[j].energy >= BITE_ENERGY_COST
+                                {
                                     let starving = self.organisms[j].energy
                                         < self.organisms[j].body.max_energy * 0.25;
                                     let can_bite = dist > BITE_MIN_GENETIC_DIST
                                         || (starving && dist > STARVATION_BITE_DIST);
                                     if can_bite {
                                         let blocked = ta == CellType::Armor;
-                                        let base = (9.5 + br * 1.45 + rel_spd * 2.6) * predation;
-                                        let dmg = if blocked { base * 0.18 } else { base };
+                                        let base = (5.4 + br * 0.90 + rel_spd * 1.3) * predation;
+                                        let dmg = if blocked { base * 0.20 } else { base };
                                         self.bite_events_buf.push(BiteEvent {
                                             attacker: j,
                                             victim: i,
@@ -429,10 +607,13 @@ impl Simulation {
             constrain_organism_to_habitat(org, &self.habitat.rocks, half, wall_limit, false);
         }
 
-        // Apply bite damage, cooldowns, cost, trophic transfer, carrion spill, and live effects.
+        // Apply sustained chewing damage, per-cell structural cracking, dismemberment & shatter kills.
         let bite_events = std::mem::take(&mut self.bite_events_buf);
         for ev in &bite_events {
-            if self.organisms[ev.attacker].energy <= 0.0 || self.organisms[ev.victim].energy <= 0.0
+            if self.organisms[ev.attacker].energy < BITE_ENERGY_COST
+                || self.organisms[ev.victim].energy <= 0.0
+                || !self.organisms[ev.attacker].is_cell_alive(ev.att_cell as usize)
+                || !self.organisms[ev.victim].is_cell_alive(ev.vic_cell as usize)
             {
                 continue;
             }
@@ -445,8 +626,7 @@ impl Simulation {
                 }
                 *cd = JAW_COOLDOWN_TICKS;
             }
-            self.organisms[ev.attacker].energy =
-                (self.organisms[ev.attacker].energy - BITE_ENERGY_COST).max(0.0);
+            self.organisms[ev.attacker].energy -= BITE_ENERGY_COST;
 
             let stolen = ev.dmg.min(self.organisms[ev.victim].energy.max(0.0));
             self.organisms[ev.victim].energy -= stolen;
@@ -456,7 +636,7 @@ impl Simulation {
             self.organisms[ev.attacker].bite_energy_gained += gained;
             self.organisms[ev.attacker].bite_flash = 1.0;
             self.organisms[ev.attacker].squash =
-                (self.organisms[ev.attacker].squash + 0.65).clamp(-1.0, 1.0);
+                (self.organisms[ev.attacker].squash + 0.72).clamp(-1.0, 1.0);
 
             let spilled = stolen * CARRION_SPILL_FRAC;
             let mx = (ev.jx + ev.px) * 0.5;
@@ -465,51 +645,159 @@ impl Simulation {
             let jitter_hash = self.effect_nonce.wrapping_mul(0x9E37_79B9)
                 ^ self.organisms[ev.attacker].id.wrapping_mul(0x85EB_CA6B)
                 ^ self.organisms[ev.victim].id;
-            let jitter = (((jitter_hash & 0xFFFF) as f32 / 65535.0) - 0.5) * 0.55;
+            let jitter = (((jitter_hash & 0xFFFF) as f32 / 65535.0) - 0.5) * 0.60;
             let impact_ang = base_ang + jitter;
+            let nx = base_ang.cos();
+            let ny = base_ang.sin();
             let victim_hue = self.organisms[ev.victim].genome.hue;
-            let killed = self.organisms[ev.victim].energy <= 0.0;
             let att_id = self.organisms[ev.attacker].id;
             let vic_id = self.organisms[ev.victim].id;
 
-            self.recent_bites += 1;
+            // Crack the struck cell structurally so prey visibly breaks open over multiple chomps.
+            let vic_ci = ev.vic_cell as usize;
+            let vic_type = self.organisms[ev.victim].body.cells[vic_ci].cell_type;
+            let hp_dmg = (ev.dmg * 0.068) * cell_durability(vic_type);
+            let new_cell_hp = if let Some(hp) = self.organisms[ev.victim].cell_hp.get_mut(vic_ci) {
+                *hp = (*hp - hp_dmg).max(0.0);
+                *hp
+            } else {
+                0.0
+            };
+
+            let core_ruptured = vic_ci == 0 && new_cell_hp <= 0.0;
+            let killed = core_ruptured || self.organisms[ev.victim].energy <= 0.0;
+            let cell_ripped = !killed && vic_ci != 0 && new_cell_hp <= 0.0;
+
+            if !ev.blocked {
+                self.recent_bites += 1;
+            }
             self.recent_event_pan = (mx / half).clamp(-1.0, 1.0);
             self.has_recent_event = true;
 
             if killed {
+                self.organisms[ev.victim].energy = 0.0;
                 self.organisms[ev.attacker].kills =
                     self.organisms[ev.attacker].kills.saturating_add(1);
+                self.organisms[ev.attacker].grapple = None;
                 self.recent_lysis += 1;
-                let lysis_r =
-                    (self.organisms[ev.victim].body.bounding_radius * 2.15).clamp(24.0, 64.0);
+
+                // Violent whole-body disassembly: shatter every remaining intact cell outward!
                 let vx = self.organisms[ev.victim].x;
                 let vy = self.organisms[ev.victim].y;
-                self.habitat.deposit_alarm_plume(vx, vy, 1.2);
-                self.add_effect(vx, vy, lysis_r, impact_ang, 36, 7.0, victim_hue);
+                let lysis_r =
+                    (self.organisms[ev.victim].body.bounding_radius * 2.25).clamp(26.0, 68.0);
+                let mut shatter_cells = Vec::new();
+                for ci in 0..self.organisms[ev.victim].cell_hp.len() {
+                    if self.organisms[ev.victim].cell_hp[ci] > 0.0 {
+                        self.organisms[ev.victim].cell_hp[ci] = 0.0;
+                        let (cx, cy, _, _) = self.organisms[ev.victim].world_cells[ci];
+                        let rx = cx - vx;
+                        let ry = cy - vy;
+                        let rd = (rx * rx + ry * ry).sqrt();
+                        let (ox, oy) = if rd > 0.5 {
+                            (rx / rd, ry / rd)
+                        } else {
+                            (nx, ny)
+                        };
+                        let speed = tick_rng.random_range(1.4..3.2);
+                        let debris = make_debris_cell(
+                            &self.organisms[ev.victim],
+                            ci,
+                            ox * 0.72 + nx * 0.28,
+                            oy * 0.72 + ny * 0.28,
+                            speed,
+                            tick_rng,
+                        );
+                        shatter_cells.push((cx, cy, debris));
+                    }
+                }
+                for (cx, cy, debris) in shatter_cells {
+                    let burst_ang = debris.vy.atan2(debris.vx);
+                    self.add_debris(debris);
+                    self.add_effect(cx, cy, 18.0, burst_ang, 22, 0.0, victim_hue);
+                }
+                self.habitat.deposit_alarm_plume(vx, vy, 1.4);
+                self.add_effect(vx, vy, lysis_r, impact_ang, 40, 7.0, victim_hue);
             } else if ev.blocked {
                 self.recent_deflect += 1;
+                self.organisms[ev.attacker].grapple = None;
                 self.add_effect(mx, my, 15.0, impact_ang, 14, 5.0, 0.72);
-            } else {
+            } else if cell_ripped {
+                // Dismemberment: rip this cell (+ downstream branch) cleanly off the live prey!
+                let severed = self.organisms[ev.victim].sever_cell_subtree(vic_ci);
+                let mut debris_list = Vec::with_capacity(severed.len());
+                for &sci in &severed {
+                    let (sx, sy, _, _) = self.organisms[ev.victim].world_cells[sci];
+                    let speed = tick_rng.random_range(1.6..3.1);
+                    let d = make_debris_cell(
+                        &self.organisms[ev.victim],
+                        sci,
+                        -nx * 0.35 + tick_rng.random_range(-0.6..0.6),
+                        -ny * 0.35 + tick_rng.random_range(-0.6..0.6),
+                        speed,
+                        tick_rng,
+                    );
+                    debris_list.push((sx, sy, d));
+                }
+                let tear_bonus = (severed.len() as f32 * 3.8).min(12.0);
+                self.organisms[ev.attacker].energy = (self.organisms[ev.attacker].energy
+                    + tear_bonus)
+                    .min(self.organisms[ev.attacker].body.max_energy);
+                self.organisms[ev.attacker].bite_energy_gained += tear_bonus;
                 self.organisms[ev.victim].hurt_flash = 1.0;
                 self.organisms[ev.victim].squash =
-                    (self.organisms[ev.victim].squash - 0.70).clamp(-1.0, 1.0);
-                let nx = base_ang.cos();
-                let ny = base_ang.sin();
-                self.organisms[ev.attacker].vx += nx * 0.22;
-                self.organisms[ev.attacker].vy += ny * 0.22;
-                self.organisms[ev.victim].vx += nx * 0.35;
-                self.organisms[ev.victim].vy += ny * 0.35;
+                    (self.organisms[ev.victim].squash - 0.95).clamp(-1.0, 1.0);
+                self.organisms[ev.victim].vx += nx * 0.75;
+                self.organisms[ev.victim].vy += ny * 0.75;
+                self.organisms[ev.attacker].vx -= nx * 0.30;
+                self.organisms[ev.attacker].vy -= ny * 0.30;
+
+                for (sx, sy, debris) in debris_list {
+                    let burst_ang = debris.vy.atan2(debris.vx);
+                    self.add_debris(debris);
+                    self.add_effect(sx, sy, 22.0, burst_ang, 28, 7.0, victim_hue);
+                    self.add_effect(sx, sy, 24.0, burst_ang, 24, 0.0, victim_hue);
+                    self.habitat.spawn_carrion(sx, sy, 5.5, tick_rng);
+                }
+                self.habitat.deposit_alarm_plume(mx, my, 0.95);
+                self.recent_lysis += 1;
+
+                // Retarget grapple onto the next surviving cell on the victim (eating inward toward Core).
+                let next_cell = (0..self.organisms[ev.victim].cell_hp.len())
+                    .rev()
+                    .find(|&ci| self.organisms[ev.victim].is_cell_alive(ci));
+                self.organisms[ev.attacker].grapple = next_cell.map(|nc| GrappleState {
+                    victim_id: vic_id,
+                    att_cell: ev.att_cell,
+                    vic_cell: nc as u8,
+                    hold_ticks: GRAPPLE_HOLD_TICKS,
+                });
+            } else {
+                // Sustained violent bite: lock jaw onto victim, recoil/shake, puncture spray & siphon.
+                self.organisms[ev.attacker].grapple = Some(GrappleState {
+                    victim_id: vic_id,
+                    att_cell: ev.att_cell,
+                    vic_cell: ev.vic_cell,
+                    hold_ticks: GRAPPLE_HOLD_TICKS,
+                });
+                self.organisms[ev.victim].hurt_flash = 1.0;
+                self.organisms[ev.victim].squash =
+                    (self.organisms[ev.victim].squash - 0.80).clamp(-1.0, 1.0);
+                self.organisms[ev.attacker].vx += nx * 0.16;
+                self.organisms[ev.attacker].vy += ny * 0.16;
+                self.organisms[ev.victim].vx += nx * 0.42;
+                self.organisms[ev.victim].vy += ny * 0.42;
                 self.habitat.deposit_alarm_plume(mx, my, 0.55);
-                if spilled >= 5.5 {
+                if spilled >= 3.2 {
                     self.habitat.spawn_carrion(mx, my, spilled, tick_rng);
                 }
-                self.add_effect(mx, my, 20.0, impact_ang, 22, 0.0, victim_hue);
+                self.add_effect(mx, my, 22.0, impact_ang, 24, 0.0, victim_hue);
                 self.add_effect_tracked(
                     ev.px,
                     ev.py,
                     ev.jx,
                     ev.jy,
-                    18,
+                    20,
                     6.0,
                     victim_hue,
                     vic_id,
