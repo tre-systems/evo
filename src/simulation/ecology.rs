@@ -149,7 +149,6 @@ impl Simulation {
             org.territory_intensity *= 0.86;
         }
 
-        let mut flares: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
         for i in 0..n {
             for j in (i + 1)..n {
                 if self.organisms[i].clade_id == self.organisms[j].clade_id {
@@ -180,44 +179,29 @@ impl Simulation {
                     let dom = (self.organisms[i].body.total_mass * (0.6 + agg_i))
                         / (self.organisms[j].body.total_mass * (0.6 + agg_j)).max(0.5);
                     let push = (0.04 + agg_i * 0.08) * dom.clamp(0.4, 1.8) * (1.0 - d / max_r);
+                    let was_calm = self.organisms[i].territory_intensity < 0.08;
                     self.organisms[i].territory_intensity =
                         (self.organisms[i].territory_intensity + 0.28).min(1.0);
                     self.organisms[j].vx += nx * push;
                     self.organisms[j].vy += ny * push;
-                    if (self.step + self.organisms[i].id).is_multiple_of(34) {
-                        flares.push((
-                            self.organisms[i].x,
-                            self.organisms[i].y,
-                            self.organisms[i].body.bounding_radius * 2.2,
-                            ny.atan2(nx),
-                            self.organisms[i].genome.hue,
-                        ));
+                    if was_calm {
+                        self.recent_displays = self.recent_displays.saturating_add(1);
                     }
                 }
                 if agg_j > 0.28 && is_defending_home(&self.organisms[j]) {
                     let dom = (self.organisms[j].body.total_mass * (0.6 + agg_j))
                         / (self.organisms[i].body.total_mass * (0.6 + agg_i)).max(0.5);
                     let push = (0.04 + agg_j * 0.08) * dom.clamp(0.4, 1.8) * (1.0 - d / max_r);
+                    let was_calm = self.organisms[j].territory_intensity < 0.08;
                     self.organisms[j].territory_intensity =
                         (self.organisms[j].territory_intensity + 0.28).min(1.0);
                     self.organisms[i].vx -= nx * push;
                     self.organisms[i].vy -= ny * push;
-                    if (self.step + self.organisms[j].id).is_multiple_of(34) {
-                        flares.push((
-                            self.organisms[j].x,
-                            self.organisms[j].y,
-                            self.organisms[j].body.bounding_radius * 2.2,
-                            (-ny).atan2(-nx),
-                            self.organisms[j].genome.hue,
-                        ));
+                    if was_calm {
+                        self.recent_displays = self.recent_displays.saturating_add(1);
                     }
                 }
             }
-        }
-
-        for (x, y, rad, ang, hue) in flares {
-            self.add_effect(x, y, rad.max(22.0), ang, 24, 11.0, hue);
-            self.recent_displays = self.recent_displays.saturating_add(1);
         }
     }
 
@@ -378,8 +362,8 @@ impl Simulation {
                 transferred = true;
             }
 
-            if (transferred && (self.step + self.organisms[i].id).is_multiple_of(20))
-                || (self.step + self.organisms[i].id).is_multiple_of(34)
+            if (transferred && (self.step + self.organisms[i].id).is_multiple_of(48))
+                || (self.step + self.organisms[i].id).is_multiple_of(72)
             {
                 links_to_draw.push((
                     self.organisms[i].x,
@@ -520,7 +504,7 @@ impl Simulation {
             self.organisms[j].vx -= nx * pull - ny * 0.045;
             self.organisms[j].vy -= ny * pull + nx * 0.045;
 
-            if (self.step + self.organisms[i].id).is_multiple_of(8) {
+            if (self.step + self.organisms[i].id).is_multiple_of(20) {
                 strands.push((
                     self.organisms[i].x,
                     self.organisms[i].y,
@@ -678,7 +662,7 @@ impl Simulation {
                 b.px, b.py, b.fx, b.fy, 32, 4.0, b.hue, b.src_id, 0, b.dst_id, 0,
             );
             if b.speciated {
-                self.add_effect(b.fx, b.fy, 44.0, 0.0, 34, 3.0, b.hue);
+                self.add_effect(b.fx, b.fy, 26.0, 0.0, 28, 3.0, b.hue);
             }
         }
         self.organisms.append(&mut newborns);

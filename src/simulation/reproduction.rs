@@ -220,7 +220,7 @@ impl Simulation {
                 .push((px, py, fx, fy, 32, 4.0, child_hue, parent_id, child_id));
             if speciated {
                 self.new_effects_buf
-                    .push((fx, fy, 42.0, 0.0, 32, 3.0, child_hue, 0, 0));
+                    .push((fx, fy, 26.0, 0.0, 28, 3.0, child_hue, 0, 0));
             }
             self.recent_divisions += 1;
             self.recent_event_pan = (fx / half).clamp(-1.0, 1.0);

@@ -1219,30 +1219,27 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         rgb = mix(rgb, rgb * 0.78 + inf_col * 0.45, infection * 0.40) + inf_col * pustule * 0.58 * lum_aged;
         alpha = max(alpha, pustule * 0.52);
     }
-    // - Bioluminescent courtship display: subtle pearl-rose bioluminescent aura on Core soma.
+    // - Bioluminescent courtship display: calm soft pearl-rose sheen hugging Core soma.
     if (mating > 0.14 && ctype < 0.5 && !is_debris) {
-        let m_pulse = 0.70 + 0.30 * sin(uniforms.time * 4.2 + seed * 10.7);
-        let m_ring = smoothstep(0.18, 0.0, abs(r - (1.09 + 0.06 * m_pulse))) * mating * m_pulse * anat_weight;
-        let pearl = srgb_to_linear(vec3<f32>(1.00, 0.68, 0.84));
-        rgb += pearl * m_ring * 0.34 * lum_aged;
-        alpha = max(alpha, m_ring * 0.28);
+        let m_pulse = 0.86 + 0.14 * sin(uniforms.time * 1.4 + seed * 10.7);
+        let m_glow = smoothstep(0.20, 0.0, abs(r - 1.04)) * mating * m_pulse * anat_weight;
+        let pearl = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.86));
+        rgb += pearl * m_glow * 0.18 * lum_aged;
+        alpha = max(alpha, m_glow * 0.16);
     }
-    // - Territorial threat standoff flare: delicate amber corona arc on Core soma.
-    if (territory > 0.12 && ctype < 0.5 && !is_debris) {
-        let t_ang = atan2(raw_p.y, raw_p.x);
-        let t_arc = 0.5 + 0.5 * cos(t_ang * 2.0 - uniforms.time * 1.6 + seed * 4.0);
-        let t_ring = smoothstep(0.085, 0.0, abs(r - 1.20)) * territory * (0.40 + 0.60 * t_arc) * anat_weight;
-        let terr_col = srgb_to_linear(vec3<f32>(1.00, 0.62, 0.24));
-        rgb += terr_col * t_ring * 0.42 * lum_aged;
-        alpha = max(alpha, t_ring * 0.32);
+    // - Territorial threat posture: subtle warm amber edge tint on Core soma (no flashing ring).
+    if (territory > 0.15 && ctype < 0.5 && !is_debris) {
+        let t_glow = smoothstep(0.16, 0.0, abs(r - 1.04)) * territory * anat_weight;
+        let terr_col = srgb_to_linear(vec3<f32>(1.00, 0.60, 0.24));
+        rgb += terr_col * t_glow * 0.22 * lum_aged;
+        alpha = max(alpha, t_glow * 0.18);
     }
-    // - Active mutualistic symbiosis: soft golden-teal shimmer rim on Core soma.
+    // - Active mutualistic symbiosis: delicate steady teal membrane tint on Core soma.
     if (symbiosis > 0.12 && ctype < 0.5 && !is_debris) {
-        let s_pulse = 0.78 + 0.22 * sin(uniforms.time * 2.6 + seed * 7.5);
-        let s_ring = smoothstep(0.17, 0.0, abs(r - 1.08)) * symbiosis * s_pulse * anat_weight;
-        let sym_col = srgb_to_linear(vec3<f32>(0.36, 0.96, 0.86));
-        rgb += sym_col * s_ring * 0.32 * lum_aged;
-        alpha = max(alpha, s_ring * 0.24);
+        let s_glow = smoothstep(0.18, 0.0, abs(r - 1.03)) * symbiosis * anat_weight;
+        let sym_col = srgb_to_linear(vec3<f32>(0.36, 0.94, 0.84));
+        rgb += sym_col * s_glow * 0.16 * lum_aged;
+        alpha = max(alpha, s_glow * 0.14);
     }
 
     // Progressive rupture fissures & torn-open bilayer edges on wounded / dismembered cells.
@@ -1319,8 +1316,8 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
         let dir = d / len;
         let perp = vec2<f32>(-dir.y, dir.x);
         let c_scale = max(uniforms.creature_scale, 0.25);
-        let is_wide_strand = (kind > 5.5 && kind < 6.5) || (kind > 9.5 && kind < 10.5) || (kind > 11.5 && kind < 12.5);
-        let half_w = select(5.5 * (1.0 - life * 0.45), 7.2 * (1.0 - life * 0.24), is_wide_strand) * c_scale;
+        let is_wide_strand = (kind > 5.5 && kind < 6.5);
+        let half_w = select(4.0 * (1.0 - life * 0.35), 7.2 * (1.0 - life * 0.24), is_wide_strand) * c_scale;
         let wp = mid + dir * (q.x * (len * 0.58 + 3.0 * c_scale)) + perp * (q.y * half_w);
         out.pos = vec4<f32>(world_to_screen(wp, ascale), 0.0, 1.0);
         out.seed = fract(p0.x * 0.037 + p0.y * 0.071 + p1.x * 0.019);
@@ -1364,44 +1361,44 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
     let base_col = in.base_col;
     let seed = in.seed;
 
-    // 10 = Bioluminescent courtship filament (pearl-rose spiraling beads)
+    // 10 = Bioluminescent courtship filament (delicate pearl-rose wisps)
     if (kind > 9.5 && kind < 10.5) {
         let u = in.uv.x * 0.5 + 0.5;
-        let env_x = smoothstep(0.0, 0.14, u) * smoothstep(1.0, 0.86, u);
-        let wave = sin(u * 9.42478 + life * 8.0 + seed * 6.28) * 0.28 * sin(u * 3.14159265);
+        let env_x = smoothstep(0.0, 0.16, u) * smoothstep(1.0, 0.84, u);
+        let wave = sin(u * 9.42478 + life * 5.0 + seed * 6.28) * 0.24 * sin(u * 3.14159265);
         let d1 = abs(in.uv.y - wave);
         let d2 = abs(in.uv.y + wave);
-        let strand = (exp(-d1 * d1 * 18.0) + exp(-d2 * d2 * 18.0)) * env_x * 0.45;
+        let strand = (exp(-d1 * d1 * 22.0) + exp(-d2 * d2 * 22.0)) * env_x * 0.26;
         let pearl = srgb_to_linear(vec3<f32>(1.00, 0.72, 0.88));
         let gold = srgb_to_linear(vec3<f32>(1.00, 0.92, 0.74));
-        let col = mix(pearl, gold, 0.35 + 0.35 * sin(u * 6.28 - life * 5.0));
-        let a = clamp(strand * fade * 1.15, 0.0, 0.82);
+        let col = mix(pearl, gold, 0.35 + 0.35 * sin(u * 6.28 - life * 4.0));
+        let a = clamp(strand * fade * 0.72, 0.0, 0.42);
         if (a < 0.004) {
             discard;
         }
-        return vec4<f32>(col * a * 1.18, a);
+        return vec4<f32>(col * a * 0.78, a);
     }
 
-    // 12 = Mutualistic golden-teal symbiosis bridge (bidirectional energy pearls)
+    // 12 = Mutualistic golden-teal symbiosis bridge (gossamer filament + soft energy pearls)
     if (kind > 11.5 && kind < 12.5) {
         let u = in.uv.x * 0.5 + 0.5;
-        let env_x = smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.88, u);
-        let thread = exp(-in.uv.y * in.uv.y * 16.0) * env_x * 0.36;
+        let env_x = smoothstep(0.0, 0.14, u) * smoothstep(1.0, 0.86, u);
+        let thread = exp(-in.uv.y * in.uv.y * 22.0) * env_x * 0.18;
         var beads = 0.0;
         for (var k = 0; k < 4; k++) {
             let kf = f32(k);
-            let dir_u = select(fract(kf * 0.25 + life * 1.2 + seed), 1.0 - fract(kf * 0.25 + life * 1.2 + seed), (k & 1) == 1);
-            let bd = length(vec2<f32>((u - dir_u) * 3.8, in.uv.y));
-            beads += smoothstep(0.24, 0.04, bd) * env_x;
+            let dir_u = select(fract(kf * 0.25 + life * 0.85 + seed), 1.0 - fract(kf * 0.25 + life * 0.85 + seed), (k & 1) == 1);
+            let bd = length(vec2<f32>((u - dir_u) * 4.2, in.uv.y));
+            beads += smoothstep(0.20, 0.04, bd) * env_x;
         }
-        let teal = srgb_to_linear(vec3<f32>(0.32, 0.96, 0.84));
-        let warm = srgb_to_linear(vec3<f32>(1.00, 0.88, 0.50));
+        let teal = srgb_to_linear(vec3<f32>(0.32, 0.94, 0.82));
+        let warm = srgb_to_linear(vec3<f32>(0.98, 0.86, 0.48));
         let col = mix(teal, warm, smoothstep(0.2, 0.9, beads));
-        let a = clamp((thread + beads * 0.65) * fade, 0.0, 0.86);
+        let a = clamp((thread + beads * 0.30) * fade * 0.72, 0.0, 0.44);
         if (a < 0.004) {
             discard;
         }
-        return vec4<f32>(col * a * 1.12, a);
+        return vec4<f32>(col * a * 0.72, a);
     }
 
     // 4 = Mitotic division tether filament
@@ -1486,18 +1483,18 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         return vec4<f32>(rgb, a);
     }
 
-    // 11 = Territorial threat standoff directional ripple (soft feathered arc)
+    // 11 = Territorial threat standoff directional ripple (quiet whisper)
     if (kind > 10.5 && kind < 11.5) {
         let ang = atan2(p.y, p.x);
         let warp = (fbm2(vec2<f32>(cos(ang), sin(ang)) * 3.0 + vec2<f32>(seed * 0.5, life * 1.2)) - 0.5) * 0.05;
-        let arc_mask = smoothstep(-0.15, 0.55, p.x / max(r, 0.001));
-        let ring = exp(-pow((r - (0.36 + 0.50 * in.life_pow + warp)) * 18.0, 2.0)) * arc_mask;
-        let terr_col = mix(base_col, srgb_to_linear(vec3<f32>(1.00, 0.64, 0.22)), 0.56);
-        let a = ring * fade * 0.48;
+        let arc_mask = smoothstep(-0.10, 0.60, p.x / max(r, 0.001));
+        let ring = exp(-pow((r - (0.36 + 0.44 * in.life_pow + warp)) * 20.0, 2.0)) * arc_mask;
+        let terr_col = mix(base_col, srgb_to_linear(vec3<f32>(1.00, 0.64, 0.22)), 0.50);
+        let a = ring * fade * 0.18;
         if (a < 0.004) {
             discard;
         }
-        return vec4<f32>(terr_col * a * 1.05, clamp(a, 0.0, 0.65));
+        return vec4<f32>(terr_col * a * 0.72, clamp(a, 0.0, 0.24));
     }
 
     // 9 = Parasitic spore / contagion puff (pale olive-violet micro-spores)
@@ -1523,25 +1520,24 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col * a * 1.05, a);
     }
 
-    // 8 = Aposematic venom discharge: curling acid-chartreuse & electric-violet sting plume
+    // 8 = Aposematic venom discharge: curling acid-chartreuse & electric-violet mist (no neon ring)
     if (kind > 7.5) {
         let acid = srgb_to_linear(vec3<f32>(0.68, 1.00, 0.18));
         let violet = srgb_to_linear(vec3<f32>(0.92, 0.22, 0.86));
         let n = fbm2(p * 3.8 + vec2<f32>(seed * 1.9 + life * 1.8, -seed * 1.1 + life * 1.3));
-        let haze = exp(-r * r * 3.4) * (0.35 + 0.65 * n) * fade * 0.64;
-        let ring = smoothstep(0.15, 0.0, abs(r - (0.24 + 0.62 * in.life_pow))) * (0.45 + 0.55 * n) * fade;
+        let haze = exp(-r * r * 3.8) * (0.35 + 0.65 * n) * fade * 0.42;
         var stings = 0.0;
         for (var i = 0; i < 6; i++) {
             let fi = f32(i);
             let h1 = hash21(vec2<f32>(fi * 4.13 + seed, 17.3));
             let s_ang = fi * 1.0472 + (h1 - 0.5) * 0.55;
-            let s_dist = 0.18 + (0.36 + 0.44 * h1) * in.life_pow;
+            let s_dist = 0.16 + (0.32 + 0.42 * h1) * in.life_pow;
             let d = length(p - vec2<f32>(cos(s_ang), sin(s_ang)) * s_dist);
-            stings += smoothstep(0.10, 0.015, d);
+            stings += smoothstep(0.085, 0.015, d);
         }
         let swirl = mix(acid, violet, smoothstep(0.35, 0.72, n + r * 0.25));
-        let rgb = (swirl * (haze + ring * 0.82) + acid * stings * 0.95 * fade);
-        let a = clamp(haze + ring * 0.70 + stings * 0.78 * fade, 0.0, 0.94);
+        let rgb = (swirl * haze + acid * stings * 0.58 * fade);
+        let a = clamp(haze + stings * 0.48 * fade, 0.0, 0.68);
         if (a < 0.004) {
             discard;
         }
@@ -1606,26 +1602,25 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col * a * 1.05, clamp(a, 0.0, 0.94));
     }
 
-    // 3 = Speciation / structural breakthrough: thin crisp iridescent refractive ripple (no muddy cloud)
+    // 3 = Speciation / structural breakthrough: quiet non-blooming refractive shimmer
     if (kind > 2.5) {
         let ang = atan2(p.y, p.x);
         let dir = vec2<f32>(cos(ang), sin(ang));
         let warp = fbm2(dir * 2.2 + vec2<f32>(seed * 0.65, life * 1.1)) - 0.5;
-        let ring_r = 0.22 + 0.66 * in.life_pow + warp * 0.12;
-        let outer_d = (r - ring_r) * 16.5;
-        let inner_d = (r - ring_r * 0.78) * 19.0;
+        let ring_r = 0.22 + 0.58 * in.life_pow + warp * 0.10;
+        let outer_d = (r - ring_r) * 18.0;
+        let inner_d = (r - ring_r * 0.78) * 20.0;
         let outer_ripple = exp(-outer_d * outer_d) * (0.78 + 0.22 * warp);
-        let inner_ripple = exp(-inner_d * inner_d) * 0.36;
-        // Thin-film interference sheen cycling gently along angle and radius.
+        let inner_ripple = exp(-inner_d * inner_d) * 0.28;
         let irid_srgb = 0.55 + 0.45 * cos(6.2831853 * (ang * 0.15915494 + r * 0.75 - life * 0.55
             + vec3<f32>(0.0, 0.33, 0.67)));
         let irid_col = srgb_to_linear(clamp(irid_srgb, vec3<f32>(0.0), vec3<f32>(1.0)));
-        let col = mix(base_col, irid_col, 0.52);
-        let a = (outer_ripple * 0.88 + inner_ripple) * fade;
+        let col = mix(base_col, irid_col, 0.48);
+        let a = (outer_ripple * 0.30 + inner_ripple * 0.12) * fade;
         if (a < 0.004) {
             discard;
         }
-        return vec4<f32>(col * a * 1.18, clamp(a, 0.0, 0.92));
+        return vec4<f32>(col * a * 0.65, clamp(a, 0.0, 0.36));
     }
 
     // 1 = Nutrient dispersal plume | 2 = Ecological selection wave (delicate warped water pressure front)
