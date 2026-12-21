@@ -154,6 +154,7 @@ pub struct WebGpuRenderer {
     prev_color_mode: f32,
     color_blend: f32,
     focus_fade: f32,
+    focus_target: f32,
     last_render_time: f32,
     habitat_mode: f32,
     shock_dim: f32,
@@ -598,7 +599,8 @@ impl WebGpuRenderer {
             color_mode: 0.0,
             prev_color_mode: 0.0,
             color_blend: 1.0,
-            focus_fade: 1.0,
+            focus_fade: 0.0,
+            focus_target: 0.0,
             last_render_time: -1.0,
             habitat_mode: 0.0,
             shock_dim: 0.0,
@@ -668,9 +670,13 @@ impl WebGpuRenderer {
         }
     }
 
-    /// Gently restart the optical reticle & clade-dimming fade-in on selection changes.
-    pub fn trigger_focus_fade(&mut self) {
-        self.focus_fade = 0.0;
+    /// Smoothly fade the optical reticle & clade dimming in (`active = true`) or out (`false`).
+    pub fn set_focus_active(&mut self, active: bool) {
+        self.focus_target = if active { 1.0 } else { 0.0 };
+        if active && self.focus_fade > 0.99 {
+            // Restart subtle pulse when switching between specimens/clades.
+            self.focus_fade = 0.0;
+        }
     }
 
     pub fn set_habitat_mode(&mut self, habitat: u32) {
@@ -731,8 +737,18 @@ impl WebGpuRenderer {
         if self.color_blend < 1.0 {
             self.color_blend = (self.color_blend + dt / 0.48).min(1.0);
         }
-        if self.focus_fade < 1.0 {
-            self.focus_fade = (self.focus_fade + dt / 0.30).min(1.0);
+        if (self.focus_fade - self.focus_target).abs() > 0.001 {
+            let dur = if self.focus_target > self.focus_fade {
+                0.30
+            } else {
+                0.28
+            };
+            let step = dt / dur;
+            if self.focus_target > self.focus_fade {
+                self.focus_fade = (self.focus_fade + step).min(self.focus_target);
+            } else {
+                self.focus_fade = (self.focus_fade - step).max(self.focus_target);
+            }
         }
 
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;

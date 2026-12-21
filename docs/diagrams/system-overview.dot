@@ -92,7 +92,7 @@ digraph SystemOverview {
     C1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>WebSimulation (lib.rs)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">#[wasm_bindgen] · zero-alloc buffers</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Simulation (simulation/)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">organism · sense_eval · physics · repro · export</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>genes + brain</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">bilateral BodyPlan (&#8804;16 cells) · 10-6-3 CTRNN</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>habitat + clades</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">32&#215;20 plumes · ray-occl. · medoid fossils</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>habitat + clades</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">24&#215;24 plumes · ray-occl. · medoid fossils</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
   }
 
   // ---- Threads ----
@@ -111,8 +111,8 @@ digraph SystemOverview {
       color="#d6c6ee", fillcolor="#fbf8ff", style="rounded,filled", penwidth=1.8, margin=22
     ];
     G1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>WebGpuRenderer</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">8 pipelines · rock cache · premul alpha</FONT></TD></TR></TABLE>>, fillcolor="#f5f3ff:#ffffff", color="#7c3aed"];
-    G2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>shader.wgsl</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">Voronoi caustics · DIC cells · siphon/lysis</FONT></TD></TR></TABLE>>, fillcolor="#f5f3ff:#ffffff", color="#7c3aed"];
-    G3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>postprocess.rs · post.wgsl</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">wakes · 1.10 Karis bloom · AgX · IGN</FONT></TD></TR></TABLE>>, fillcolor="#f5f3ff:#ffffff", color="#7c3aed"];
+    G2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>shader.wgsl</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">wave caustics · DIC cells · lysis/debris</FONT></TD></TR></TABLE>>, fillcolor="#f5f3ff:#ffffff", color="#7c3aed"];
+    G3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>postprocess.rs · post.wgsl</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">curl wakes · 0.88 bloom · AgX · grain</FONT></TD></TR></TABLE>>, fillcolor="#f5f3ff:#ffffff", color="#7c3aed"];
     G1 -> G2 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">Rgba16Float</FONT></TD></TR></TABLE>>];
     G2 -> G3 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">HDR scene</FONT></TD></TR></TABLE>>];
   }

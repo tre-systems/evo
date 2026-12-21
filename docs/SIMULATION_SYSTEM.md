@@ -8,9 +8,9 @@ How organisms develop, sense, swim, feed, fight, reproduce, and speciate. For cr
 stateDiagram-v2
     [*] --> Alive: founder spawn or mitosis
     Alive --> Alive: sense (10ch) -> CTRNN -> drag/currents -> feed/bite
-    Alive --> Alive: mitosis (energy >= repro_cost + 24 & >= 56% cap)
+    Alive --> Alive: mitosis (gestation + upkeep-scaled reserves & >= 56% cap)
     Alive --> Dead: energy <= 0 (starvation, senescence, or fatal bite)
-    Dead --> [*]: reap (52% biomass recycled as carrion)
+    Dead --> [*]: dissolve (debris + lysis burst + 52% carrion recycled)
 ```
 
 For the parallel/serial tick breakdown, see [simulation-tick.png](diagrams/simulation-tick.png).
@@ -25,12 +25,12 @@ Each `Genome` pairs a developmental `BodyPlan` tree with a `BrainGenome`, lineag
 
 | CellType | Density | Upkeep / tick | Energy cap | Build cost | Function |
 |----------|---------|---------------|------------|------------|----------|
-| `Core` | `1.00` | `0.068` | `62.0` | `24.0` | Soma, mitosis, `0.90×` plankton / `1.0×` mineral / `0.65×` carrion |
-| `Photo` | `0.95` | `0.044` | `24.0` | `9.5` | Photosynthesis (upkeep exponent `1.30`, self-shading `1 / (1 + 0.11*(k-1))`) |
+| `Core` | `1.00` | `0.068` | `62.0` | `24.0` | Soma, mitosis, `0.58×` plankton / `1.0×` mineral / `0.28×` carrion |
+| `Photo` | `0.95` | `0.044` | `24.0` | `9.5` | Photosynthesis (upkeep exponent `1.14`, self-shading `1 / (1 + 0.04*(k-1))`) |
 | `Flagellum` | `0.72` | `0.036` | `18.0` | `8.5` | Directional thrust & lever-arm torque (`0.56 * (r × F)`) |
 | `Eye` | `0.85` | `0.030` | `16.0` | `9.0` | `~104°` cone vision (`EYE_CONE_COS = 0.62`), rock-occluded |
-| `Jaw` | `1.15` | `0.064` | `20.0` | `10.5` | Predation on non-kin contact, `1.0×` carrion uptake |
-| `Armor` | `1.95` | `0.046` | `24.0` | `11.0` | Cuts incoming jaw bite damage by `82%` |
+| `Jaw` | `1.15` | `0.064` | `20.0` | `10.5` | Sustained grapple predation on non-kin contact, `1.0×` carrion uptake |
+| `Armor` | `1.95` | `0.046` | `24.0` | `11.0` | Cuts incoming jaw bite damage by `82%`, `0.85×` mineral uptake |
 
 Resting upkeep scales by a Kleiber-like factor `(n / 3)^-0.18` (plus `0.025 * (n - 11)` above 11 cells). Structural `repro_cost` (`build_cost`) is never discounted.
 
@@ -50,7 +50,7 @@ No steering, chasing, or evasion heuristics exist in `src/`. Every organism maps
 | `S5` | `[-1, 1]` | Smooth obstacle / wall clearance (`ly / (\|ly\| + 0.22)`) |
 | `S6` | `[0, 1]` | Local sunlight irradiance |
 | `S7` | `[-1, 1]` | Internal energy ratio (`-1` starving, `+1` full) |
-| `S8` | `[-1, 1]` | Alarm / carrion chemical plume L–R gradient |
+| `S8` | `[-1, 1]` | Wounded-prey / lysis alarm chemical plume L–R gradient |
 | `S9` | `[-1, 1]` | Internal CPG oscillator `sin(cpg_phase)` (`cpg_freq ∈ [0.06, 0.36]` rad/tick) |
 
 Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1, 1]`), `M2` sprint burst (`sigmoid [0, 1]`, centered at `0.6`, up to `1.8×` drive multiplier with quadratic swim burn). Recurrent `w_hh` weights mutate at `0.65×` rate and `0.85×` sigma so temporal motifs persist. `BrainState::snapshot()` exports all weights with `|w| > 0.22` — including `w_hh` — to the live specimen inspector.
@@ -64,21 +64,22 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
 | `OpenPelagic` | `2` | `0` | `2` | `3` (3-cell) | Drifting sunlit patches across open currents |
 | `PrimordialSoup` | `3` | `3` | `2` | `1` (2-cell) | Gentle sunlit upper basin, rescue floor capped to `6` |
 
-- **32×20 Eulerian chemical plumes:** Two scalar fields (`food_plume` keep `0.965`, `alarm_plume` keep `0.94`) diffuse to 4 neighbors (`diff = 0.22`) each tick so organisms can chemotax around rock outcrops.
-- **Diurnal & upwelling cycle:** Sunlight multiplies by `0.78 + 0.22 * cos(2π * step / 1800)` (`[0.56, 1.0]`). When daylight dips, hydrothermal vent upwelling rises inversely up to `1.25×`.
+- **24×24 rock-masked Eulerian chemical plumes:** Two square bilinear scalar fields (`food_plume` keep `0.985`, wound/lysis-only `alarm_plume` keep `0.955`) diffuse to unmasked 4-neighbors (`diff = 0.32`, Neumann boundary) each tick so organisms chemotax around rock outcrops without bleeding scent through basalt. Carrion deposits into `food_plume` only.
+- **Diurnal & upwelling cycle:** Sunlight multiplies by `0.60 + 0.40 * cos(2π * step / 1800)` (`[0.20, 1.0]`). When live `solar_scale / base_sun` dips (night or Solar Dim), hydrothermal vent upwelling rises inversely (`1.0..1.75×`).
+- **Nutrient lifecycle envelopes:** Ambient droplets fade/swell in over `SPAWN_FADE_TICKS = 28`, dissolve out over the final `EXPIRE_FADE_TICKS = 44`, and when eaten curve smoothly into the absorbing cell membrane over `ABSORB_TICKS = 12` (energy granted immediately for exact determinism).
 - **Rock ray-occlusion:** `line_occluded_by_rock` blocks `Eye` line of sight for both nutrients and other organisms.
 
 ## Physics, Predation & Energy Budget
 
 - **Anisotropic hydrodynamic drag (`physics.rs`):** Forward velocity keeps `[0.86, 0.945]` (scaled by `elongation`), lateral slip keeps `0.68`, angular velocity damps by `0.78` clamped `[-0.26, 0.26]`, speed caps at `5.4`. Midline-only flagella (`side == 0`) receive a turning-assist torque proportional to `turn_cmd` so single-tail founders can steer before evolving paired fins.
 - **Osmosis & waste losses:** Every organism gains baseline dissolved osmosis (`0.015 * crowding_shade * nutrients` per tick). Resting upkeep, swim burn, bite costs (`1.2`), senescence drain, and the unrecovered `48%` of bite transfers leave as waste heat.
-- **Predation rules:** `Jaw` contact fires when off its `8`-tick per-cell cooldown and `evolutionary_distance > 0.14` (`BITE_MIN_GENETIC_DIST`), relaxing to `0.04` when attacker energy is `< 25%` (`STARVATION_BITE_DIST`). Damage is `(9.5 + r * 1.45 + rel_spd * 2.6) * predation` (`× 0.18` against `Armor`). Successful bites transfer `52%` (`TROPHIC_TRANSFER`), spill `40%` as carrion (if `>= 5.5`), and emit live-tracked feeding siphons, puncture sprays, deflection crescents, or fatal cellular lysis bursts.
-- **Strict mitosis conservation (`reproduction.rs`):** Eligible parents (`repro_cooldown == 0`, `energy >= repro_cost + 24.0`, `energy >= 0.56 * max_energy`) are shuffled deterministically. A parent pays the mutated daughter's exact `build_cost` (aborting oversized growth mutations to a faithful copy if unaffordable) so `parent_after + child_energy + build_cost == parent_before`.
-- **Carrion & rescue:** Dead organisms recycle `clamp(repro_cost * 0.52 + energy * 0.52, 12, 120)` energy into carrion droplets. `maybe_rescue_inflow` preserves single-ancestor descent in `AbyssalGradient` (sunlit left only) and `PrimordialSoup` (capped at `6`).
+- **Predation rules:** `Jaw` contact fires when off its `9`-tick per-cell cooldown and `evolutionary_distance > 0.05` (`BITE_MIN_GENETIC_DIST`), relaxing to `0.02` when attacker energy is `< 25%` (`STARVATION_BITE_DIST`). Successful hits latch a sustained mandible grapple (`GRAPPLE_HOLD_TICKS = 22`) that pulls prey tight and thrashes both bodies while cracking `cell_hp`; severing a non-Core cell dismembers its downstream branch into tumbling ruptured `DebrisCell` fragments (`DEBRIS_CAP = 260`, accelerated fade-out rather than popping on eviction). Survivors heal cracked cells and smoothly bud severed organs back via `cell_bud` (`0 → 1`). Damage transfers `68%` (`TROPHIC_TRANSFER`), spills `32%` as carrion (`CARRION_SPILL_FRAC`), and emits live-tracked feeding siphons, puncture sprays, deflection crescents, or fatal cellular lysis bursts.
+- **Strict mitosis conservation (`reproduction.rs`):** Eligible parents (`repro_cooldown == 0`, `energy >= repro_cost + p_reserve + c_reserve`, `energy >= 0.56 * max_energy`, with upkeep-scaled reserves `55×`/`45× base_upkeep`, floors `14.0`/`10.0`) are shuffled deterministically. Oversized upward growth mutations defer as a `PendingChild` (`MAX_GESTATION_TICKS = 140`) while the parent builds reserves rather than silently shrinking, reverting only if near `max_energy` (`>= 90%`) or timed out. Strict conservation holds: `parent_after + child_energy + build_cost == parent_before`. Daughters emerge tucked close behind the parent (`1.05×` radius + 32-tick mitotic tether), swelling smoothly from `0.18× → 1.0×`.
+- **Dissolution, carrion & rescue:** Dead organisms (and `cull()` bottleneck victims) dissolve into tumbling `DebrisCell` fragments + curling lysis wisps (`kind = 7.0`) and recycle `clamp(repro_cost * 0.52 + energy * 0.52, 12, 120)` energy into carrion droplets. `maybe_rescue_inflow` preserves single-ancestor descent in `AbyssalGradient` (sunlit left only) and `PrimordialSoup` (capped at `6`) with subtle spore emergence ripples.
 
 ## Speciation, Fossils & Telemetry (`src/simulation/clades.rs`)
 
 - **Evolutionary distance:** `0.68 * morphological_distance + 0.32 * brain_distance`.
 - **Branching:** A daughter founds a new clade when `dist > 0.26` (or `structural_mutation && dist > 0.20`), shifting hue by `±[0.11, 0.34]`. Clades become established at `ESTABLISHED_POP = 6`.
-- **Medoid Fossil Record:** Up to `6` fossils are retained (slot `0` pinned to the Gen-0 founder). Every `24` ticks, the dominant clade's **medoid** (closest organism to the clade's mean 6D organ/cell vector) is selected so fossils represent typical anatomy instead of extremes.
-- **Ecological metrics:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, and `mean_hunting_score` (mean fraction of lifetime energy acquired via jaw bites).
+- **Medoid Fossil Record:** Up to `6` fossils are retained (slot `0` pinned to the Gen-0 founder). At adaptive generation spacing (`gen_gap = 4, 8, 12, 16`), the dominant clade's **medoid** (closest organism to the clade's mean 6D organ/cell vector) is selected so fossils capture distinct evolved body plans rather than duplicates or outliers.
+- **Ecological metrics & roles:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, `mean_hunting_score`, `predator_share`, and `mean_predator_hunting_score`, alongside roles including `"Ambush Hunter"` and `"Vent Grazer"`.

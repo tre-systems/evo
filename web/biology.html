@@ -370,7 +370,7 @@
                 <td class="num">0.044</td>
                 <td class="num">24.0</td>
                 <td class="num">9.5</td>
-                <td>Chloroplast harvesting sunlight; self-shaded when stacked (<code>exp 1.30</code> upkeep)</td>
+                <td>Chloroplast harvesting sunlight; self-shaded when stacked (<code>exp 1.14</code> upkeep)</td>
               </tr>
               <tr>
                 <td><strong>Flagellum</strong></td>
@@ -633,9 +633,12 @@
           </li>
           <li>
             <strong>Strict mitosis energy conservation:</strong> A parent may divide only when off cooldown with at
-            least <code>repro_cost + 24.0</code> energy (and &ge;56% capacity). It pays the mutated daughter's exact
-            structural <code>build_cost</code> before splitting the surplus; if a growth mutation is too expensive, the
-            morphology mutation aborts and the parent divides as a faithful body-plan copy.
+            least <code>repro_cost + p_reserve + c_reserve</code> energy (and &ge;56% capacity), where reserves scale
+            with upkeep (<code>55&times;</code> / <code>45&times; base_upkeep</code>, floors <code>14.0</code> /
+            <code>10.0</code>). It pays the mutated daughter's exact structural <code>build_cost</code> before splitting
+            the surplus; oversized upward growth mutations defer as a <code>PendingChild</code>
+            (<code>MAX_GESTATION_TICKS = 140</code>) while the parent accumulates reserves, reverting to a faithful
+            body-plan copy only if near capacity (&ge;90%) or timed out.
           </li>
         </ul>
         <div class="eq">
@@ -695,17 +698,23 @@
           On the GPU (<a href="https://github.com/tre-systems/evo/blob/main/src/shader.wgsl" target="_blank" rel="noopener noreferrer"><code>src/shader.wgsl</code></a>),
           WebGPU renders <strong>8 scene draw pipelines</strong> into an <code>Rgba16Float</code> HDR target using
           premultiplied alpha for opaque/translucent bodies and additive blending for glows and wakes: habitat backdrop
-          (volumetric light shafts, dual-layer Voronoi caustics, vent plumes), 240 parallax marine-snow motes, sculpted
-          basalt rocks with finite-difference columnar normals, nutrient droplets, half-res world-reprojected fluid
-          wakes, flared cytoplasmic membrane bridges, organ-specific cells with oblique DIC phase-contrast relief
-          (<code>20</code> floats / 80 bytes per cell, <code>12</code> floats / 48 bytes per bond, linear RGB via exact
-          sRGB EOTF), and 8 transient biological effect types.
+          (volumetric light shafts, dual-phase curl-warped optical wave caustics attenuated in the abyss, live
+          <code>uniforms.vents[0..4]</code> hydrothermal plumes), 240 edge-faded parallax marine-snow motes, layered
+          basalt strata outcrops with 3-tap finite-difference normals and cast shadows, nutrient droplets with
+          spawn/expiry/phagocytic absorption envelopes (<code>ABSORB_TICKS = 12</code>), curl-advected half-res
+          world-reprojected fluid wakes, wet cytoplasmic membrane bridges, organ-specific cells with oblique DIC
+          phase-contrast relief (<code>20</code> floats / 80 bytes per cell, <code>12</code> floats / 48 bytes per bond,
+          linear RGB via exact sRGB EOTF), cytokinesis emergence (<code>0.18&times; &rarr; 1.0&times;</code>) and
+          budding organ regrowth (<code>cell_bud</code>), progressive debris tears, and 8 transient biological effects
+          including warped liquid pressure fronts and culling lysis waves.
         </p>
         <p>
           A dedicated post-processing pass (<a href="https://github.com/tre-systems/evo/blob/main/src/post.wgsl" target="_blank" rel="noopener noreferrer"><code>src/post.wgsl</code></a>)
-          runs three-tier multi-scale bloom (Karis soft-knee threshold <code>1.10</code>, Jimenez tent downsamples,
-          separable Gaussian blur), feeding AgX Punchy filmic tone mapping and triangular IGN dithering before presenting
-          to the canvas.
+          runs three-tier multi-scale bloom (Karis soft-knee threshold <code>0.88</code>, knee <code>0.52</code>,
+          half-res Gaussian blur, Jimenez tent downsamples), feeding shadow-preserving AgX Punchy filmic tone mapping
+          (<code>2.2</code> display decode, toe-safe <code>1.08</code> punch, <code>1.22</code> saturation), subtle
+          optical micro-grain, and triangular IGN dithering, while lens switches, selection reticles, ecological shocks,
+          and habitat resets crossfade smoothly rather than snapping.
         </p>
       </section>
     </main>

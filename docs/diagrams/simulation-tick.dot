@@ -60,7 +60,7 @@ digraph SimulationTick {
       labelloc=t, labeljust=l,
       color="#f2cf78", fillcolor="#fffaf0", style="rounded,filled", penwidth=1.8, margin=22
     ];
-    R1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>habitat.update()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">advect nutrients · 32&#215;20 plume diffusion</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
+    R1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>habitat.update()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">advect/absorb · 24&#215;24 masked plumes</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
     R2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>proxies_buf (OrgSenseProxy)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">immutable id, clade, x, y, mass, has_jaw</FONT></TD></TR></TABLE>>, fillcolor="#fff4d1:#fffaf0", color="#d39a00"];
     R1 -> R2;
   }
@@ -95,13 +95,13 @@ digraph SimulationTick {
       labelloc=t, labeljust=l,
       color="#99d5cf", fillcolor="#f0fdfa", style="rounded,filled", penwidth=1.8, margin=22
     ];
-    C1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>integrate_physics()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">snapshot prev cells · drag · currents · rocks</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
-    C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>consume_nutrients()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">organ-specialized plankton/mineral/carrion</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
-    C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>resolve_collisions_and_predation()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">genetic dist &#183; 8-tick cd &#183; 0.52 transfer</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>integrate_physics()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">prev cells · bud/heal · drag · currents</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>consume_nutrients()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">organ-specialized · 12-tick absorb pull</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>resolve_collisions_and_predation()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">grapple &#183; 9-tick cd &#183; 0.68 &#183; dismember</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
     DQ1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>eligible for</B></TD></TR><TR><TD><B>mitosis?</B></TD></TR></TABLE>>, shape=diamond, style=filled, width=2.5, height=1.22, fillcolor="#ffffff", color="#1f2f46", penwidth=2.4];
-    C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>run_reproduction()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">shuffled · exact build_cost conserved · branch</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>reap_dead() + rescue_inflow()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">52% carrion recycle · mode-safe spores</FONT></TD></TR></TABLE>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];
-    C6 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>update_effects() + clades (every 24)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">track siphon/tether · medoid fossil · H&#8242;</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>run_reproduction()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">shuffled · gestation · build_cost conserved</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>reap_dead() + rescue_inflow()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">debris + lysis · 52% carrion · spores</FONT></TD></TR></TABLE>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];
+    C6 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>update debris/fx + clades (24t)</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">absorb targets · tethers · medoids · H&#8242;</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
     C1 -> C2 -> C3 -> DQ1;
     DQ1 -> C4 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#d7dee8" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#3d4a5c">yes</FONT></TD></TR></TABLE>>];
     DQ1 -> C5 [label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">next</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280", style=dashed];

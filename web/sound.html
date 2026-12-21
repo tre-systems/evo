@@ -220,13 +220,14 @@
           <li>
             <strong>Equal-power dual-voicing (no quarter-tone detuning):</strong> Pad voices <code>3</code> (third:
             <code>F#/F</code>) and <code>5</code> (seventh: <code>C#/C</code>) run paired oscillator sets that crossfade
-            via cosine/sine equal-power gains between <strong>Lydian</strong> (photosynthetic, sunlit) and
-            <strong>Dorian</strong> (jaw-heavy, active bites).
+            via a steepened cosine/sine equal-power S-curve (<code>0.38..0.62</code>) between <strong>Lydian</strong>
+            (photosynthetic, sunlit) and <strong>Dorian</strong> (jaw-heavy, active bites).
           </li>
           <li>
             <strong>Sunlit Lydian #4 whisper:</strong> A separate quiet sine oscillator sits two octaves plus a tritone
             above the root (<code>G#4</code> over <code>D2</code>), rising strictly when Lydian mix, photosynthesis,
-            solar level, and diversity are high.
+            solar level, and diversity are high, and gated out when <code>dorianWeight &ge; 0.40</code> or for
+            <code>4 s</code> across root shifts.
           </li>
           <li>
             <strong>Organ-weighted voices (<code>MAX_POLYPHONY = 14</code>):</strong> Up to 14 simultaneous synth
@@ -352,11 +353,11 @@
 
                 <rect x="576" y="146" width="162" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
                 <text x="657" y="164" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Glue Compressor</text>
-                <text x="657" y="178" text-anchor="middle" fill="#9aa6c8">-18 dB &#183; 2.8:1 &#183; +1.22&#215;</text>
+                <text x="657" y="178" text-anchor="middle" fill="#9aa6c8">-18 dB &#183; 2.8:1 &#183; +1.09&#215;</text>
 
                 <rect x="576" y="200" width="162" height="44" rx="6" fill="#261f33" stroke="#ff6870" stroke-width="1.3" />
                 <text x="657" y="218" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Limiter + Ceiling</text>
-                <text x="657" y="232" text-anchor="middle" fill="#9aa6c8">-2.5 dB (20:1) &#183; 0.985 cap</text>
+                <text x="657" y="232" text-anchor="middle" fill="#9aa6c8">-2.5 dB (20:1) &#183; 0.950 C&#178;</text>
 
                 <rect x="576" y="256" width="162" height="42" rx="6" fill="#102e28" stroke="#4de3a7" stroke-width="1.8" />
                 <text x="657" y="274" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">outputGain (Volume)</text>
@@ -409,8 +410,8 @@
           <figcaption>
             End-to-end Web Audio graph in
             <a href="https://github.com/tre-systems/evo/blob/main/web/js/audio.js" target="_blank" rel="noopener noreferrer"><code>web/js/audio.js</code></a>.
-            Placing the user volume slider after the limiter and 0.985 ceiling shaper keeps drive, tone, and dynamics
-            consistent across listening levels.
+            Placing the user volume slider after the limiter and 0.950 C&sup2; ceiling shaper keeps drive, tone, and
+            dynamics consistent across listening levels.
           </figcaption>
         </figure>
 
@@ -443,9 +444,11 @@
             <code>680 Hz</code> (<code>&minus;3.2 dB</code>) warmth dip &rarr; breathing dynamic LP
             (<code>1200–4000 Hz</code>, <code>0.10 Hz</code> LFO) &rarr; parallel 4&times;-oversampled
             <code>tanh(2.1x)</code> tape saturator (16% wet / 84% dry) &rarr; glue compressor (<code>&minus;18 dB</code>,
-            <code>2.8:1</code>, knee <code>18</code>, <code>1.22&times;</code> makeup) &rarr; soft-knee limiter
-            (<code>&minus;2.5 dB</code>, knee <code>6 dB</code>, <code>20:1</code>) &rarr; 2&times;-oversampled ceiling
-            shaper (unity to <code>0.85</code>, asymptotic cap <code>0.985</code>) &rarr; post-limiter
+            <code>2.8:1</code>, knee <code>18</code>, <code>1.09&times;</code> makeup; crystalline division and
+            deflection cues join on <code>clarityBus</code> bypassing the deep saturator) &rarr; soft-knee limiter
+            (<code>&minus;2.5 dB</code>, knee <code>6 dB</code>, <code>20:1</code>) &rarr; 4&times;-oversampled C&sup2;
+            cubic ceiling shaper (odd length <code>2049</code>, knee <code>0.85</code>, <code>0.950</code> peak /
+            <code>&minus;0.45 dBFS</code>, slope <code>0</code> at <code>&plusmn;1.0</code>) &rarr; post-limiter
             <code>outputGain</code>.
           </li>
         </ul>

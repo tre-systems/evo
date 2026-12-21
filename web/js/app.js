@@ -178,6 +178,8 @@ class EvoApp {
     this.shockDimVisual = 0;
     this.shockMutagenVisual = 0;
     this.transitionSeq = 0;
+    this.clearInspectionSeq = 0;
+    this.clearingInspection = false;
 
     this.volume = DEFAULT_VOLUME;
     this.soundOn = false;
@@ -931,7 +933,9 @@ class EvoApp {
       if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
         cancelPendingFeed();
         suppressDblClickUntil = Date.now() + 450;
-        this.renderer?.trigger_focus_fade?.();
+        this.clearInspectionSeq++;
+        this.clearingInspection = false;
+        this.renderer?.set_focus_active?.(true);
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
         if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false, { restoreFocus: false });
         this.refreshHud(true);
@@ -1094,6 +1098,9 @@ class EvoApp {
     this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
     this.shockDimVisual = 0;
     this.shockMutagenVisual = 0;
+    this.clearInspectionSeq++;
+    this.clearingInspection = false;
+    this.renderer?.set_focus_active?.(false);
     this.refreshHud(true);
   }
 
@@ -1153,19 +1160,37 @@ class EvoApp {
 
   selectClade(cid) {
     if (!this.simulation) return;
+    if (!cid) {
+      this.clearInspection({ restoreFocus: false });
+      return;
+    }
+    this.clearInspectionSeq++;
+    this.clearingInspection = false;
     this.simulation.set_highlighted_clade(cid);
-    this.renderer?.trigger_focus_fade?.();
+    this.renderer?.set_focus_active?.(true);
     this.refreshHud(true);
   }
 
   clearInspection({ restoreFocus = true } = {}) {
     if (!this.simulation) return;
     this.hud?.suppressNextDeathNotice?.();
-    this.simulation.clear_inspection();
-    this.renderer?.trigger_focus_fade?.();
     this.setFollowInspected(false);
     this.pointerOverChrome = false;
     this.audio?.setInspectedPulse?.(false);
+    this.renderer?.set_focus_active?.(false);
+    if (this.reducedMotionQuery?.matches) {
+      this.clearInspectionSeq++;
+      this.clearingInspection = false;
+      this.simulation.clear_inspection();
+    } else {
+      const seq = ++this.clearInspectionSeq;
+      this.clearingInspection = true;
+      setTimeout(() => {
+        if (seq !== this.clearInspectionSeq) return;
+        this.simulation?.clear_inspection();
+        this.clearingInspection = false;
+      }, 290);
+    }
     if (restoreFocus) {
       this.restoreFocusIfInside(document.getElementById("inspector-card"));
     }
@@ -1477,13 +1502,15 @@ class EvoApp {
       if (raw) payload = JSON.parse(raw);
     } catch {}
     let inspected = null;
-    try {
-      const raw = this.simulation.get_inspected_json();
-      if (raw) inspected = JSON.parse(raw);
-    } catch {}
+    if (!this.clearingInspection) {
+      try {
+        const raw = this.simulation.get_inspected_json();
+        if (raw) inspected = JSON.parse(raw);
+      } catch {}
+    }
     this.hud.update({
       payload,
-      highlightedClade: this.simulation.get_highlighted_clade(),
+      highlightedClade: this.clearingInspection ? 0 : this.simulation.get_highlighted_clade(),
       inspected,
     });
     if (this.audio) {
