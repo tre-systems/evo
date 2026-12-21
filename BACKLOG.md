@@ -4,7 +4,7 @@ Forward-looking work, roughly ordered by what unblocks or de-risks the most. Pre
 
 ## Known constraint — nightly toolchain pin for WASM threads
 
-The toolchain is pinned to `nightly-2026-05-01` (rustc 1.97). atomics + `-Z build-std` are nightly-only (still true in 2026 — unavoidable, not debt), so a nightly pin is required. (The dep stack — `hecs` 0.11, `rand` 0.9, `wgpu` 29, `wasm-bindgen` 0.2.122, no `indexmap` pin — is current; see `Cargo.toml`.)
+The toolchain is pinned to `nightly-2026-05-01` (rustc 1.97). atomics + `-Z build-std` are nightly-only (still true in 2026 — unavoidable, not debt), so a nightly pin is required. (The dep stack — flat `Vec<Organism>` with no external ECS crate, `rand` 0.9, `wgpu` 29, `wasm-bindgen` 0.2.122, `wasm-bindgen-rayon` 1.2, `rayon` 1.8 — is current; see `Cargo.toml`.)
 
 **WASM threads on this nightly require the full link-arg set in `.cargo/config.toml`.** lld no longer auto-exports the TLS-init symbols, and wasm-bindgen-rayon needs an imported *shared* memory. The wasm target therefore builds with `target-feature=+atomics,+bulk-memory` plus link args `--shared-memory --max-memory=1073741824 --import-memory` and explicit `--export=` of `__heap_base`, `__wasm_init_tls`, `__tls_size`, `__tls_align`, `__tls_base` — mirroring wasm-bindgen's own threading reference build. Without the `--export=__wasm_init_tls` family, `wasm-bindgen` fails with `failed to find __wasm_init_tls`; without `--import-memory`/`--shared-memory`, `initThreadPool` fails at load (`DataCloneError: #<Memory> could not be cloned`). The CI workflow's pinned nightly must stay in sync with `rust-toolchain.toml`: the workflow installs rustfmt/clippy/wasm components for its own pinned value, so a mismatch fails the build.
 
@@ -26,7 +26,7 @@ The public URL is the custom domain `https://evo.tre.systems` (in the README). T
 
 ## Roadmap — simulation depth
 
-Longer-horizon mechanics, in rough order of appeal: environmental terrain and localized resource patches; aging and disease/parasites; mating rituals and territorial behaviour; and multi-species symbiosis / food webs. Each extends the systems in `src/systems/` and the gene model in `src/genes/`.
+Longer-horizon mechanics, in rough order of appeal: coevolutionary toxin/camouflage traits, aging and disease/parasites, mating rituals and territorial behaviour, save/bookmark snapshots, and multi-species symbiosis / food webs. Each extends the modules in `src/simulation/` and the gene model in `src/genes/`.
 
 ## Definition of Done
 

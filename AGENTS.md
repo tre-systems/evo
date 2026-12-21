@@ -4,12 +4,12 @@ Operational guidance for Claude Code and other repo agents.
 
 ## Project
 
-evo is a browser-based artificial-life / evolution simulation. Thousands of gene-carrying creatures move, predate, reproduce, and mutate under natural selection. The simulation core is Rust compiled to WebAssembly, multithreaded in-browser via `rayon` + `SharedArrayBuffer`, rendered with WebGPU, and deployed as a static site to Cloudflare Pages.
+evo is a browser-based artificial-life / evolution simulation. Bilateral multi-cell organisms (default cap `120`, hard limit `1000`) develop organs from heritable body-plan genomes and act via continuous-time recurrent neural networks (`10-6-3` CTRNNs), feeding, grappling, reproducing, and diverging under natural selection. The simulation core is Rust compiled to WebAssembly, multithreaded in-browser via `rayon` + `SharedArrayBuffer`, rendered with WebGPU, and deployed as a static site to Cloudflare Pages.
 
 Read these before substantial work:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the code is organized and how a frame is produced.
-- [docs/SIMULATION_SYSTEM.md](docs/SIMULATION_SYSTEM.md) — the simulation mechanics: genes, movement styles, predation, spatial grid.
+- [docs/SIMULATION_SYSTEM.md](docs/SIMULATION_SYSTEM.md) — the simulation mechanics: genomes, CTRNN brains, predation, diffusing `24×24` rock-masked chemical plumes.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Cloudflare Pages deploy and the SharedArrayBuffer header requirement.
 - [BACKLOG.md](BACKLOG.md) — ordered next work and known constraints.
 
@@ -39,29 +39,27 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 ## Architecture Rules
 
 - Separate evolution logic from rendering and UI.
-- Keep components small and focused; query only the components a system needs (hecs).
-- Use `rayon` for CPU-intensive work over large populations; prefer `par_iter` over manual threads.
-- The per-tick pattern is read-all → compute an update list in parallel → apply structural mutations serially. hecs spawn/despawn is single-threaded, so never mutate the world from inside a parallel query.
-- Design for large populations. Keep simulation parameters adjustable and hot-swappable via `update_param`.
+- Keep organism data compact and flat in `Vec<Organism>` (no external ECS crate).
+- Use `rayon` for CPU-intensive sensory evaluation; prefer `par_iter` over manual threads.
+- The per-tick pattern is build immutable `OrgSenseProxy` snapshots → run `evaluate_organism` in parallel via `par_iter()` → apply physics, predation, mitosis, debris, and rescue inflow serially. Never mutate `organisms` from inside a parallel pass.
+- Keep simulation parameters adjustable and hot-swappable via `update_param` and preserve bit-exact seeded determinism.
 
 ## Code Map
 
-- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`, `update`, the `update_*_buffer`/`*_count` trio for entities/food/effects, `audio_features`, `get_world_size`, `get_view_focus`, `get_hotspot_focus`, `get_step`, `update_param`, and the `cull`/`bloom`/`bloom_at`/`drop_food` user actions) and the `WebGpuRenderer` facade in `src/web/webgpu.rs` (`create`, `render`, `resize`, `set_visual_params`, `set_color_mode`).
-- Tick orchestrator: `src/simulation/mod.rs`.
-- Components: `src/components.rs`.
-- Genes (generation, mutation, similarity, predation preference): `src/genes/mod.rs`.
-- Systems: `src/systems/movement/` (`mod.rs`, `neighbors.rs`, `forces.rs`), `src/systems/interaction/` (predation), `src/systems/energy/`, `src/systems/reproduction/`.
-- Neighbour lookups: `src/spatial_grid.rs` (dense counting-sort fixed grid), with a per-tick SoA `NeighborCache` snapshot in `src/systems/mod.rs`.
-- Config / tunable parameters: `src/config/mod.rs`.
-- Stats for logging and headless runs: `src/stats/mod.rs`.
-- Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (bloom/post-process), `src/shader.wgsl` + `src/post.wgsl`.
-- Frontend: `web/index.html`, `web/js/app.js`.
+- WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `audio_features` (26 floats), `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_selected_position`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `reset_trails`).
+- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,reproduction,export,clades,rng,tests}.rs`.
+- Neural controller (`10-6-3` CTRNN): `src/brain.rs`.
+- Habitat, vents, rocks, nutrients, and `24×24` rock-masked diffusing plumes: `src/habitat.rs`.
+- Genomes (bilateral body plans, organ expression, mutation): `src/genes/mod.rs`.
+- Config / tunable parameters & habitat presets: `src/config/mod.rs`.
+- Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (half-res bloom + AgX tone mapping), `src/shader.wgsl` + `src/post.wgsl`.
+- Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/{app,hud,audio}.js`.
 
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite (including seeded drift/bias assertions, golden seed determinism checks, and `proptest` property tests).
-- `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`).
+- `cargo test` runs the full suite (31 active unit tests + 2 ignored soak tests, covering determinism, rock occlusion, strict mitosis conservation, grappling/debris, organic transitions, and plume stability).
+- `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 
 ## Commits
 

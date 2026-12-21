@@ -1439,7 +1439,7 @@ class EvoApp {
           }
         }
 
-        this.updateCamera(now);
+        this.updateCamera(now, dt);
 
         const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
         const shocks = this.renderCurrentFrame(now, interp, dt);
@@ -1533,7 +1533,7 @@ class EvoApp {
     }
   }
 
-  updateCamera(now) {
+  updateCamera(now, dt = 1 / 60) {
     if (this.followInspected && this.simulation) {
       const pos = this.simulation.get_selected_position();
       if (pos && pos.length === 2) {
@@ -1547,10 +1547,14 @@ class EvoApp {
       this.advanceAutoCamera(now);
     }
     const reduced = Boolean(this.reducedMotionQuery?.matches);
-    const k = reduced ? 1 : this.followInspected ? 0.14 : this.autoCamera ? 0.025 : 0.12;
-    this.camera.zoom += (this.cameraTarget.zoom - this.camera.zoom) * k;
-    this.camera.x += (this.cameraTarget.x - this.camera.x) * k;
-    this.camera.y += (this.cameraTarget.y - this.camera.y) * k;
+    const safeDt = Math.max(0.001, Math.min(dt, 0.1));
+    const panRate = this.followInspected ? 5.2 : this.autoCamera ? 1.45 : 7.2;
+    const zoomRate = this.followInspected ? 3.8 : this.autoCamera ? 1.15 : 6.8;
+    const kPan = reduced ? 1 : 1 - Math.exp(-safeDt * panRate);
+    const kZoom = reduced ? 1 : 1 - Math.exp(-safeDt * zoomRate);
+    this.camera.zoom += (this.cameraTarget.zoom - this.camera.zoom) * kZoom;
+    this.camera.x += (this.cameraTarget.x - this.camera.x) * kPan;
+    this.camera.y += (this.cameraTarget.y - this.camera.y) * kPan;
   }
 
   getAspectScale() {
