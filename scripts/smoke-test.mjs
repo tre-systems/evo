@@ -7,6 +7,8 @@ async function launchBrowser() {
   const args = ["--enable-unsafe-webgpu"];
   if (process.platform === "darwin") {
     args.push("--use-gl=angle", "--use-angle=metal");
+  } else if (process.platform === "linux") {
+    args.push("--disable-dev-shm-usage");
   }
   const executablePath = process.env.PLAYWRIGHT_CHROME_PATH;
   if (executablePath) {
@@ -110,26 +112,41 @@ async function checkPrimaryBoot(browser) {
         .getAttribute("aria-pressed");
       assert.equal(warpPressed, "true", "4x warp button must toggle aria-pressed");
       await page.locator('#warp-toolbar button[data-warp="1"]').click();
+
+      await page.locator("#fossils-btn").click();
+      const fossilsOpen = await page.locator("#fossil-drawer").evaluate((el) => !el.hidden);
+      assert.equal(fossilsOpen, true, "clicking Fossils must open #fossil-drawer");
+      const fossilsExpanded = await page.locator("#fossils-btn").getAttribute("aria-expanded");
+      assert.equal(fossilsExpanded, "true", "Fossils button must expose aria-expanded=true");
     } catch (err) {
       const diag = await page
-        .evaluate(() => ({
-          dockHidden: document.getElementById("dock")?.hidden,
-          dockInert: document.getElementById("dock")?.inert,
-          noticeHidden: document.getElementById("status-notice")?.hidden,
-          noticeTitle: document.getElementById("status-notice-title")?.textContent,
-          noticeBody: document.getElementById("status-notice-body")?.textContent,
-          noticeDetail: document.getElementById("status-notice-detail")?.textContent,
-        }))
+        .evaluate(async () => {
+          let adapterInfo = null;
+          try {
+            const ad = await navigator.gpu?.requestAdapter();
+            adapterInfo = ad?.info
+              ? {
+                  vendor: ad.info.vendor,
+                  architecture: ad.info.architecture,
+                  device: ad.info.device,
+                  description: ad.info.description,
+                }
+              : null;
+          } catch {}
+          return {
+            adapterInfo,
+            dockHidden: document.getElementById("dock")?.hidden,
+            dockInert: document.getElementById("dock")?.inert,
+            noticeHidden: document.getElementById("status-notice")?.hidden,
+            noticeTitle: document.getElementById("status-notice-title")?.textContent,
+            noticeBody: document.getElementById("status-notice-body")?.textContent,
+            noticeDetail: document.getElementById("status-notice-detail")?.textContent,
+          };
+        })
         .catch(() => ({}));
       console.error("SMOKE_DIAG:", JSON.stringify({ pageErrors, consoleErrors, consoleLogs, diag }));
       throw err;
     }
-
-    await page.locator("#fossils-btn").click();
-    const fossilsOpen = await page.locator("#fossil-drawer").evaluate((el) => !el.hidden);
-    assert.equal(fossilsOpen, true, "clicking Fossils must open #fossil-drawer");
-    const fossilsExpanded = await page.locator("#fossils-btn").getAttribute("aria-expanded");
-    assert.equal(fossilsExpanded, "true", "Fossils button must expose aria-expanded=true");
 
     // Verify Fossil drawer & close button stay unobstructed at 1280×800 and don't overlap Inspector
     const overlapCheck = await page.evaluate(() => {
