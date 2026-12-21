@@ -1,15 +1,15 @@
 :root {
-  --bg: #05060d;
-  --bg2: #0a0e1c;
-  --panel: rgba(14, 19, 38, 0.66);
-  --border: rgba(141, 162, 255, 0.18);
-  --ink: #d7def5;
-  --ink-dim: #9aa6c8;
-  --head: #f3f6ff;
-  --gold: #ffc97a;
-  --blue: #7aa2f7;
-  --cyan: #79d6ff;
-  --emerald: #4de3a7;
+  --bg: #030711;
+  --bg2: #070e1d;
+  --panel: rgba(7, 13, 25, 0.72);
+  --border: rgba(154, 212, 240, 0.14);
+  --ink: #dde7f4;
+  --ink-dim: rgba(218, 234, 248, 0.72);
+  --head: #eef6fc;
+  --gold: #ffd248;
+  --blue: #67c8ff;
+  --cyan: #67c8ff;
+  --emerald: #56e0c8;
   --violet: #b794ff;
   --maxw: 52rem;
   --accent: var(--emerald);
@@ -23,8 +23,8 @@
   --inline-code-size: 0.86em;
   --code-accent: var(--cyan);
   --eq-accent: var(--emerald);
-  --eq-bg-start: rgba(77, 227, 167, 0.08);
-  --eq-bg-end: rgba(121, 214, 255, 0.03);
+  --eq-bg-start: rgba(86, 224, 200, 0.08);
+  --eq-bg-end: rgba(103, 200, 255, 0.03);
   --eq-font-size: 17px;
   --eq-padding: 16px 22px;
   --crosslink-hover: var(--emerald);
@@ -64,7 +64,7 @@ nav.top {
     max(clamp(16px, 5vw, 40px), env(safe-area-inset-right))
     12px
     max(clamp(16px, 5vw, 40px), env(safe-area-inset-left));
-  background: rgba(5, 6, 13, 0.76);
+  background: rgba(3, 7, 17, 0.80);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
@@ -91,14 +91,14 @@ nav.top a[aria-current="page"] { color: var(--emerald); text-decoration: none; }
 nav.top a.cta {
   padding: 5px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(77, 227, 167, 0.35);
-  background: rgba(77, 227, 167, 0.09);
+  border: 1px solid rgba(86, 224, 200, 0.36);
+  background: rgba(86, 224, 200, 0.10);
   color: var(--head);
   font-weight: 600;
 }
 nav.top a.cta:hover {
-  border-color: rgba(77, 227, 167, 0.65);
-  background: rgba(77, 227, 167, 0.16);
+  border-color: rgba(86, 224, 200, 0.65);
+  background: rgba(86, 224, 200, 0.18);
 }
 
 @media (max-width: 520px) {
@@ -112,8 +112,8 @@ header.hero {
   padding: clamp(56px, 11vw, 128px) clamp(16px, 5vw, 40px) clamp(44px, 7vw, 80px);
   text-align: center;
   background:
-    radial-gradient(60% 70% at 50% 10%, rgba(77, 227, 167, 0.11), transparent 72%),
-    radial-gradient(45% 55% at 78% 25%, rgba(121, 214, 255, 0.09), transparent 70%);
+    radial-gradient(60% 70% at 50% 10%, rgba(86, 224, 200, 0.12), transparent 72%),
+    radial-gradient(45% 55% at 78% 25%, rgba(103, 200, 255, 0.10), transparent 70%);
 }
 header.hero > * {
   position: relative;
@@ -323,7 +323,63 @@ footer a { color: var(--ink-dim); }
   color: var(--ink);
 }
 .collection-links a:hover {
-  border-color: rgba(121, 214, 255, 0.45);
+  border-color: rgba(103, 200, 255, 0.45);
   color: var(--head);
   text-decoration: none;
+}
+
+/* Responsive table wrapper with subtle right-edge scroll fade for essay tables */
+.table-scroll {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  margin: 22px 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(154, 212, 240, 0.38) rgba(255, 255, 255, 0.04);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+}
+.table-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14.5px;
+}
+.table-scroll thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: rgba(7, 14, 29, 0.94);
+}
+.table-scroll th,
+.table-scroll td {
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid rgba(154, 212, 240, 0.10);
+  white-space: nowrap;
+}
+.table-scroll th {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+.table-scroll tbody tr:last-child td {
+  border-bottom: 0;
+}
+.table-scroll tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: rgba(7, 13, 25, 0.96);
+  color: var(--head);
+  font-weight: 600;
+}
+@media (min-width: 720px) {
+  .table-scroll {
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
 }

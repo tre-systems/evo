@@ -606,12 +606,17 @@ fn test_after_soak_metrics() {
             .map(|o| o.body.cells.len() as f32)
             .sum::<f32>()
             / sim.organism_count().max(1) as f32;
+        let payload = sim.evolution_payload();
+        let roles: Vec<&str> = payload.fossils.iter().map(|f| f.role.as_str()).collect();
         println!(
-            "AFTER {mode:?} @2000: pop={} max_gen={} mean_cells={mean_cells:.2} clades_len={} clades_created={} median_clade_span={median_life} cross_bites={cross_bites} md_bites={md_bites}",
+            "AFTER {mode:?} @2000: pop={} max_gen={} mean_cells={mean_cells:.2} clades_len={} clades_created={} median_clade_span={median_life} pred_share={:.2} hunt={:.2} pred_hunt={:.2} cross_bites={cross_bites} md_bites={md_bites} fossils={roles:?}",
             sim.organism_count(),
             sim.max_generation(),
             sim.clades.clades_len(),
-            sim.clades.total_clades_created()
+            sim.clades.total_clades_created(),
+            payload.predator_share,
+            payload.mean_hunting_score,
+            payload.mean_predator_hunting_score,
         );
 
         if mode == HabitatMode::AbyssalGradient {
@@ -764,4 +769,216 @@ fn test_long_soak_20000_ticks() {
         sim.habitat.nutrients.len(),
         sim.clades.history_len(),
     );
+}
+
+#[test]
+fn test_plume_bounds_nan_guards_rock_mask_and_stability() {
+    let mut rng = FastRng::seed_from_u64(42);
+    let mut habitat = crate::habitat::Habitat::new(800.0, HabitatMode::AbyssalGradient, &mut rng);
+
+    // Non-finite and negative deposits must be safely ignored.
+    habitat.deposit_food_plume(f32::NAN, 0.0, 2.0);
+    habitat.deposit_food_plume(0.0, 0.0, f32::NAN);
+    habitat.deposit_food_plume(0.0, 0.0, -5.0);
+    habitat.deposit_alarm_plume(0.0, f32::INFINITY, 2.0);
+    habitat.deposit_alarm_plume(0.0, 0.0, -1.0);
+
+    // Depositing inside a rock obstacle must remain masked at zero.
+    let rock = habitat.rocks[2];
+    habitat.deposit_food_plume(rock.x, rock.y, 3.0);
+    let (_, _, rock_val) = habitat.sample_food_plume(rock.x, rock.y);
+    assert_eq!(rock_val, 0.0, "rock center must not accumulate food plume");
+
+    // Deposit near open water + boundary, verify finite bounded bilinear gradient & non-conflated alarm plume.
+    habitat.deposit_food_plume(-380.0, 0.0, 2.5);
+    habitat.spawn_carrion(-150.0, -80.0, 40.0, &mut rng);
+    let (_, _, alarm_from_carrion) = habitat.sample_alarm_plume(-150.0, -80.0);
+    assert_eq!(
+        alarm_from_carrion, 0.0,
+        "carrion must not deposit into alarm_plume"
+    );
+    habitat.deposit_alarm_plume(-150.0, -80.0, 1.5);
+    let (_, _, alarm_val) = habitat.sample_alarm_plume(-150.0, -80.0);
+    assert!(alarm_val > 0.5);
+
+    // Run 80 habitat updates and verify zero NaNs / bounds violations.
+    for t in 0..80 {
+        habitat.update(t as f32 * 0.01, 1.0, 1.0, 0.75, 1.0, &mut rng);
+    }
+    for iy in 0..crate::habitat::PLUME_N {
+        for ix in 0..crate::habitat::PLUME_N {
+            let x = ((ix as f32 + 0.5) / crate::habitat::PLUME_N as f32 - 0.5) * 800.0;
+            let y = ((iy as f32 + 0.5) / crate::habitat::PLUME_N as f32 - 0.5) * 800.0;
+            let (fgx, fgy, fv) = habitat.sample_food_plume(x, y);
+            let (agx, agy, av) = habitat.sample_alarm_plume(x, y);
+            assert!(fgx.is_finite() && fgy.is_finite() && fv.is_finite());
+            assert!(agx.is_finite() && agy.is_finite() && av.is_finite());
+            assert!((0.0..=4.0).contains(&fv) && (0.0..=4.0).contains(&av));
+        }
+    }
+    let (ng, ngy, nv) = habitat.sample_food_plume(f32::NAN, f32::INFINITY);
+    assert_eq!((ng, ngy, nv), (0.0, 0.0, 0.0));
+}
+
+#[test]
+fn test_wall_avoidance_s5_sign_all_four_walls() {
+    use std::f32::consts::PI;
+    let mut rng = FastRng::seed_from_u64(17);
+    let habitat = crate::habitat::Habitat::new(800.0, HabitatMode::OpenPelagic, &mut rng);
+    let cfg = SimulationConfig::default();
+    let base_g = Genome::primitive_founder(0.5, false, &mut rng);
+
+    // (x, y, heading, expected_sign_of_s5_obs_lr)
+    // Convention: s5_obs_lr > 0 means obstacle on right, < 0 means obstacle on left.
+    let cases = [
+        (360.0f32, 0.0f32, 0.30f32, -1.0f32), // right wall, heading down-right => wall on left
+        (-360.0, 0.0, PI - 0.30, 1.0),        // left wall, heading down-left => wall on right
+        (0.0, 360.0, PI * 0.5 - 0.30, 1.0),   // bottom wall, heading down-right => wall on right
+        (0.0, -360.0, -PI * 0.5 + 0.30, -1.0), // top wall, heading up-right => wall on left
+    ];
+    for (x, y, h, expected_sign) in cases {
+        let org = Organism::spawn(1, 1, 0, 0, x, y, h, 0.8, base_g.clone(), 0.0, 30);
+        let eval = evaluate_organism(&org, &[], &habitat, &cfg, 0.0, 1.0, 0.2);
+        let s5 = eval.next_brain.inputs[5];
+        assert!(
+            s5 * expected_sign > 0.2,
+            "wall cue wrong sign at ({x}, {y}) h={h:.2}: got s5={s5:.3}, expected sign {expected_sign}"
+        );
+    }
+}
+
+#[test]
+fn test_effect_fresh_tick_and_dead_endpoint_removal() {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 55);
+    let a_id = sim.organisms[0].id;
+    let b_id = sim.organisms[1].id;
+
+    // Tracked siphon (kind=6.0) and mitotic tether (kind=4.0), plus untracked burst (kind=0.0).
+    sim.add_effect_tracked(0.0, 0.0, 10.0, 10.0, 12, 6.0, 0.2, a_id, 0, b_id, 0);
+    sim.add_effect_tracked(0.0, 0.0, 10.0, 10.0, 12, 4.0, 0.4, a_id, 0, b_id, 0);
+    sim.add_effect(5.0, 5.0, 15.0, 0.0, 12, 0.0, 0.6);
+
+    // First update_effects tick keeps fresh effects at age 0.
+    sim.update_effects();
+    assert_eq!(sim.effects.len(), 3);
+    assert!(sim.effects.iter().all(|e| e.age == 0));
+
+    // Next tick increments age normally while both endpoints live.
+    sim.update_effects();
+    assert!(sim.effects.iter().all(|e| e.age == 1));
+
+    // Kill endpoint `b_id`: both tracked links must be removed immediately, untracked remains.
+    sim.organisms.swap_remove(1);
+    sim.update_effects();
+    assert_eq!(
+        sim.effects.len(),
+        1,
+        "tracked siphon & tether must vanish once an endpoint dies"
+    );
+    assert_eq!(sim.effects[0].kind, 0.0);
+}
+
+#[test]
+fn test_bloom_on_rock_creates_no_ghost_clade() {
+    let cfg = SimulationConfig {
+        max_population: 80,
+        initial_organisms: 10,
+        rescue_floor: 0,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 77);
+    let rock = sim.habitat.rocks[0]; // large basalt rock outcrop
+    let pop_before = sim.organism_count();
+    let clades_before = sim.clades.total_clades_created();
+    let ext_before = sim.evolution_payload().extinction_count;
+
+    sim.bloom_at(rock.x, rock.y, 4);
+    assert_eq!(
+        sim.organism_count(),
+        pop_before,
+        "bloom centered inside a large rock should spawn 0 organisms"
+    );
+    assert_eq!(
+        sim.clades.total_clades_created(),
+        clades_before,
+        "bloom spawning 0 organisms must not register a ghost clade"
+    );
+    sim.record_telemetry();
+    assert_eq!(sim.evolution_payload().extinction_count, ext_before);
+}
+
+#[test]
+fn test_vents_and_predator_telemetry_export() {
+    let sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
+    let vents = sim.get_vents();
+    assert_eq!(vents.len(), 16, "get_vents must always return 16 floats");
+    assert!(vents.iter().all(|v| v.is_finite()));
+    // TidalPool has 3 vents => 4th vent slot must be zero-padded.
+    assert_eq!(&vents[12..16], &[0.0, 0.0, 0.0, 0.0]);
+    assert!(vents[2] > 0.0, "first vent strength must be positive");
+
+    let payload = sim.evolution_payload();
+    assert!((0.0..=1.0).contains(&payload.predator_share));
+    assert!((0.0..=1.0).contains(&payload.mean_predator_hunting_score));
+}
+
+#[test]
+fn test_gestation_defers_growth_without_breaking_conservation() {
+    let cfg = SimulationConfig {
+        initial_organisms: 1,
+        max_population: 10,
+        rescue_floor: 0,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 42);
+    let mut rng = FastRng::seed_from_u64(123);
+
+    // Manually attach a larger pending child that exceeds current energy (75%) but fits under max_energy.
+    let parent = &mut sim.organisms[0];
+    let mut bigger_genome = parent.genome.clone();
+    bigger_genome.body.modules.push(crate::genes::CellModule {
+        parent: 0,
+        angle: 1.2,
+        radius: 4.5,
+        cell_type: crate::genes::CellType::Photo,
+        mirror: true,
+        phase: 0.0,
+    });
+    let bigger_body = bigger_genome.body.express();
+    let p_res = crate::simulation::reproduction::post_mitosis_reserve(
+        parent.body.base_upkeep,
+        parent.body.max_energy,
+        55.0,
+        14.0,
+    );
+    let c_res = crate::simulation::reproduction::post_mitosis_reserve(
+        bigger_body.base_upkeep,
+        bigger_body.max_energy,
+        45.0,
+        10.0,
+    );
+    let needed = bigger_body.repro_cost + p_res + c_res;
+    assert!(needed < parent.body.max_energy * 0.90);
+    parent.repro_cooldown = 0;
+    parent.energy = needed - 4.0;
+    parent.pending_child = Some(Box::new(crate::simulation::organism::PendingChild {
+        genome: bigger_genome,
+        body: bigger_body.clone(),
+        structural: true,
+        ticks: 0,
+    }));
+
+    // Below needed energy => defers division, keeps pending_child intact.
+    sim.run_reproduction(400.0, 386.0, &mut rng);
+    assert_eq!(sim.organisms.len(), 1);
+    assert!(sim.organisms[0].pending_child.is_some());
+
+    // Once energy reaches needed => divides WITH the larger child and strictly conserves energy!
+    let before = needed + 1.0;
+    sim.organisms[0].energy = before;
+    sim.run_reproduction(400.0, 386.0, &mut rng);
+    assert_eq!(sim.organisms.len(), 2);
+    assert_eq!(sim.organisms[1].body.cells.len(), bigger_body.cells.len());
+    let sum = sim.organisms[0].energy + sim.organisms[1].energy + sim.organisms[1].body.repro_cost;
+    assert!((sum - before).abs() < 1e-3);
 }

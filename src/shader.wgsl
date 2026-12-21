@@ -1,19 +1,19 @@
 // Evo v2 — Dark-Field Bioluminescent Microscopy & Evo-Devo WebGPU Shaders.
 //
 // Renders:
-//   1. Seamless world-space aquatic habitat (volumetric sunlit shafts, dual-layer
-//      Voronoi caustic filaments, subtle rising hydrothermal plumes, soft vignette)
-//   2. Physical sculpted basalt reef outcrops with finite-difference columnar
-//      normals, top-lit caustics, and warm bottom mineral rim catchlights
+//   1. Seamless world-space aquatic habitat (volumetric sunlit shafts, dual-phase
+//      curl-warped optical caustics, abyss attenuation, live hydrothermal vent plumes)
+//   2. Physical sculpted basalt reef outcrops with world-scale layered strata,
+//      3-tap finite-difference normals, biofilm ledges, and soft cast floor shadows
 //   3. Parallax marine snow motes
 //   4. Discrete drifting organic nutrient droplets (plankton / mineral vents / carrion)
 //   5. Fluid wake ribbons behind beating flagella (drawn into half-res trail target)
-//   6. Interpolated cytoplasmic membrane bridges with flared collars fusing bodies
+//   6. Interpolated cytoplasmic membrane bridges with wet ectoplasm sheaths
 //   7. Organ-specific cellular micro-anatomy with oblique DIC relief, linear HDR
-//      pigments, premultiplied alpha, elastic squash, senescence cues, vacuole/ER
-//      interior texture, and smooth mitosis growth
+//      pigments, premultiplied alpha, elastic squash, pan-organ senescence cues,
+//      dark eye sockets, articulated chitin jaws, and rupture/debris rendering
 //   8. Organic microscopic events (lysis sprays, feeding siphons, mitotic tethers,
-//      chitin deflections, soft expanding speciation membrane halos)
+//      chitin deflections, thin iridescent speciation ripples)
 
 struct SimulationUniforms {
     world_size: f32,
@@ -28,6 +28,7 @@ struct SimulationUniforms {
     habitat_mode: f32,  // 0=TidalPool, 1=AbyssalGradient, 2=OpenPelagic, 3=PrimordialSoup
     shock_dim: f32,     // 0..1 solar dimming
     shock_mutagen: f32, // 0..1 mutagen pulse
+    vents: array<vec4<f32>, 4>, // bytes 48..112: (world_x, world_y, strength, phase)
 };
 
 @group(0) @binding(0)
@@ -44,14 +45,6 @@ fn hash21(p: vec2<f32>) -> f32 {
     return fract(r.x * r.y);
 }
 
-fn hash22(p: vec2<f32>) -> vec2<f32> {
-    let q = vec2<f32>(
-        dot(p, vec2<f32>(127.1, 311.7)),
-        dot(p, vec2<f32>(269.5, 183.3)),
-    );
-    return fract(sin(q) * 43758.5453123);
-}
-
 fn vnoise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -65,30 +58,6 @@ fn vnoise(p: vec2<f32>) -> f32 {
 
 fn fbm2(p: vec2<f32>) -> f32 {
     return vnoise(p) * 0.62 + vnoise(p * 2.07 + vec2<f32>(7.3, 13.1)) * 0.38;
-}
-
-// Organic Voronoi cell edge metric (F2 - F1) for refracted water caustics and basalt columns.
-fn voronoi_edge(p: vec2<f32>, phase: f32) -> f32 {
-    let n = floor(p);
-    let f = fract(p);
-    var md1 = 8.0;
-    var md2 = 8.0;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let g = vec2<f32>(f32(i), f32(j));
-            let o = hash22(n + g);
-            let jitter = 0.5 + 0.42 * sin(phase + 6.2831853 * o);
-            let r = g + jitter - f;
-            let d = dot(r, r);
-            if (d < md1) {
-                md2 = md1;
-                md1 = d;
-            } else if (d < md2) {
-                md2 = d;
-            }
-        }
-    }
-    return sqrt(max(md2, 0.0)) - sqrt(max(md1, 0.0));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -130,7 +99,7 @@ const QUAD_VERTICES: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
 );
 
 // ---------------------------------------------------------------------------
-// 1. Living Aquatic Habitat Backdrop (Sun Shafts, Voronoi Caustics, Vent Plumes)
+// 1. Living Aquatic Habitat Backdrop (Sun Shafts, Optical Wave Caustics, Vent Plumes)
 // ---------------------------------------------------------------------------
 
 struct BackdropOut {
@@ -152,19 +121,56 @@ fn backdrop_vs(@builtin(vertex_index) vi: u32) -> BackdropOut {
     return out;
 }
 
-fn thermal_plume(wx: f32, wy: f32, origin: vec2<f32>, t: f32, seed: f32) -> f32 {
-    let rise = origin.y - wy; // positive above the vent mouth
-    if (rise < -0.06 || rise > 0.78) {
-        return 0.0;
+// Dual-phase curl-warped refractive wave interference for natural aquatic caustic sheets.
+// Eliminates uniform Voronoi Y-junction cobwebs while cutting backdrop fragment cost.
+fn optical_caustics(wp: vec2<f32>, phase_a: f32, phase_b: f32, t: f32) -> f32 {
+    let a1 = sin(dot(wp, vec2<f32>(6.4, 2.3)) + phase_a + t * 0.48);
+    let a2 = sin(dot(wp, vec2<f32>(-3.8, 6.1)) - phase_b * 0.85 - t * 0.39 + 1.3);
+    let a3 = sin(dot(wp, vec2<f32>(2.7, -5.8)) + phase_a * 0.65 + t * 0.31 + 2.9);
+    let cusp_a = 1.0 - abs(a1 + a2 * 0.85 + a3 * 0.55) * 0.42;
+
+    let q = wp * 1.55 + vec2<f32>(a2 * 0.17, a1 * 0.17);
+    let b1 = sin(dot(q, vec2<f32>(5.1, -4.2)) + phase_b - t * 0.45 + 0.7);
+    let b2 = sin(dot(q, vec2<f32>(3.6, 5.7)) - phase_a * 0.75 + t * 0.36 + 4.1);
+    let cusp_b = 1.0 - abs(b1 + b2 * 0.90) * 0.52;
+
+    // Asymmetric ridge sharpness: slender shimmering crests over broad velvety troughs.
+    let ridge_a = pow(clamp(cusp_a, 0.0, 1.0), 5.2);
+    let ridge_b = pow(clamp(cusp_b, 0.0, 1.0), 6.2) * 0.72;
+    return clamp(ridge_a * 0.74 + ridge_b * 0.60 + ridge_a * ridge_b * 0.85, 0.0, 1.0);
+}
+
+// Returns vec2(translucent_billows, shimmering_amber_wisps) rising from a live vent origin.
+fn thermal_plume(wx: f32, wy: f32, origin: vec2<f32>, t: f32, seed: f32) -> vec2<f32> {
+    let rise = origin.y - wy; // positive upward above vent mouth
+    if (rise < -0.05 || rise > 0.88) {
+        return vec2<f32>(0.0);
     }
-    let rise_t = clamp(rise / 0.78, 0.0, 1.0);
-    let sway = (fbm2(vec2<f32>(origin.x * 2.1 + seed, rise * 3.8 - t * 0.24)) - 0.5)
-        * (0.14 + rise_t * 0.28);
-    let spread = 0.055 + rise_t * 0.145;
+    let rise_t = clamp(rise / 0.88, 0.0, 1.0);
+    let sway = (fbm2(vec2<f32>(origin.x * 2.3 + seed, rise * 3.2 - t * 0.28)) - 0.5)
+        * (0.10 + rise_t * 0.26);
+    let spread = 0.048 + rise_t * 0.165;
     let dx = (wx - origin.x - sway) / spread;
-    let wisps = fbm2(vec2<f32>(wx * 8.5 + seed * 3.7, wy * 5.2 + t * 0.36));
-    let vertical = smoothstep(-0.06, 0.10, rise) * pow(1.0 - rise_t, 1.75);
-    return exp(-dx * dx * 1.45) * vertical * (0.42 + 0.58 * wisps);
+    let radial = exp(-dx * dx * 1.55);
+
+    // Upward-advected turbulent billows using two counter-drifting octaves.
+    let billow_a = fbm2(vec2<f32>((wx - origin.x) * 7.8 + seed * 3.1, rise * 5.0 - t * 0.34));
+    let billow_b = fbm2(vec2<f32>((wx - origin.x) * 13.5 - seed * 2.3 + sway * 4.0, rise * 8.6 - t * 0.56));
+    let turb = 0.36 + 0.44 * billow_a + 0.34 * billow_b;
+    let vert_smoke = smoothstep(-0.04, 0.08, rise) * pow(max(1.0 - rise_t, 1e-4), 1.55);
+    let smoke = radial * vert_smoke * turb;
+
+    // Delicate amber thermal wisps near the vent fissure throat.
+    let ember_t = clamp(rise / 0.44, 0.0, 1.0);
+    let e_dx = (wx - origin.x - sway * 0.65) / (0.030 + ember_t * 0.068);
+    let wisp_n = smoothstep(0.38, 0.86, billow_b);
+    let shimmer = 0.78 + 0.22 * sin(t * 2.2 + seed * 6.28318 + rise * 9.0);
+    let ember = exp(-e_dx * e_dx * 2.1)
+        * smoothstep(-0.02, 0.05, rise)
+        * pow(max(1.0 - ember_t, 1e-4), 1.9)
+        * (0.35 + 0.65 * wisp_n) * shimmer;
+
+    return vec2<f32>(smoke, ember);
 }
 
 @fragment
@@ -174,127 +180,142 @@ fn backdrop_fs(in: BackdropOut) -> @location(0) vec4<f32> {
     let wx = w.x;
     let wy = -w.y; // -1 = top sunlit surface, +1 = bottom benthic floor
     let t = uniforms.time;
+    let p_base = vec2<f32>(wx, wy);
 
-    // Gentle low-frequency warp so refracted caustic sheets breathe organically.
-    let warp_n = fbm2(vec2<f32>(wx, wy) * 2.3 + vec2<f32>(t * 0.032, -t * 0.025));
-    let wp = vec2<f32>(wx, wy) + vec2<f32>(warp_n - 0.5, warp_n * 0.7 - 0.35) * 0.18;
+    // Two decorrelated fbm2 warp axes producing incompressible-feeling optical refraction.
+    let wx_n = fbm2(p_base * 1.9 + vec2<f32>(t * 0.026, -t * 0.019));
+    let wy_n = fbm2(p_base * 2.1 + vec2<f32>(-t * 0.021, t * 0.024) + vec2<f32>(5.3, 9.7));
+    let wp = p_base + vec2<f32>(wy_n - 0.5, -(wx_n - 0.5)) * 0.22;
 
-    // Dual-layer Voronoi ridge caustic filaments (replaces artificial sine ribbons).
-    let edge_a = voronoi_edge(wp * 3.4 + vec2<f32>(t * 0.035, -t * 0.028), t * 0.38);
-    let edge_b = voronoi_edge(wp * 5.6 + vec2<f32>(-t * 0.022, t * 0.034) + vec2<f32>(4.1, 2.7), t * 0.52 + 1.9);
-    let fil_a = exp(-edge_a * edge_a * 36.0);
-    let fil_b = exp(-edge_b * edge_b * 44.0) * 0.58;
-    let caustic_filaments = clamp(fil_a * 0.72 + fil_b * 0.58, 0.0, 1.0);
-    let ambient_ripple = pow(clamp(fbm2(wp * 3.6 + vec2<f32>(0.0, t * 0.022)), 0.0, 1.0), 2.0) * 0.38;
+    let caustic_filaments = optical_caustics(wp, wx_n * 3.1, wy_n * 3.1, t);
+    let rip_raw = clamp(fbm2(wp * 3.1 + vec2<f32>(0.0, t * 0.020)), 0.0, 1.0);
+    let ambient_ripple = rip_raw * rip_raw * 0.30;
 
-    // Richer volumetric descending sunlight shafts gently broken by water drift.
-    let shaft_warp = fbm2(vec2<f32>(wx * 2.0 + wy * 0.35, t * 0.055)) * 0.9;
-    let shaft_a = 0.5 + 0.5 * sin(wx * 4.6 + wy * 1.15 + shaft_warp + t * 0.17);
-    let shaft_b = 0.5 + 0.5 * sin(wx * 8.4 + wy * 1.75 - shaft_warp * 0.7 - t * 0.13 + 1.6);
-    let shaft_c = 0.5 + 0.5 * sin(wx * 13.0 + wy * 2.4 + t * 0.09 + 3.1);
-    let sun_rays = pow(shaft_a * 0.50 + shaft_b * 0.32 + shaft_c * 0.18, 2.1)
+    // Volumetric descending sunlight shafts gently bent by water motion.
+    let shaft_warp = (wx_n - 0.5) * 1.1 + (wy_n - 0.5) * 0.6;
+    let shaft_a = 0.5 + 0.5 * sin(wx * 4.5 + wy * 1.10 + shaft_warp + t * 0.16);
+    let shaft_b = 0.5 + 0.5 * sin(wx * 8.2 + wy * 1.70 - shaft_warp * 0.7 - t * 0.12 + 1.6);
+    let shaft_c = 0.5 + 0.5 * sin(wx * 12.8 + wy * 2.3 + t * 0.09 + 3.1);
+    let sun_rays = pow(max(shaft_a * 0.50 + shaft_b * 0.32 + shaft_c * 0.18, 0.0), 2.1)
         * smoothstep(1.05, -0.85, wy);
     let sun_dim = 1.0 - uniforms.shock_dim * 0.76;
 
-    var base_col = vec3<f32>(0.005, 0.013, 0.030);
-    var caustic_tint = vec3<f32>(0.020, 0.068, 0.092);
-    var shaft_tint = vec3<f32>(0.024, 0.088, 0.096);
+    var base_col = vec3<f32>(0.004, 0.011, 0.026);
+    var caustic_tint = vec3<f32>(0.022, 0.072, 0.098);
+    var shaft_tint = vec3<f32>(0.024, 0.088, 0.102);
+    var plume_smoke_col = vec3<f32>(0.024, 0.036, 0.046);
+    var plume_ember_col = vec3<f32>(0.076, 0.038, 0.016);
+    var vent_floor_col = vec3<f32>(0.056, 0.026, 0.010);
     var sun_light = 0.0;
-    var plume = 0.0;
-    var plume_col = vec3<f32>(0.048, 0.028, 0.016);
 
     if (uniforms.habitat_mode < 0.5) {
-        // 0 = TidalPool: sunlit emerald-aqua upper water fading into deep indigo reef floor.
+        // 0 = TidalPool: cerulean-emerald sunlit shallows fading to velvety midnight-indigo floor.
         let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
-        sun_light = pow(clamp(1.0 - depth * 0.96, 0.0, 1.0), 1.40) * sun_dim;
+        sun_light = pow(clamp(1.0 - depth * 0.96, 0.0, 1.0), 1.38) * sun_dim;
         base_col = mix(
-            vec3<f32>(0.004, 0.010, 0.026),
-            vec3<f32>(0.012, 0.058, 0.074),
+            vec3<f32>(0.003, 0.008, 0.022),
+            vec3<f32>(0.011, 0.056, 0.082),
             sun_light,
         );
         caustic_tint = mix(
-            vec3<f32>(0.016, 0.034, 0.070),
-            vec3<f32>(0.048, 0.155, 0.148),
+            vec3<f32>(0.014, 0.034, 0.068),
+            vec3<f32>(0.050, 0.168, 0.166),
             sun_light,
         );
-        // Subtle warm benthic glow and rising thermal wisps over the three lower vents.
-        let vent_dy = wy - 0.66;
-        let vent_glow = exp(-vent_dy * vent_dy * 9.5) * 0.48;
-        base_col += vec3<f32>(0.036, 0.019, 0.009) * vent_glow;
-        plume = thermal_plume(wx, wy, vec2<f32>(-0.52, 0.72), t, 1.1)
-            + thermal_plume(wx, wy, vec2<f32>(0.02, 0.75), t, 3.7) * 0.85
-            + thermal_plume(wx, wy, vec2<f32>(0.54, 0.71), t, 6.2);
-        plume_col = vec3<f32>(0.044, 0.026, 0.015);
+        shaft_tint = vec3<f32>(0.026, 0.095, 0.112);
+        plume_smoke_col = vec3<f32>(0.028, 0.042, 0.048);
+        plume_ember_col = vec3<f32>(0.082, 0.042, 0.018);
     } else if (uniforms.habitat_mode < 1.5) {
-        // 1 = AbyssalGradient: sunlit coral left shallows vs dark cobalt right abyss.
-        let leftness = smoothstep(0.28, -0.30, wx);
+        // 1 = AbyssalGradient: sunlit teal left shallows vs deep sapphire-indigo right abyss.
+        let leftness = smoothstep(0.28, -0.32, wx);
         sun_light = leftness * sun_dim;
         base_col = mix(
-            vec3<f32>(0.005, 0.010, 0.034),
-            vec3<f32>(0.012, 0.056, 0.068),
+            vec3<f32>(0.003, 0.007, 0.028),
+            vec3<f32>(0.011, 0.055, 0.072),
             sun_light,
         );
         caustic_tint = mix(
-            vec3<f32>(0.018, 0.036, 0.094),
-            vec3<f32>(0.044, 0.140, 0.130),
+            vec3<f32>(0.012, 0.028, 0.072),
+            vec3<f32>(0.044, 0.146, 0.138),
             sun_light,
         );
-        let right_warm = smoothstep(0.15, 0.74, wx) * exp(-wy * wy * 1.4);
-        base_col += vec3<f32>(0.032, 0.016, 0.009) * right_warm;
-        plume = thermal_plume(wx, wy, vec2<f32>(0.56, 0.62), t, 2.4)
-            + thermal_plume(wx, wy, vec2<f32>(0.74, 0.56), t, 5.1) * 0.78;
-        plume_col = vec3<f32>(0.046, 0.025, 0.014);
+        shaft_tint = vec3<f32>(0.022, 0.082, 0.090);
+        plume_smoke_col = vec3<f32>(0.026, 0.034, 0.050);
+        plume_ember_col = vec3<f32>(0.086, 0.040, 0.016);
     } else if (uniforms.habitat_mode < 2.5) {
-        // 2 = OpenPelagic: swirling cobalt ocean with moving sunlit caustic pools.
-        let pool = 0.5 + 0.5 * cos(wx * 2.1 + t * 0.05) * cos(wy * 2.1 - t * 0.04);
-        sun_light = (0.28 + 0.65 * pool) * sun_dim;
+        // 2 = OpenPelagic: vast cyan-slate pelagic water with drifting sunlit caustic pools.
+        let pool = 0.5 + 0.5 * cos(wx * 2.0 + t * 0.048) * cos(wy * 2.0 - t * 0.038);
+        sun_light = (0.24 + 0.68 * pool) * sun_dim;
         base_col = mix(
-            vec3<f32>(0.005, 0.015, 0.040),
-            vec3<f32>(0.010, 0.048, 0.086),
+            vec3<f32>(0.004, 0.013, 0.032),
+            vec3<f32>(0.012, 0.054, 0.084),
             sun_light,
         );
-        caustic_tint = vec3<f32>(0.028, 0.098, 0.142);
-        shaft_tint = vec3<f32>(0.020, 0.072, 0.118);
+        caustic_tint = vec3<f32>(0.032, 0.112, 0.138);
+        shaft_tint = vec3<f32>(0.024, 0.082, 0.112);
+        plume_smoke_col = vec3<f32>(0.022, 0.042, 0.052);
+        plume_ember_col = vec3<f32>(0.074, 0.038, 0.018);
     } else {
-        // 3 = PrimordialSoup: warm jade-amber sunlit tide basin.
+        // 3 = PrimordialSoup: rich warm amber-teal murky organic broth.
         let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
-        sun_light = pow(clamp(1.0 - depth * 0.72, 0.0, 1.0), 1.15) * sun_dim;
+        sun_light = pow(clamp(1.0 - depth * 0.74, 0.0, 1.0), 1.18) * sun_dim;
         base_col = mix(
-            vec3<f32>(0.009, 0.017, 0.024),
-            vec3<f32>(0.022, 0.060, 0.054),
+            vec3<f32>(0.010, 0.014, 0.018),
+            vec3<f32>(0.034, 0.062, 0.044),
             sun_light,
         );
-        caustic_tint = vec3<f32>(0.052, 0.128, 0.100);
-        shaft_tint = vec3<f32>(0.042, 0.096, 0.072);
-        plume = thermal_plume(wx, wy, vec2<f32>(-0.28, 0.74), t, 0.8) * 0.75
-            + thermal_plume(wx, wy, vec2<f32>(0.30, 0.72), t, 4.3) * 0.75;
-        plume_col = vec3<f32>(0.036, 0.034, 0.018);
+        caustic_tint = vec3<f32>(0.078, 0.118, 0.072);
+        shaft_tint = vec3<f32>(0.064, 0.088, 0.046);
+        plume_smoke_col = vec3<f32>(0.040, 0.038, 0.024);
+        plume_ember_col = vec3<f32>(0.078, 0.048, 0.018);
+        vent_floor_col = vec3<f32>(0.050, 0.032, 0.012);
     }
 
-    // Add volumetric light shafts in sunlit water.
-    base_col += shaft_tint * sun_rays * sun_light * 0.88;
+    // Drive luminous rising hydrothermal plumes directly from live uniforms.vents across ALL habitats.
+    let half_ws = max(uniforms.world_size * 0.5, 1.0);
+    var plume_smoke = 0.0;
+    var plume_ember = 0.0;
+    var vent_glow = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let v = uniforms.vents[i];
+        if (v.z > 0.01) {
+            let origin = v.xy / half_ws;
+            let strength = clamp(v.z, 0.0, 2.0);
+            let p_data = thermal_plume(wx, wy, origin, t, v.w);
+            plume_smoke += p_data.x * strength;
+            plume_ember += p_data.y * strength;
+            let vd = vec2<f32>((wx - origin.x) * 1.1, (wy - origin.y) * 1.8);
+            vent_glow += exp(-dot(vd, vd) * 15.0) * strength;
+        }
+    }
+
+    // Attenuate caustic filaments sharply into deep abyss so floors stay velvety dark.
+    let abyss_atten = smoothstep(0.05, 0.90, sun_light);
+    base_col += shaft_tint * sun_rays * sun_light * 0.86;
+    base_col += vent_floor_col * min(vent_glow, 1.15) * 0.65;
 
     // Ecological shock tinting.
     if (uniforms.shock_dim > 0.001) {
-        base_col = mix(base_col, vec3<f32>(0.004, 0.009, 0.028), uniforms.shock_dim * 0.55);
+        base_col = mix(base_col, vec3<f32>(0.004, 0.009, 0.026), uniforms.shock_dim * 0.55);
     }
     if (uniforms.shock_mutagen > 0.001) {
-        let pulse = 0.65 + 0.35 * sin(t * 2.3 + length(vec2<f32>(wx, wy)) * 4.5);
+        let pulse = 0.65 + 0.35 * sin(t * 2.3 + length(p_base) * 4.5);
         caustic_tint += vec3<f32>(0.088, 0.024, 0.142) * uniforms.shock_mutagen * pulse;
     }
 
     // Soft rounded dark-water perimeter vignette (no hard rectangular world border).
-    let radial = length(vec2<f32>(wx, wy) * vec2<f32>(0.90, 0.90));
+    let radial = length(p_base * 0.90);
     let outer_falloff = smoothstep(1.52, 0.58, radial);
     let water = base_col
-        + caustic_tint * (caustic_filaments * 0.48 + ambient_ripple * 0.35)
-        + plume_col * min(plume, 1.15) * 0.62;
+        + caustic_tint * (caustic_filaments * 0.56 + ambient_ripple * 0.32) * abyss_atten
+        + plume_smoke_col * min(plume_smoke, 1.20) * 0.72
+        + plume_ember_col * min(plume_ember, 0.95) * 0.68;
     let col = water * (0.58 + 0.42 * outer_falloff);
     return vec4<f32>(col, 1.0);
 }
 
 // ---------------------------------------------------------------------------
-// 2. Sculpted Basalt Reef Outcrops (Physical Obstacles)
+// 2. Sculpted Layered Basalt Reef Outcrops (Physical Obstacles)
 // ---------------------------------------------------------------------------
 
 struct RockInput {
@@ -305,6 +326,8 @@ struct RockOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) seed: f32,
+    @location(2) world_p: vec2<f32>,
+    @location(3) wp_eps: f32,
 }
 
 @vertex
@@ -312,71 +335,115 @@ fn rock_vs(inst: RockInput, @builtin(vertex_index) vi: u32) -> RockOut {
     var out: RockOut;
     let q = QUAD_VERTICES[vi];
     let ascale = aspect_scale();
-    let sc = world_to_screen(inst.data.xy, ascale);
-    let sr = (inst.data.z * 1.18) / uniforms.world_size * 2.0 * uniforms.camera_zoom;
-    out.pos = vec4<f32>(sc + q * sr * ascale, 0.0, 1.0);
-    out.uv = q * 1.18;
+    // Generous slightly down-right shifted quad so ridged silhouettes & soft cast floor shadow never clip.
+    let local_p = q * vec2<f32>(1.38, 1.44) + vec2<f32>(0.06, -0.12);
+    let r_world = inst.data.z;
+    // Invert Y into world space so +out.uv.y points UP on screen (matching sun_dir).
+    let world_off = vec2<f32>(local_p.x * r_world, -local_p.y * r_world);
+    let half_ws = max(uniforms.world_size * 0.5, 1.0);
+    out.pos = vec4<f32>(world_to_screen(inst.data.xy + world_off, ascale), 0.0, 1.0);
+    out.uv = local_p;
     out.seed = inst.data.w;
+    out.world_p = (inst.data.xy + world_off) / half_ws;
+    out.wp_eps = (0.030 * r_world) / half_ws;
     return out;
 }
 
-fn rock_height(p: vec2<f32>, seed: f32) -> f32 {
-    let shift = vec2<f32>(seed * 4.3, seed * 2.7);
-    let facets = voronoi_edge(p * 2.8 + shift, seed * 1.9);
-    let strata = fbm2(p * 4.2 + shift * 1.3);
-    let dome = max(0.0, 1.0 - dot(p, p) * 0.72);
-    return dome * 0.60 + smoothstep(0.0, 0.36, facets) * 0.24 + strata * 0.26;
+// World-scale directional layered columnar/sedimentary basalt strata.
+// Returns vec2(height, facets) where facets encodes fracture/crevice AO.
+fn rock_height(p: vec2<f32>, world_p: vec2<f32>, seed: f32) -> vec2<f32> {
+    let tilt = 0.22 + (fract(seed * 3.17) - 0.5) * 0.42;
+    let ct = cos(tilt);
+    let st = sin(tilt);
+    let sp = vec2<f32>(world_p.x * ct - world_p.y * st, world_p.x * st + world_p.y * ct);
+
+    let shift = vec2<f32>(seed * 1.9, seed * 3.1);
+    let warp = fbm2(sp * 5.8 + shift) - 0.5;
+    let strata_wave = 0.5 + 0.5 * sin((sp.y * 19.0 + warp * 4.8) * 3.14159265);
+    let terrace = smoothstep(0.16, 0.84, strata_wave);
+
+    let crag_n = fbm2(sp * 11.5 + shift * 1.7 + vec2<f32>(warp * 2.0, -warp * 1.5));
+    let ridge = 1.0 - abs(crag_n * 2.0 - 1.0);
+
+    // Subtle vertical columnar jointing fissures breaking across horizontal bedding planes.
+    let joint_n = abs(fbm2(vec2<f32>(sp.x * 16.0 + warp * 2.2, sp.y * 4.8) + shift * 2.1) * 2.0 - 1.0);
+    let crack_ao = smoothstep(0.03, 0.24, joint_n);
+
+    let dome = max(0.0, 1.0 - dot(p, p) * 0.68);
+    let height = dome * 0.56 + terrace * 0.20 + ridge * 0.16 + crack_ao * 0.10;
+    let facets = clamp(crack_ao * (0.48 + 0.52 * terrace), 0.0, 1.0);
+    return vec2<f32>(height, facets);
 }
 
 @fragment
 fn rock_fs(in: RockOut) -> @location(0) vec4<f32> {
     let p = in.uv;
-    let ang = atan2(p.y, p.x);
-    let wobble = 0.065 * sin(ang * 3.0 + in.seed * 2.1)
-        + 0.042 * cos(ang * 5.0 - in.seed * 3.7)
-        + 0.024 * sin(ang * 8.0 + in.seed);
-    let r = length(p) + wobble;
-    if (r > 1.06) {
+    let plen = max(length(p), 1e-4);
+    let dir = p / plen;
+
+    // Distinct ridged-noise boulder silhouettes with subtle eccentricity (no lookalike pentagons).
+    let sil_ridge = 1.0 - abs(fbm2(dir * 2.1 + vec2<f32>(in.seed * 5.3, -in.seed * 3.7)) * 2.0 - 1.0);
+    let sil_fine = fbm2(dir * 4.4 + vec2<f32>(-in.seed * 2.9, in.seed * 6.1)) - 0.5;
+    let wobble = clamp((sil_ridge - 0.54) * 0.20 + sil_fine * 0.09, -0.11, 0.13);
+    let ecc = vec2<f32>(1.0 + 0.06 * sin(in.seed * 4.7), 1.0 - 0.06 * sin(in.seed * 4.7));
+    let r = length(p * ecc) + wobble;
+
+    // Soft cast floor shadow shifted slightly down-right beneath the outcrop.
+    let shadow_p = p - vec2<f32>(0.09, -0.17);
+    let shadow_r = length(shadow_p * ecc) + wobble * 0.65;
+    if (r > 1.10 && shadow_r > 1.14) {
         discard;
     }
 
-    let eps = 0.032;
-    let h_c = rock_height(p, in.seed);
-    let hx = rock_height(p + vec2<f32>(eps, 0.0), in.seed) - rock_height(p - vec2<f32>(eps, 0.0), in.seed);
-    let hy = rock_height(p + vec2<f32>(0.0, eps), in.seed) - rock_height(p - vec2<f32>(0.0, eps), in.seed);
-    let normal = normalize(vec3<f32>(-hx * 5.2, -hy * 5.2, 1.0));
+    // 3-tap forward finite differences (50% cheaper than 5-tap central differences).
+    let eps = 0.030;
+    let hc_f = rock_height(p, in.world_p, in.seed);
+    let h_x = rock_height(p + vec2<f32>(eps, 0.0), in.world_p + vec2<f32>(in.wp_eps, 0.0), in.seed).x;
+    let h_y = rock_height(p + vec2<f32>(0.0, eps), in.world_p + vec2<f32>(0.0, -in.wp_eps), in.seed).x;
+    let hx = (h_x - hc_f.x) * 2.0;
+    let hy = (h_y - hc_f.x) * 2.0;
+    let normal = normalize(vec3<f32>(-hx * 5.6, -hy * 5.6, 1.0));
 
     let rock_mask = smoothstep(1.01, 0.90, r);
-    // Columnar basalt crevices darkened by Voronoi seam height.
-    let crevice_ao = smoothstep(0.0, 0.30, voronoi_edge(p * 2.8 + vec2<f32>(in.seed * 4.3, in.seed * 2.7), in.seed * 1.9));
-    let n = fbm2(p * 5.2 + vec2<f32>(in.seed * 3.1, in.seed * 5.9));
+    let crevice_ao = hc_f.y;
+    let grain = fbm2(in.world_p * 26.0 + vec2<f32>(in.seed * 3.1, in.seed * 5.9));
 
     // Top-left euphotic light + subtle bottom warm hydrothermal catchlight.
     let sun_dir = normalize(vec3<f32>(-0.28, 0.86, 0.42));
     let vent_dir = normalize(vec3<f32>(0.16, -0.92, 0.34));
     let ndl = max(0.0, dot(normal, sun_dir));
     let vent_ndl = max(0.0, dot(normal, vent_dir));
-    let rim_up = smoothstep(0.64, 0.96, r) * max(0.0, dot(p / max(r, 0.001), normalize(vec2<f32>(-0.25, 0.95))));
-    let rim_down = smoothstep(0.66, 0.96, r) * max(0.0, dot(p / max(r, 0.001), normalize(vec2<f32>(0.12, -0.98))));
-    let caustic_shimmer = 0.55 + 0.45 * sin(p.x * 9.0 + p.y * 4.0 + uniforms.time * 0.85 + in.seed);
-    let spec = pow(max(0.0, dot(reflect(-sun_dir, normal), vec3<f32>(0.0, 0.0, 1.0))), 14.0);
+    let rim_up = smoothstep(0.64, 0.96, r) * max(0.0, dot(dir, normalize(vec2<f32>(-0.25, 0.95))));
+    let rim_down = smoothstep(0.66, 0.96, r) * max(0.0, dot(dir, normalize(vec2<f32>(0.12, -0.98))));
+    let caustic_shimmer = 0.55 + 0.45 * sin(in.world_p.x * 16.0 + in.world_p.y * 7.0 + uniforms.time * 0.85 + in.seed);
+    // Matte wet volcanic basalt sheen (restrained low-power broad lobe, no plastic gloss).
+    let rough_spec = pow(max(0.0, dot(reflect(-sun_dir, normal), vec3<f32>(0.0, 0.0, 1.0))), 5.5);
 
-    let basalt_dark = vec3<f32>(0.009, 0.015, 0.028);
-    let basalt_mid = vec3<f32>(0.028, 0.046, 0.070);
-    var col = mix(basalt_dark, basalt_mid, clamp(h_c * 0.65 + n * 0.40, 0.0, 1.0) * (0.35 + 0.65 * ndl));
-    col *= 0.62 + 0.38 * crevice_ao;
+    let basalt_dark = vec3<f32>(0.008, 0.013, 0.024);
+    let basalt_mid = vec3<f32>(0.027, 0.041, 0.060);
+    var col = mix(basalt_dark, basalt_mid, clamp(hc_f.x * 0.62 + grain * 0.36, 0.0, 1.0) * (0.34 + 0.66 * ndl));
+    col *= 0.44 + 0.56 * crevice_ao;
 
-    // Sunlit cyan ridge catchlight + subtle grazing specular sheen.
+    // Subtle olive-emerald biofilm/moss crust on sunlit upward-facing ledges.
     let sun_fade = 1.0 - uniforms.shock_dim * 0.65;
-    let rim_col = vec3<f32>(0.095, 0.33, 0.39) * sun_fade;
-    col += rim_col * (rim_up * (0.62 + 0.52 * caustic_shimmer) + spec * 0.24);
-    // Warm mineral bottom rim catchlight from hydrothermal vents.
-    col += vec3<f32>(0.145, 0.068, 0.026) * (rim_down * 0.58 + vent_ndl * smoothstep(0.55, 0.95, r) * 0.20);
+    let moss_n = fbm2(in.world_p * 18.0 + vec2<f32>(in.seed * 2.3, 4.1));
+    let ledge = smoothstep(0.10, 0.60, normal.y) * smoothstep(-0.22, 0.52, p.y)
+        * smoothstep(0.38, 0.72, moss_n);
+    let moss_col = vec3<f32>(0.022, 0.064, 0.040) * (0.42 + 0.58 * ndl) * sun_fade;
+    col = mix(col, moss_col, ledge * 0.62);
 
-    // Premultiplied alpha with soft dark AO skirt outside the rock edge.
-    let ao_halo = smoothstep(1.06, 0.90, r) * (1.0 - rock_mask);
+    // Sunlit cyan caustic ridge catchlight + understated rough stone sheen.
+    let rim_col = vec3<f32>(0.088, 0.30, 0.35) * sun_fade;
+    col += rim_col * (rim_up * (0.58 + 0.46 * caustic_shimmer) + rough_spec * 0.075);
+    // Warm mineral bottom rim catchlight from hydrothermal vents.
+    col += vec3<f32>(0.155, 0.072, 0.026) * (rim_down * 0.60 + vent_ndl * smoothstep(0.55, 0.95, r) * 0.22);
+
+    // Premultiplied alpha: dark contact AO skirt + soft cast floor shadow beneath rock.
+    let ao_halo = smoothstep(1.08, 0.90, r) * (1.0 - rock_mask);
+    let cast_shadow = smoothstep(1.12, 0.66, shadow_r) * (1.0 - rock_mask);
+    let shadow_a = clamp(ao_halo * 0.36 + cast_shadow * 0.42, 0.0, 0.60);
     let rock_a = rock_mask * 0.97;
-    let alpha = clamp(rock_a + ao_halo * 0.40, 0.0, 0.98);
+    let alpha = clamp(rock_a + shadow_a * (1.0 - rock_a), 0.0, 0.98);
     return vec4<f32>(col * rock_a, alpha);
 }
 
@@ -453,9 +520,10 @@ fn nutrient_vs(inst: NutrientInput, @builtin(vertex_index) vi: u32) -> NutrientO
     let sc = world_to_screen(inst.data.xy, ascale);
     let kind = floor(inst.data.w);
     let intensity = fract(inst.data.w);
-    // Compact jewel-like droplets (plankton shrunk 2.6x -> 1.35x).
-    let scale_mul = select(select(1.35, 1.55, kind > 0.5), 1.45, kind > 1.5);
-    let sr = (inst.data.z * scale_mul * uniforms.creature_scale)
+    // Compact jewel-like droplets (plankton ~1.35x) with subtle intensity-linked depth halo.
+    let scale_mul = select(select(1.35, 1.52, kind > 0.5), 1.42, kind > 1.5);
+    let depth_var = 0.88 + 0.22 * intensity;
+    let sr = (inst.data.z * scale_mul * depth_var * uniforms.creature_scale)
         / uniforms.world_size * 2.0 * uniforms.camera_zoom;
     out.pos = vec4<f32>(sc + q * sr * ascale, 0.0, 1.0);
     out.uv = q;
@@ -467,32 +535,39 @@ fn nutrient_vs(inst: NutrientInput, @builtin(vertex_index) vi: u32) -> NutrientO
 
 @fragment
 fn nutrient_fs(in: NutrientOut) -> @location(0) vec4<f32> {
-    let r = length(in.uv);
-    if (r >= 1.0) {
+    let raw_r = length(in.uv);
+    if (raw_r >= 1.0) {
         discard;
     }
-    let pulse = 0.88 + 0.12 * sin(uniforms.time * 2.8 + in.seed * 19.0);
-    let core = smoothstep(0.46, 0.08, r);
-    let halo = exp(-r * r * 6.4);
+    // Delicate organic shape wobble so drifting droplets read as living micro-orbs.
+    let ang = atan2(in.uv.y, in.uv.x);
+    let wobble = 0.06 * sin(ang * 3.0 + uniforms.time * 1.6 + in.seed * 19.0)
+        + 0.035 * cos(ang * 5.0 - uniforms.time * 1.15 + in.seed * 31.0);
+    let r = max(0.0, raw_r * (1.0 + wobble));
+    let pulse = 0.88 + 0.12 * sin(uniforms.time * 2.6 + in.seed * 19.0);
+    let core = smoothstep(0.42, 0.07, r);
+    let edge_env = max(1.0 - raw_r, 0.0);
+    let halo = exp(-r * r * 6.8) * edge_env * (1.4 - 0.4 * edge_env);
+    let halo_var = 0.72 + 0.42 * in.intensity;
 
     var base = srgb_to_linear(vec3<f32>(0.16, 0.90, 0.60)); // 0 = emerald plankton
-    var hot = srgb_to_linear(vec3<f32>(0.68, 1.00, 0.84));
-    var halo_w = 0.42;
-    var core_w = 0.82;
-    var intensity_scale = 0.44 + 0.48 * in.intensity;
+    var hot = srgb_to_linear(vec3<f32>(0.72, 1.00, 0.86));
+    var halo_w = 0.30 * halo_var;
+    var core_w = 0.86;
+    var intensity_scale = 0.44 + 0.46 * in.intensity;
 
     if (in.kind > 1.5) {
         base = srgb_to_linear(vec3<f32>(0.66, 0.56, 0.98)); // 2 = pearl-lavender carrion detritus
         hot = srgb_to_linear(vec3<f32>(0.94, 0.88, 1.00));
-        halo_w = 0.36;
-        core_w = 0.72;
+        halo_w = 0.27 * halo_var;
+        core_w = 0.76;
         intensity_scale = 0.42 + 0.44 * in.intensity;
     } else if (in.kind > 0.5) {
-        // 1 = jewel-like warm amber hydrothermal mineral (dialed back to avoid cream-yellow blowouts)
+        // 1 = jewel-like warm amber hydrothermal mineral (restrained outer halo, crisp core)
         base = srgb_to_linear(vec3<f32>(0.96, 0.50, 0.12));
-        hot = srgb_to_linear(vec3<f32>(1.00, 0.78, 0.30));
-        halo_w = 0.24;
-        core_w = 0.54;
+        hot = srgb_to_linear(vec3<f32>(1.00, 0.80, 0.34));
+        halo_w = 0.19 * halo_var;
+        core_w = 0.58;
         intensity_scale = 0.34 + 0.42 * in.intensity;
     }
 
@@ -673,9 +748,9 @@ fn bond_vs(inst: BondInput, @builtin(vertex_index) vi: u32) -> BondOut {
         hi_mul = 0.18;
     }
 
-    // Wide organic gelatinous collar flares hug both cells to avoid "beads on a stick".
-    let half_w = max(raw_w, 2.1) * uniforms.creature_scale * 1.46;
-    let world_p = mid + dir * (q.x * len * 0.68) + perp * (q.y * half_w);
+    // Wide wet gelatinous collar flares hug both cells to fuse multi-cell colonies.
+    let half_w = max(raw_w, 2.2) * uniforms.creature_scale * 1.58;
+    let world_p = mid + dir * (q.x * len * 0.70) + perp * (q.y * half_w);
     out.pos = vec4<f32>(world_to_screen(world_p, ascale), 0.0, 1.0);
     out.uv = q;
     out.color = inst.color_meta.xyz; // already linear RGB
@@ -685,30 +760,33 @@ fn bond_vs(inst: BondInput, @builtin(vertex_index) vi: u32) -> BondOut {
 
 @fragment
 fn bond_fs(in: BondOut) -> @location(0) vec4<f32> {
-    // Organic hourglass waist expanding into soft flared collars at both cell ends.
+    // Organic hourglass waist with translucent outer cytoplasmic sheath & smooth collars.
     let ax = abs(in.uv.x);
-    let flare = smoothstep(0.0, 0.96, ax);
-    let pinch = 0.50 + 0.50 * flare * flare;
-    let ay = abs(in.uv.y) / pinch;
-    if (ay > 1.0) {
+    let flare = smoothstep(0.0, 0.95, ax);
+    let sheath_pinch = 0.56 + 0.44 * flare * flare;
+    let core_pinch = 0.42 + 0.58 * flare * flare;
+    let sy = abs(in.uv.y) / sheath_pinch;
+    if (sy > 1.0) {
         discard;
     }
+    let cy = abs(in.uv.y) / core_pinch;
 
-    let end_fade = smoothstep(1.0, 0.78, ax);
-    let body = smoothstep(1.0, 0.18, ay) * (0.86 + 0.14 * flare) * end_fade;
-    let pell_d = (ay - 0.80) * 7.2;
-    let pellicle = exp(-pell_d * pell_d) * end_fade * 0.52;
-    let nerve = exp(-ay * ay * 20.0) * end_fade * 0.28;
+    let end_fade = smoothstep(1.0, 0.72, ax);
+    let sheath = smoothstep(1.0, 0.10, sy) * (0.78 + 0.22 * flare) * end_fade;
+    let body = smoothstep(1.0, 0.16, cy) * (0.86 + 0.14 * flare) * end_fade;
+    let pell_d = (cy - 0.82) * 5.8;
+    let pellicle = exp(-pell_d * pell_d) * end_fade * 0.36;
+    let nerve = exp(-cy * cy * 18.0) * end_fade * 0.24;
 
-    let white = vec3<f32>(0.95, 0.99, 1.00);
-    let raw_alpha = clamp(body * 0.54 + pellicle * 0.36, 0.0, 0.84);
+    let white = vec3<f32>(0.94, 0.99, 1.00);
+    let raw_alpha = clamp(sheath * 0.30 + body * 0.44 + pellicle * 0.28, 0.0, 0.86);
     let alpha = raw_alpha * min(in.alpha, 1.0);
     if (alpha < 0.004) {
         discard;
     }
     let boost = select(1.0, 1.18, in.alpha > 1.05);
-    let col = (in.color * (0.34 * body + 0.45 * pellicle)
-        + mix(in.color, white, 0.50) * (pellicle * 0.28 + nerve)) * boost;
+    let col = (in.color * (0.20 * sheath + 0.36 * body + 0.40 * pellicle)
+        + mix(in.color, white, 0.46) * (pellicle * 0.22 + nerve)) * boost;
     // Output premultiplied RGB proportional to coverage & highlight fade.
     return vec4<f32>(col * min(in.alpha, 1.0), alpha);
 }
@@ -741,20 +819,20 @@ fn cell_vs(inst: CellInput, @builtin(vertex_index) vi: u32) -> CellOut {
     // Smooth mitosis growth curve from ~0.58x to 1.0x.
     let birth_scale = mix(0.58, 1.0, smoothstep(0.0, 1.0, birth));
 
-    // Trim quad padding slightly to reduce overdraw while keeping tails/cones/reticles unclipped.
+    // Trim quad padding slightly to reduce overdraw while keeping tails/cones/newborn rings unclipped.
     var pad = 1.28;
     if (ctype > 1.5 && ctype < 2.5) {
-        pad = 2.75; // beating sinusoidal flagellum whip-tail
+        pad = 2.90; // beating sinusoidal flagellum whip-tail under elastic squash
     } else if (ctype > 2.5 && ctype < 3.5 && hi > 0.35) {
         pad = 3.85; // illuminated photoreceptor sight cone when inspected
     } else if (ctype > 3.5 && ctype < 4.5) {
-        pad = 1.80; // protruding curved jaw mandibles
+        pad = 1.92; // protruding articulated jaw mandibles under elastic squash
     } else if (hi > 0.75 || inst.ancestor_flag > 0.5) {
         pad = 2.35; // rotating optical reticle or Gen-0 ancestor halo
     } else if (hi > 0.35) {
         pad = 1.64; // clade member halo
     } else if (birth < 0.98) {
-        pad = 1.52; // newborn mitosis pellicle gleam
+        pad = 1.56; // newborn mitosis pellicle gleam (covers b_r + width across Core/Photo/Armor)
     }
 
     let r_world = inst.radius * uniforms.creature_scale * birth_scale * pad;
@@ -819,11 +897,12 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let hi_lum = select(1.0, 1.20, hi > 0.35);
     let lum = (0.72 + 0.38 * health) * hi_lum;
 
-    // Gentle senescence cue: slightly muted warm pigment in very old cells.
+    // Gentle senescence cue across ALL organ types: slightly muted warm pigment & soft vigour loss.
     let base_luma = dot(in.color, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let aged_col = mix(in.color, vec3<f32>(base_luma * 0.96, base_luma * 0.92, base_luma * 0.80), old * 0.22);
+    let aged_col = mix(in.color, vec3<f32>(base_luma * 0.95, base_luma * 0.91, base_luma * 0.78), old * 0.28);
     let col = aged_col;
     let white = vec3<f32>(0.96, 0.99, 1.00);
+    let lum_aged = lum * (1.0 - old * 0.08);
 
     // Subtle oblique DIC phase-contrast relief across the curved cell dome.
     let dic = dot(p, in.dic_dir) * smoothstep(1.08, 0.12, r);
@@ -833,18 +912,18 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     var alpha = 0.0;
 
     if (ctype < 0.5) {
-        // 0: CORE SOMA — translucent cytoplasm, drifting vacuoles/ER noise, pulsing nucleus
-        let body = smoothstep(1.04, 0.86, r);
-        let mem_w = mix(0.20, 0.27, old);
+        // 0: CORE SOMA — translucent cytoplasm, drifting vacuoles/ER noise, soft membrane & pulsing nucleus
+        let body = smoothstep(1.04, 0.85, r);
+        let mem_w = mix(0.22, 0.29, old);
         let membrane = smoothstep(mem_w, 0.0, abs(r - 0.91));
         let fresnel = pow(clamp(r, 0.0, 1.0), 2.4) * body;
         let pulse = 0.86 + 0.14 * sin(uniforms.time * 3.4 + phase_drive * 6.28318 + seed * 4.1);
         let nuc_off = vec2<f32>(cos(seed * 6.28318), sin(seed * 6.28318)) * 0.08;
         let nuc_r = length(p - nuc_off);
-        let nucleus = smoothstep(0.43 * pulse, 0.10, nuc_r);
+        let nucleus = smoothstep(0.46 * pulse, 0.08, nuc_r);
         let nucleolus = smoothstep(0.17, 0.03, nuc_r);
 
-        // Organic drifting endoplasmic reticulum noise + translucent vacuoles (no diagonal sine stripes).
+        // Organic drifting endoplasmic reticulum noise + translucent vacuoles.
         let er = fbm2(p * 3.3 + vec2<f32>(seed * 11.3 + uniforms.time * 0.22, seed * 7.1 - uniforms.time * 0.17));
         let v1_ang = seed * 6.28318 + uniforms.time * 0.18;
         let v2_ang = seed * 11.9 - uniforms.time * 0.14 + 2.2;
@@ -853,18 +932,15 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         let vac1 = smoothstep(0.23, 0.08, length(p - v1_c));
         let vac2 = smoothstep(0.18, 0.06, length(p - v2_c));
         let vacuoles = clamp(vac1 + vac2 * 0.85, 0.0, 1.0);
-        // Subtle senescence granules in very old cells.
-        let gran_n = fbm2(p * 8.5 + vec2<f32>(seed * 19.7, seed * 13.1));
-        let granules = old * smoothstep(0.68, 0.84, gran_n) * body * 0.32;
 
-        let inner = (col * (0.24 + 0.24 * er - 0.10 * vacuoles)
-            + mix(col, white, 0.45) * (vacuoles * 0.16 + granules * 0.38)
-            + mix(col, white, 0.55) * nucleus * 0.68
-            + white * nucleolus * 0.50) * dic_mod;
-        let dic_rim = max(0.0, dot(p / max(r, 0.001), in.dic_dir)) * 0.35;
-        let rim = mix(col, white, 0.44) * (membrane * (0.78 + dic_rim) + fresnel * 0.44);
-        rgb = (inner * body + rim) * lum;
-        alpha = clamp(body * 0.86 + membrane * 0.34, 0.0, 0.96);
+        let inner = (col * (0.28 + 0.26 * er - 0.08 * vacuoles)
+            + mix(col, white, 0.40) * vacuoles * 0.15
+            + mix(col, white, 0.48) * nucleus * 0.56
+            + white * nucleolus * 0.44) * dic_mod;
+        let dic_rim = max(0.0, dot(p / max(r, 0.001), in.dic_dir)) * 0.30;
+        let rim = mix(col, white, 0.36) * (membrane * (0.50 + dic_rim) + fresnel * 0.34);
+        rgb = (inner * body + rim) * lum_aged;
+        alpha = clamp(body * 0.87 + membrane * 0.28, 0.0, 0.96);
 
         // Newborn mitosis soft translucent pellicle glow
         if (birth < 0.98) {
@@ -899,21 +975,22 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
             alpha = max(alpha, halo * 0.80);
         }
     } else if (ctype < 1.5) {
-        // 1: CHLOROPLAST (Photo) — emerald translucent disc + varied thylakoid rings
+        // 1: CHLOROPLAST (Photo) — lush emerald translucent disc + subtle organic thylakoids
         let body = smoothstep(1.04, 0.84, r);
-        let mem_w = mix(0.18, 0.24, old);
+        let mem_w = mix(0.20, 0.26, old);
         let membrane = smoothstep(mem_w, 0.0, abs(r - 0.91));
         let ang = atan2(p.y, p.x) + seed * 6.28318;
         let lobe_count = floor(5.0 + fract(seed * 3.7) * 3.0);
         let petals = 0.5 + 0.5 * cos(ang * lobe_count);
-        let thylakoid = smoothstep(0.16, 0.0, abs(r - 0.50 - 0.08 * petals));
-        let core_spot = smoothstep(0.30, 0.06, r) * body;
+        let thylakoid = smoothstep(0.19, 0.0, abs(r - 0.50 - 0.08 * petals));
+        let core_spot = smoothstep(0.34, 0.05, r) * body;
+        let stroma = fbm2(p * 4.1 + vec2<f32>(seed * 6.3, -seed * 4.7));
         let emerald = srgb_to_linear(vec3<f32>(0.22, 1.00, 0.62));
 
-        rgb = (col * (0.32 + 0.24 * core_spot) * body * dic_mod
-            + mix(col, emerald, 0.48) * (thylakoid * 0.82 * body + membrane * (0.68 + 0.20 * dic_mod))
-            + white * core_spot * 0.28) * lum;
-        alpha = clamp(body * 0.84 + membrane * 0.32, 0.0, 0.95);
+        rgb = (col * (0.34 + 0.18 * stroma + 0.20 * core_spot) * body * dic_mod
+            + mix(col, emerald, 0.46) * (thylakoid * 0.46 * body + membrane * (0.44 + 0.18 * dic_mod))
+            + white * core_spot * 0.22) * lum_aged;
+        alpha = clamp(body * 0.86 + membrane * 0.26, 0.0, 0.95);
     } else if (ctype < 2.5) {
         // 2: FLAGELLUM — muscular basal bulb + live undulating sinusoidal whip-tail along +x
         let bulb = smoothstep(0.95, 0.72, r);
@@ -931,25 +1008,28 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
             * in_tail * (1.0 - tail_t * 0.4) * 0.40;
 
         let aqua = mix(col, srgb_to_linear(vec3<f32>(0.42, 0.94, 1.00)), 0.42);
-        rgb = (col * 0.40 * bulb * dic_mod
-            + mix(col, white, 0.45) * bulb_rim * 0.78
-            + mix(aqua, white, 0.40) * whip * 1.10
-            + aqua * fin_glow) * lum;
-        alpha = clamp(max(bulb * 0.84 + bulb_rim * 0.25, whip * 0.92 + fin_glow * 0.58), 0.0, 0.96);
+        rgb = (col * 0.42 * bulb * dic_mod
+            + mix(col, white, 0.38) * bulb_rim * 0.62
+            + mix(aqua, white, 0.38) * whip * 1.10
+            + aqua * fin_glow) * lum_aged;
+        alpha = clamp(max(bulb * 0.84 + bulb_rim * 0.22, whip * 0.92 + fin_glow * 0.58), 0.0, 0.96);
     } else if (ctype < 3.5) {
-        // 3: EYE (Photoreceptor) — warm golden eye-cup + dark pupil + specular cornea lens
+        // 3: EYE (Photoreceptor) — dark inner socket ring + golden iris + deep soulful pupil + cornea glint
         let body = smoothstep(1.02, 0.84, r);
         let rim = smoothstep(0.18, 0.0, abs(r - 0.90));
         let iris_scale = 0.92 + fract(seed * 7.3) * 0.16;
         let pupil_d = length(p - vec2<f32>(0.34, 0.0));
-        let iris = smoothstep(0.62 * iris_scale, 0.39 * iris_scale, pupil_d) * body;
-        let pupil = smoothstep(0.32 * iris_scale, 0.18 * iris_scale, pupil_d) * body;
-        let glint = smoothstep(0.16, 0.03, length(p - vec2<f32>(0.46, 0.16))) * body;
+        let socket = smoothstep(0.76 * iris_scale, 0.44 * iris_scale, pupil_d) * body;
+        let iris = smoothstep(0.60 * iris_scale, 0.38 * iris_scale, pupil_d) * body;
+        let pupil = smoothstep(0.32 * iris_scale, 0.17 * iris_scale, pupil_d) * body;
+        let socket_ring = smoothstep(0.13 * iris_scale, 0.0, abs(pupil_d - 0.58 * iris_scale)) * body;
+        let glint = smoothstep(0.15, 0.025, length(p - vec2<f32>(0.45, 0.15))) * body;
 
         let gold = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.86, 0.32)), 0.52);
-        var cell_rgb = (col * 0.36 * body * dic_mod + gold * (iris * 0.92 + rim * 0.82)) * (1.0 - pupil * 0.88)
-            + white * glint * 1.25;
-        var cell_a = clamp(body * 0.92 + rim * 0.25, 0.0, 0.98);
+        var cell_rgb = (col * 0.36 * body * dic_mod + gold * (iris * 0.90 + rim * 0.68))
+            * (1.0 - socket * 0.30 - socket_ring * 0.42);
+        cell_rgb = cell_rgb * (1.0 - pupil * 0.94) + white * glint * 1.28;
+        var cell_a = clamp(body * 0.92 + rim * 0.24, 0.0, 0.98);
 
         if (hi > 0.35 && raw_p.x > 0.35) {
             let cone_t = clamp((raw_p.x - 0.35) / 3.35, 0.0, 1.0);
@@ -960,37 +1040,47 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
             cell_a = max(cell_a, beam * 0.72);
         }
 
-        rgb = cell_rgb * lum;
+        rgb = cell_rgb * lum_aged;
         alpha = cell_a;
     } else if (ctype < 4.5) {
-        // 4: JAW (Predatory Mandible) — crimson curved twin-pincers along +x
+        // 4: JAW (Predatory Mandible) — solid dark chitin pincers with bevelled cutting edges
         let base_bulb = smoothstep(0.92, 0.72, r);
         let base_rim = smoothstep(0.18, 0.0, abs(r - 0.80));
+        let hinge_ao = smoothstep(0.55, 0.16, length(p - vec2<f32>(0.42, 0.0))) * base_bulb;
 
         let bite_clamp = clamp(phase_drive, 0.0, 1.0);
         let idle_snap = 0.06 * sin(uniforms.time * 6.5 + neural * 4.0 + seed * 6.28318);
         let clamp_close = bite_clamp * 0.42;
-        let px = p.x - 0.30;
+        let px = p.x - 0.28;
         let py = abs(p.y);
-        let t_jaw = clamp(px / 1.38, 0.0, 1.0);
+        let t_jaw = clamp(px / 1.40, 0.0, 1.0);
         let arch = max(0.06, (0.58 - idle_snap - clamp_close) * sin(t_jaw * 2.55) + 0.08 * (1.0 - t_jaw));
-        let fang_w = mix(0.24, 0.045, t_jaw);
-        let in_fang = step(0.0, px) * step(px, 1.42);
-        let fang = smoothstep(fang_w, fang_w * 0.22, abs(py - arch)) * in_fang;
+        let fang_w = mix(0.30, 0.055, t_jaw);
+        let in_fang = step(0.0, px) * step(px, 1.44);
+        let d_fang = abs(py - arch);
+        let fang_body = smoothstep(fang_w, fang_w * 0.62, d_fang) * in_fang;
+        let fang_core = smoothstep(fang_w * 0.72, fang_w * 0.15, d_fang) * in_fang;
+        // Sharp bright inner cutting edge (facing centerline py < arch) & outer rim glint.
+        let inner_blade = smoothstep(fang_w * 0.34, 0.0, abs((arch - py) - fang_w * 0.56)) * in_fang;
+        let outer_ridge = smoothstep(fang_w * 0.30, 0.0, abs((py - arch) - fang_w * 0.56)) * in_fang;
 
-        let crimson = mix(col, srgb_to_linear(vec3<f32>(1.00, 0.28, 0.32)), 0.56);
-        let tip_hot = mix(crimson, srgb_to_linear(vec3<f32>(1.00, 0.90, 0.74)), t_jaw * 0.70 + bite_clamp * 0.35);
-        rgb = (crimson * (0.46 + bite_clamp * 0.34) * base_bulb * dic_mod
-            + mix(crimson, white, 0.35) * base_rim * 0.78
-            + tip_hot * fang * (1.20 + bite_clamp * 0.52)) * lum;
-        alpha = clamp(max(base_bulb * 0.88 + base_rim * 0.22, fang * 0.96), 0.0, 0.98);
+        let crimson = mix(col, srgb_to_linear(vec3<f32>(0.96, 0.26, 0.30)), 0.56);
+        let dark_chitin = mix(crimson, srgb_to_linear(vec3<f32>(0.09, 0.022, 0.042)), 0.74);
+        let tip_hot = mix(crimson, srgb_to_linear(vec3<f32>(1.00, 0.90, 0.74)), t_jaw * 0.72 + bite_clamp * 0.34);
+        let mandible_rgb = mix(crimson * 0.72, dark_chitin, fang_core * 0.85) * fang_body
+            + tip_hot * (inner_blade * (1.15 + bite_clamp * 0.45) + outer_ridge * 0.42);
+        let base_rgb = crimson * (0.44 + bite_clamp * 0.30) * base_bulb * dic_mod * (1.0 - hinge_ao * 0.48)
+            + mix(crimson, white, 0.32) * base_rim * 0.64;
+
+        rgb = (base_rgb + mandible_rgb * (0.85 + 0.30 * bite_clamp)) * lum_aged;
+        alpha = clamp(max(base_bulb * 0.88 + base_rim * 0.20, fang_body * 0.98 + inner_blade * 0.35), 0.0, 0.98);
     } else {
-        // 5: ARMOR (Chitin Carapace) — cool slate-silver / teal iridescent hexagonal plate
+        // 5: ARMOR (Chitin Carapace) — cool slate-silver / teal iridescent hexagonal plate (toned-down inner ring)
         let q = abs(p);
         let hex_d = max(q.x * 0.866025 + q.y * 0.5, q.y) * 1.04;
         let plate = smoothstep(1.02, 0.86, hex_d);
         let bevel = smoothstep(0.18, 0.0, abs(hex_d - 0.86));
-        let inner_hex = smoothstep(0.10, 0.0, abs(hex_d - 0.48));
+        let inner_hex = smoothstep(0.12, 0.0, abs(hex_d - 0.48));
         let irid = 0.5 + 0.5 * sin(p.x * 5.0 - p.y * 4.0 + uniforms.time * 1.2 + seed * 6.28318);
         let slate_teal = mix(
             srgb_to_linear(vec3<f32>(0.30, 0.54, 0.60)),
@@ -999,9 +1089,19 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         );
         let shell_col = mix(col, slate_teal, 0.54);
 
-        rgb = (shell_col * (0.40 + 0.22 * irid) * plate * dic_mod
-            + mix(shell_col, white, 0.56) * (bevel * 0.92 + inner_hex * 0.42)) * lum;
-        alpha = clamp(plate * 0.92 + bevel * 0.25, 0.0, 0.98);
+        rgb = (shell_col * (0.42 + 0.22 * irid) * plate * dic_mod
+            + mix(shell_col, white, 0.50) * (bevel * 0.66 + inner_hex * 0.22)) * lum_aged;
+        alpha = clamp(plate * 0.92 + bevel * 0.22, 0.0, 0.98);
+    }
+
+    // Subtle senescence cues across ALL organ types: aged rim thickening + gentle lipofuscin speckling.
+    if (old > 0.01) {
+        let gran_n = fbm2(p * 8.2 + vec2<f32>(seed * 19.7, seed * 13.1));
+        let granules = old * smoothstep(0.66, 0.86, gran_n) * smoothstep(1.0, 0.20, r);
+        let aged_rim = old * smoothstep(0.70, 0.94, r) * smoothstep(1.10, 0.96, r);
+        let lipofuscin = srgb_to_linear(vec3<f32>(0.84, 0.72, 0.52));
+        rgb += lipofuscin * (granules * 0.16 + aged_rim * 0.12) * lum_aged;
+        alpha = max(alpha, aged_rim * 0.18);
     }
 
     // Newborn soft pellicle sheen across non-Core organs too.
@@ -1079,15 +1179,17 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
         let len = max(length(d), 4.0);
         let dir = d / len;
         let perp = vec2<f32>(-dir.y, dir.x);
-        let half_w = select(5.5 * (1.0 - life * 0.45), 7.8 * (1.0 - life * 0.28), kind > 5.5);
-        let wp = mid + dir * (q.x * (len * 0.58 + 3.0)) + perp * (q.y * half_w);
+        let c_scale = max(uniforms.creature_scale, 0.25);
+        let half_w = select(5.5 * (1.0 - life * 0.45), 7.8 * (1.0 - life * 0.28), kind > 5.5) * c_scale;
+        let wp = mid + dir * (q.x * (len * 0.58 + 3.0 * c_scale)) + perp * (q.y * half_w);
         out.pos = vec4<f32>(world_to_screen(wp, ascale), 0.0, 1.0);
         out.seed = fract(p0.x * 0.037 + p0.y * 0.071 + p1.x * 0.019);
     } else {
         let sc = world_to_screen(inst.pos_aux.xy, ascale);
+        let safe_life = max(life, 1e-5);
         let expand = select(
-            0.28 + 0.72 * pow(life, 0.55),
-            0.42 + 0.58 * pow(life, 0.45),
+            0.28 + 0.72 * pow(safe_life, 0.55),
+            0.42 + 0.58 * pow(safe_life, 0.45),
             kind < 0.5 || kind > 6.5,
         );
         let sr = (inst.pos_aux.z * expand) / uniforms.world_size * 2.0 * uniforms.camera_zoom;
@@ -1106,7 +1208,7 @@ fn effect_vs(inst: EffectInput, @builtin(vertex_index) vi: u32) -> EffectOut {
     out.life = life;
     out.kind = kind;
     out.fade = (1.0 - life) * (1.0 - life);
-    out.life_pow = pow(life, 0.60);
+    out.life_pow = pow(max(life, 1e-5), 0.60);
     out.base_col = hsv2rgb(inst.params.w, 0.80, 1.0);
     return out;
 }
@@ -1259,20 +1361,26 @@ fn effect_fs(in: EffectOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col * a * 1.05, clamp(a, 0.0, 0.94));
     }
 
-    // 3 = Speciation / structural breakthrough: soft irregular expanding membrane halo (no star/asterisk)
+    // 3 = Speciation / structural breakthrough: thin crisp iridescent refractive ripple (no muddy cloud)
     if (kind > 2.5) {
         let ang = atan2(p.y, p.x);
         let dir = vec2<f32>(cos(ang), sin(ang));
-        let warp = fbm2(dir * 2.1 + vec2<f32>(seed * 0.65, life * 1.2)) - 0.5;
-        let ring_r = 0.18 + 0.66 * in.life_pow + warp * 0.18;
-        let outer_d = (r - ring_r) * 7.2;
-        let inner_d = (r - ring_r * 0.68) * 5.2;
-        let outer_halo = exp(-outer_d * outer_d) * (0.68 + 0.32 * warp);
-        let inner_veil = exp(-inner_d * inner_d) * 0.34;
-        let core_bloom = exp(-r * r * 5.5) * (1.0 - life) * 0.42;
-        let col = mix(base_col, srgb_to_linear(vec3<f32>(1.0, 0.97, 0.88)), 0.42);
-        let a = (outer_halo * 0.76 + inner_veil + core_bloom) * fade;
-        return vec4<f32>(col * a * 1.08, clamp(a, 0.0, 0.90));
+        let warp = fbm2(dir * 2.2 + vec2<f32>(seed * 0.65, life * 1.1)) - 0.5;
+        let ring_r = 0.22 + 0.66 * in.life_pow + warp * 0.12;
+        let outer_d = (r - ring_r) * 16.5;
+        let inner_d = (r - ring_r * 0.78) * 19.0;
+        let outer_ripple = exp(-outer_d * outer_d) * (0.78 + 0.22 * warp);
+        let inner_ripple = exp(-inner_d * inner_d) * 0.36;
+        // Thin-film interference sheen cycling gently along angle and radius.
+        let irid_srgb = 0.55 + 0.45 * cos(6.2831853 * (ang * 0.15915494 + r * 0.75 - life * 0.55
+            + vec3<f32>(0.0, 0.33, 0.67)));
+        let irid_col = srgb_to_linear(clamp(irid_srgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+        let col = mix(base_col, irid_col, 0.52);
+        let a = (outer_ripple * 0.88 + inner_ripple) * fade;
+        if (a < 0.004) {
+            discard;
+        }
+        return vec4<f32>(col * a * 1.18, clamp(a, 0.0, 0.92));
     }
 
     // 1 = Nutrient dispersal plume | 2 = Ecological selection wave

@@ -15,7 +15,7 @@ mod sense_eval;
 
 use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
 use crate::genes::Genome;
-use crate::habitat::{diurnal_factor, Habitat};
+use crate::habitat::Habitat;
 use clades::{CladeRegistry, OrganismSample};
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
@@ -43,6 +43,16 @@ const ANCESTOR_SALT: u64 = 0xA4CE_5704_0000_0001;
 const MUTAGEN_DURATION_TICKS: f32 = 360.0;
 
 type PendingEffect = (f32, f32, f32, f32, u32, f32, f32, u32, u32);
+
+#[inline]
+pub(crate) fn next_non_zero_id(counter: &mut u32) -> u32 {
+    let id = *counter;
+    *counter = counter.wrapping_add(1);
+    if *counter == 0 {
+        *counter = 1;
+    }
+    id
+}
 
 /// Complete Evo-Devo + Neuroevolution simulation world.
 pub struct Simulation {
@@ -87,6 +97,7 @@ pub struct Simulation {
     repro_order_buf: Vec<usize>,
     newborns_buf: Vec<Organism>,
     new_effects_buf: Vec<PendingEffect>,
+    org_index_buf: Vec<(u32, usize)>,
 }
 
 impl Simulation {
@@ -230,6 +241,7 @@ impl Simulation {
             repro_order_buf: Vec::with_capacity(cap),
             newborns_buf: Vec::with_capacity(cap),
             new_effects_buf: Vec::with_capacity(64),
+            org_index_buf: Vec::with_capacity(cap),
         };
         sim.record_telemetry();
         sim
@@ -262,8 +274,18 @@ impl Simulation {
     /// Current live solar irradiance scale including Solar Dim shock and diurnal cycle.
     pub fn solar_scale(&self) -> f32 {
         let shock = if self.solar_dim_ticks > 0 { 0.22 } else { 1.0 };
-        let diurnal = diurnal_factor(self.step);
-        (self.config.sunlight * shock * diurnal).clamp(0.0, 3.0)
+        let diurnal = crate::habitat::diurnal_factor(self.step);
+        let sun = if self.config.sunlight.is_finite() {
+            self.config.sunlight
+        } else {
+            1.0
+        };
+        let raw = sun * shock * diurnal;
+        if raw.is_finite() {
+            raw.clamp(0.0, 3.0)
+        } else {
+            0.0
+        }
     }
 
     /// Normalized live solar level in `[0.0, 1.0]` (exported in `audio_features[24]`).
@@ -302,10 +324,15 @@ impl Simulation {
     pub fn update(&mut self) {
         self.step += 1;
         let flow_phase = self.step as f32 * 0.0085;
-        let diurnal = diurnal_factor(self.step);
         let solar_scale = self.solar_scale();
-        // Gentle inverse vent upwelling when diurnal sunlight dips sustains multi-guild coexistence.
-        let upwelling_mul = 1.0 + 0.25 * ((1.0 - diurnal) / 0.44).clamp(0.0, 1.0);
+        // Inverse vent upwelling driven by live sunlight ratio shifts energy to deep vents under Solar Dim / night.
+        let base_sun = if self.config.sunlight.is_finite() {
+            self.config.sunlight.max(0.1)
+        } else {
+            1.0
+        };
+        let sun_rel = (solar_scale / base_sun).clamp(0.0, 1.0);
+        let upwelling_mul = 1.0 + 0.75 * (1.0 - sun_rel);
         let half = self.habitat.world_size * 0.5;
         let wall_limit = half - 14.0;
 
@@ -337,6 +364,8 @@ impl Simulation {
                 x: o.x,
                 y: o.y,
                 mass: o.body.total_mass,
+                bounding_radius: o.body.bounding_radius,
+                photo_count: o.body.photo_count,
                 has_jaw: o.body.jaw_count > 0,
             });
         }
@@ -412,28 +441,61 @@ impl Simulation {
     }
 
     fn update_effects(&mut self) {
+        self.org_index_buf.clear();
+        for (idx, org) in self.organisms.iter().enumerate() {
+            self.org_index_buf.push((org.id, idx));
+        }
+        self.org_index_buf.sort_unstable_by_key(|&(id, _)| id);
+
+        let index_map = &self.org_index_buf;
+        let organisms = &self.organisms;
+        let lookup = |id: u32| -> Option<&Organism> {
+            let pos = index_map.binary_search_by_key(&id, |&(oid, _)| oid).ok()?;
+            organisms.get(index_map[pos].1)
+        };
+
         self.effects.retain_mut(|e| {
-            e.age += 1;
-            e.age < e.max_age
-        });
-        for e in &mut self.effects {
+            let is_tracked_link = (e.kind - 4.0).abs() < 0.01 || (e.kind - 6.0).abs() < 0.01;
+            let mut endpoint_dead = false;
             if e.src_org_id != 0 {
-                if let Some(org) = self.organisms.iter().find(|o| o.id == e.src_org_id) {
-                    if let Some(&(cx, cy, _, _)) = org.world_cells.get(e.src_cell as usize) {
-                        e.x = cx;
-                        e.y = cy;
+                if let Some(org) = lookup(e.src_org_id) {
+                    if org.energy > 0.0 && org.is_cell_alive(e.src_cell as usize) {
+                        if let Some(&(cx, cy, _, _)) = org.world_cells.get(e.src_cell as usize) {
+                            e.x = cx;
+                            e.y = cy;
+                        }
+                    } else {
+                        endpoint_dead = true;
                     }
+                } else {
+                    endpoint_dead = true;
                 }
             }
             if e.dst_org_id != 0 {
-                if let Some(org) = self.organisms.iter().find(|o| o.id == e.dst_org_id) {
-                    if let Some(&(cx, cy, _, _)) = org.world_cells.get(e.dst_cell as usize) {
-                        e.aux_x = cx;
-                        e.aux_y = cy;
+                if let Some(org) = lookup(e.dst_org_id) {
+                    if org.energy > 0.0 && org.is_cell_alive(e.dst_cell as usize) {
+                        if let Some(&(cx, cy, _, _)) = org.world_cells.get(e.dst_cell as usize) {
+                            e.aux_x = cx;
+                            e.aux_y = cy;
+                        }
+                    } else {
+                        endpoint_dead = true;
                     }
+                } else {
+                    endpoint_dead = true;
                 }
             }
-        }
+            if endpoint_dead && is_tracked_link {
+                return false;
+            }
+            if e.fresh {
+                e.fresh = false;
+                true
+            } else {
+                e.age = e.age.saturating_add(1);
+                e.age < e.max_age
+            }
+        });
     }
 
     fn record_telemetry(&mut self) {
@@ -444,6 +506,7 @@ impl Simulation {
                 clade_id: o.clade_id,
                 generation: o.generation,
                 genome: &o.genome,
+                body: &o.body,
                 cell_count: o.body.cells.len(),
                 photo_count: o.body.photo_count,
                 flagellum_count: o.body.flagellum_count,
@@ -498,6 +561,7 @@ impl Simulation {
             max_age: max_age.max(2),
             kind,
             hue,
+            fresh: true,
             src_org_id,
             src_cell,
             dst_org_id,

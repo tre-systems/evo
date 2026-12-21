@@ -13,6 +13,7 @@ const DEFAULT_SEED = 12345;
 const DEFAULT_VOLUME = 0.50;
 const DEFAULT_ZOOM = 1.56;
 const UI_IDLE_MS = 3000;
+const BURST_MAX_TICKS = 4000;
 
 const HABITATS = {
   tidal: {
@@ -53,22 +54,22 @@ const HABITATS = {
 };
 
 const PARAM_SLIDERS = [
-  { id: "param-sunlight", valId: "val-sunlight", key: "sunlight", param: SimParam.Sunlight, decimals: 2 },
-  { id: "param-nutrients", valId: "val-nutrients", key: "nutrients", param: SimParam.Nutrients, decimals: 2 },
-  { id: "param-mutation", valId: "val-mutation", key: "mutation", param: SimParam.MutationScale, decimals: 2 },
-  { id: "param-predation", valId: "val-predation", key: "predation", param: SimParam.Predation, decimals: 2 },
-  { id: "param-currents", valId: "val-currents", key: "currents", param: SimParam.CurrentStrength, decimals: 2 },
+  { id: "param-sunlight", valId: "val-sunlight", key: "sunlight", label: "Sunlight", param: SimParam.Sunlight, decimals: 2 },
+  { id: "param-nutrients", valId: "val-nutrients", key: "nutrients", label: "Nutrients", param: SimParam.Nutrients, decimals: 2 },
+  { id: "param-mutation", valId: "val-mutation", key: "mutation", label: "Mutation", param: SimParam.MutationScale, decimals: 2 },
+  { id: "param-predation", valId: "val-predation", key: "predation", label: "Jaw Power", param: SimParam.Predation, decimals: 2 },
+  { id: "param-currents", valId: "val-currents", key: "currents", label: "Currents", param: SimParam.CurrentStrength, decimals: 2 },
 ];
 
 const VISUAL_SLIDERS = [
-  { id: "glow", valId: "glow-value", key: "glow", decimals: 2 },
-  { id: "trails", valId: "trails-value", key: "trails", decimals: 2 },
-  { id: "creature-size", valId: "size-value", key: "size", decimals: 2 },
-  { id: "brightness", valId: "brightness-value", key: "brightness", decimals: 2 },
+  { id: "glow", valId: "glow-value", key: "glow", label: "Bioluminescence", decimals: 2 },
+  { id: "trails", valId: "trails-value", key: "trails", label: "Fluid Wakes", decimals: 2 },
+  { id: "creature-size", valId: "size-value", key: "size", label: "Magnification", decimals: 2 },
+  { id: "brightness", valId: "brightness-value", key: "brightness", label: "Exposure", decimals: 2 },
 ];
 
 const LENS_NAMES = ["Anatomy", "Lineage", "Neural", "Energy"];
-const SHOCK_LABELS = ["Solar dimming", "Dropped Gen-0 ancestors", "Mutagen pulse", "Nutrient tide"];
+const SHOCK_LABELS = ["Solar dimming", "Dropped Gen-0 ancestors", "Mutagen pulse", "Feed plume released"];
 const SIDE_BY_SIDE_MIN_WIDTH = 1360;
 const MOBILE_DRAWER_MAX_WIDTH = 740;
 const NON_UNLOCKING_KEYS = new Set([
@@ -86,6 +87,25 @@ const NON_UNLOCKING_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
 ]);
+
+function syncSliderVisual(el) {
+  if (!el) return;
+  const min = Number.parseFloat(el.min || "0");
+  const max = Number.parseFloat(el.max || "100");
+  const val = Number.parseFloat(el.value || String(min));
+  el.style.setProperty("--attr-min", String(min));
+  el.style.setProperty("--attr-max", String(max));
+  el.style.setProperty("--control-value", String(val));
+
+  const defRaw = el.dataset.default;
+  const wrap = el.closest(".slider-wrap");
+  const tick = wrap?.querySelector(".slider-tick");
+  if (tick && defRaw !== undefined) {
+    const defVal = Number.parseFloat(defRaw);
+    const pct = Math.max(0, Math.min(100, ((defVal - min) / Math.max(0.0001, max - min)) * 100));
+    tick.style.setProperty("--default-pct", `${pct.toFixed(2)}%`);
+  }
+}
 
 // Roving-tabindex keyboard fallback when native `focusgroup` is unavailable.
 function installToolbarKeyboardFallback(bar) {
@@ -134,9 +154,11 @@ class EvoApp {
     this.startTime = performance.now();
     this.lastAudioUpdate = 0;
     this.lastHudUpdate = 0;
+    this.lastShockUiUpdate = 0;
     this.renderLoopId = null;
 
     // Chunked hyper-lapse burst-evolve state (`+25 Gen`)
+    this.burstStartGen = 0;
     this.burstTargetGen = 0;
     this.burstTicksLeft = 0;
     this.burstActive = false;
@@ -251,6 +273,9 @@ class EvoApp {
       this.applyHabitatSettings(this.habitatKey);
       this.applyVisualParams();
       this.renderer.set_habitat_mode(this.habitatMode);
+      this.syncVents();
+      this.audio?.setHabitat?.(this.habitatMode);
+      this.syncSoundUi();
       this.armAudioAutostart();
       this.refreshHud(true);
       this.startRenderLoop();
@@ -281,6 +306,23 @@ class EvoApp {
         detail: message,
       });
     }
+  }
+
+  syncVents() {
+    if (!this.renderer || !this.simulation) return;
+    if (typeof this.renderer.set_vents === "function" && typeof this.simulation.get_vents === "function") {
+      try {
+        const vents = this.simulation.get_vents();
+        if (vents) this.renderer.set_vents(vents);
+      } catch {}
+    }
+  }
+
+  getAudioPan(wx) {
+    if (this.audio && typeof this.audio.worldToPan === "function") {
+      return this.audio.worldToPan(wx);
+    }
+    return Math.max(-1, Math.min(1, wx / (WORLD_SIZE * 0.5)));
   }
 
   // -------------------------------------------------------------------------
@@ -397,6 +439,73 @@ class EvoApp {
       this.canvas.height = h;
       if (this.renderer) this.renderer.resize(w, h);
     }
+    this.syncDockOverflow();
+  }
+
+  syncDockOverflow() {
+    const dock = document.getElementById("dock");
+    if (!dock) return;
+    const atEnd = dock.scrollLeft + dock.clientWidth >= dock.scrollWidth - 2;
+    dock.classList.toggle("is-overflowing", dock.scrollWidth > dock.clientWidth + 1 && !atEnd);
+  }
+
+  setupLabTabs() {
+    const tablist = document.querySelector(".lab-tabs");
+    if (!tablist) return;
+    const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+    const panels = [...document.querySelectorAll('#controls-body [role="tabpanel"]')];
+
+    const activate = (tab, { moveFocus = false } = {}) => {
+      const target = tab.dataset.tab;
+      for (const t of tabs) {
+        const sel = t === tab;
+        t.setAttribute("aria-selected", String(sel));
+        t.toggleAttribute("focusgroupstart", sel);
+        if (!("focusGroup" in HTMLElement.prototype)) {
+          t.tabIndex = sel ? 0 : -1;
+        }
+      }
+      for (const p of panels) {
+        const match = p.dataset.panel === target;
+        if (match) {
+          p.hidden = false;
+        } else {
+          p.hidden = "until-found";
+        }
+      }
+      if (moveFocus) tab.focus();
+    };
+
+    for (const t of tabs) {
+      t.addEventListener("click", () => activate(t));
+    }
+
+    for (const p of panels) {
+      p.addEventListener("beforematch", () => {
+        const matchTab = tabs.find((t) => t.dataset.tab === p.dataset.panel);
+        if (matchTab) activate(matchTab);
+      });
+    }
+
+    // Keyboard arrow navigation when native focusgroup isn't present (selection follows focus)
+    if (!("focusGroup" in HTMLElement.prototype)) {
+      tabs.forEach((t, i) => {
+        t.tabIndex = i === 0 ? 0 : -1;
+      });
+      tablist.addEventListener("keydown", (e) => {
+        const idx = tabs.indexOf(document.activeElement);
+        if (idx < 0) return;
+        let next = -1;
+        if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
+        else if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = tabs.length - 1;
+        if (next >= 0) {
+          e.preventDefault();
+          activate(tabs[next], { moveFocus: true });
+        }
+      });
+    }
   }
 
   setupEventListeners() {
@@ -415,13 +524,16 @@ class EvoApp {
       }
     });
 
+    this.setupLabTabs();
+
     const controls = document.getElementById("controls");
     const toggleBtn = document.getElementById("controls-toggle");
     const closeBtn = document.getElementById("controls-close");
     const isPanelOpen = () => controls && !controls.classList.contains("collapsed");
 
-    const setPanelOpen = (open) => {
+    const setPanelOpen = (open, { restoreFocus = false } = {}) => {
       if (!controls || !toggleBtn) return;
+      const wasInside = controls.contains(document.activeElement);
       controls.classList.toggle("collapsed", !open);
       toggleBtn.setAttribute("aria-expanded", String(open));
       if (open) {
@@ -429,29 +541,38 @@ class EvoApp {
         if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH && this.hud?.isInspectorOpen()) {
           this.clearInspection({ restoreFocus: false });
         }
+        if (this.simulation) {
+          this.hud?.updateShockButtons?.(this.simulation.get_shock_state());
+        }
         this.revealUi();
       } else {
         this.pointerOverChrome = false;
+        if (restoreFocus && wasInside) {
+          toggleBtn.focus({ preventScroll: true });
+        }
         this.scheduleUiHide();
       }
     };
     this.setPanelOpen = setPanelOpen;
 
     toggleBtn?.addEventListener("click", () => setPanelOpen(!isPanelOpen()));
-    closeBtn?.addEventListener("click", () => setPanelOpen(false));
+    closeBtn?.addEventListener("click", () => setPanelOpen(false, { restoreFocus: true }));
 
     // Blur dock buttons after mouse clicks so focus doesn't permanently pin the dock open,
     // while keeping keyboard focus (:focus-visible, e.detail === 0) intact.
-    document.getElementById("dock")?.addEventListener("click", (e) => {
+    const dockEl = document.getElementById("dock");
+    dockEl?.addEventListener("click", (e) => {
       const btn = e.target instanceof Element ? e.target.closest("button") : null;
       if (btn && e.detail > 0) btn.blur();
     });
+    dockEl?.addEventListener("scroll", () => this.syncDockOverflow(), { passive: true });
+    this.syncDockOverflow();
 
     // Close Lab drawer when clicking outside it (except on the toggle button itself)
     document.addEventListener("pointerdown", (e) => {
       if (!isPanelOpen()) return;
       if (controls.contains(e.target) || toggleBtn.contains(e.target)) return;
-      setPanelOpen(false);
+      setPanelOpen(false, { restoreFocus: false });
     });
 
     // Warp toolbar & `+25 Gen` hyper-lapse burst
@@ -473,6 +594,9 @@ class EvoApp {
     });
 
     document.getElementById("dock-sound-btn")?.addEventListener("click", () => {
+      this.toggleSound();
+    });
+    document.getElementById("lab-sound-btn")?.addEventListener("click", () => {
       this.toggleSound();
     });
 
@@ -501,9 +625,11 @@ class EvoApp {
     });
 
     const colorBtn = document.getElementById("color-mode");
+    const colorBadge = document.getElementById("color-mode-badge");
     colorBtn?.addEventListener("click", () => {
       this.colorMode = (this.colorMode + 1) % LENS_NAMES.length;
-      colorBtn.textContent = "Lens: " + LENS_NAMES[this.colorMode];
+      if (colorBadge) colorBadge.textContent = LENS_NAMES[this.colorMode];
+      else colorBtn.textContent = "Lens: " + LENS_NAMES[this.colorMode];
       this.renderer?.set_color_mode(this.colorMode);
     });
 
@@ -513,6 +639,7 @@ class EvoApp {
         if (!this.simulation) return;
         this.simulation.trigger_shock(kind);
         this.audio?.shockCue(kind);
+        this.hud?.updateShockButtons?.(this.simulation.get_shock_state());
         this.showToast(SHOCK_LABELS[kind] || "Selection event");
         this.refreshHud(true);
       });
@@ -524,32 +651,67 @@ class EvoApp {
 
     const volSlider = document.getElementById("volume-slider");
     const volVal = document.getElementById("volume-value");
-    volSlider?.addEventListener("input", (e) => {
-      const v = Number.parseInt(e.target.value, 10) / 100;
-      if (volVal) volVal.textContent = `${Math.round(v * 100)}%`;
-      this.setVolume(v);
-    });
-
-    // Physics sliders
-    for (const s of PARAM_SLIDERS) {
-      const el = document.getElementById(s.id);
-      const label = document.getElementById(s.valId);
-      el?.addEventListener("input", (e) => {
-        const val = Number.parseFloat(e.target.value);
-        if (label) label.textContent = val.toFixed(s.decimals);
-        this.simulation?.update_param(s.param, val);
+    if (volSlider) {
+      syncSliderVisual(volSlider);
+      volSlider.addEventListener("input", (e) => {
+        const v = Number.parseInt(e.target.value, 10) / 100;
+        if (volVal) volVal.textContent = `${Math.round(v * 100)}%`;
+        syncSliderVisual(volSlider);
+        this.setVolume(v);
+      });
+      volSlider.addEventListener("dblclick", () => {
+        const def = Number.parseInt(volSlider.dataset.default || "50", 10);
+        volSlider.value = String(def);
+        if (volVal) volVal.textContent = `${def}%`;
+        syncSliderVisual(volSlider);
+        this.setVolume(def / 100);
+        this.showToast(`Volume reset to ${def}%`);
       });
     }
 
-    // Visual optics sliders
+    // Physics sliders with visual fill sync + double-click reset to habitat default
+    for (const s of PARAM_SLIDERS) {
+      const el = document.getElementById(s.id);
+      const label = document.getElementById(s.valId);
+      if (!el) continue;
+      syncSliderVisual(el);
+      el.addEventListener("input", (e) => {
+        const val = Number.parseFloat(e.target.value);
+        if (label) label.textContent = val.toFixed(s.decimals);
+        syncSliderVisual(el);
+        this.simulation?.update_param(s.param, val);
+      });
+      el.addEventListener("dblclick", () => {
+        const def = Number.parseFloat(el.dataset.default ?? el.value);
+        el.value = String(def);
+        if (label) label.textContent = def.toFixed(s.decimals);
+        syncSliderVisual(el);
+        this.simulation?.update_param(s.param, def);
+        this.showToast(`${s.label} reset to ${def.toFixed(s.decimals)}`);
+      });
+    }
+
+    // Visual optics sliders with visual fill sync + double-click reset to habitat default
     for (const s of VISUAL_SLIDERS) {
       const el = document.getElementById(s.id);
       const label = document.getElementById(s.valId);
-      el?.addEventListener("input", (e) => {
+      if (!el) continue;
+      syncSliderVisual(el);
+      el.addEventListener("input", (e) => {
         const val = Number.parseFloat(e.target.value);
         if (label) label.textContent = val.toFixed(s.decimals);
+        syncSliderVisual(el);
         this.visual[s.key] = val;
         this.applyVisualParams();
+      });
+      el.addEventListener("dblclick", () => {
+        const def = Number.parseFloat(el.dataset.default ?? el.value);
+        el.value = String(def);
+        if (label) label.textContent = def.toFixed(s.decimals);
+        syncSliderVisual(el);
+        this.visual[s.key] = def;
+        this.applyVisualParams();
+        this.showToast(`${s.label} reset to ${def.toFixed(s.decimals)}`);
       });
     }
 
@@ -560,9 +722,22 @@ class EvoApp {
 
     // Keyboard shortcuts
     window.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
-      if (e.key === "h" || e.key === "H") {
-        setPanelOpen(!isPanelOpen());
+
+      const inOpenDrawer = Boolean(
+        e.target instanceof Element &&
+          e.target.closest("#controls, #fossil-drawer, #inspector-card, #shortcuts-popover")
+      );
+
+      if (e.key === "h" || e.key === "H" || e.key === "l" || e.key === "L") {
+        setPanelOpen(!isPanelOpen(), { restoreFocus: true });
+      } else if (e.key === "?") {
+        const popover = document.getElementById("shortcuts-popover");
+        if (popover && typeof popover.togglePopover === "function") {
+          e.preventDefault();
+          popover.togglePopover();
+        }
       } else if (e.key === "e" || e.key === "E") {
         this.hud.toggleFossils();
         this.revealUi();
@@ -574,7 +749,7 @@ class EvoApp {
         this.setWarp(1);
       } else if (e.key === "4") {
         this.setWarp(4);
-      } else if (e.code === "Space" || e.key === " ") {
+      } else if ((e.code === "Space" || e.key === " ") && !inOpenDrawer) {
         e.preventDefault();
         this.togglePause();
       } else if (e.key === "a" || e.key === "A") {
@@ -588,16 +763,16 @@ class EvoApp {
         this.showToast("Restarted habitat");
       } else if (e.key === "m" || e.key === "M") {
         this.toggleSound();
-      } else if (e.key === "ArrowUp") {
+      } else if (e.key === "ArrowUp" && !inOpenDrawer) {
         e.preventDefault();
         this.setVolume(this.volume + 0.05);
-      } else if (e.key === "ArrowDown") {
+      } else if (e.key === "ArrowDown" && !inOpenDrawer) {
         e.preventDefault();
         this.setVolume(this.volume - 0.05);
       } else if (e.key === "Escape") {
         const popover = document.getElementById("shortcuts-popover");
         if (popover && popover.matches(":popover-open")) return;
-        if (isPanelOpen()) setPanelOpen(false);
+        if (isPanelOpen()) setPanelOpen(false, { restoreFocus: true });
         else if (this.hud.isFossilsOpen()) this.hud.setFossilsOpen(false);
         else this.clearInspection();
       }
@@ -669,7 +844,7 @@ class EvoApp {
         dismissedPanel = isPanelOpen();
         wokeFromIdle = e.pointerType === "touch" && this.touchWokeFromIdle;
         this.touchWokeFromIdle = false;
-        if (dismissedPanel) setPanelOpen(false);
+        if (dismissedPanel) setPanelOpen(false, { restoreFocus: false });
         if (dismissedPanel || wokeFromIdle) suppressDblClickUntil = Date.now() + 450;
       } else if (pointers.size === 2) {
         multiTouch = true;
@@ -693,7 +868,6 @@ class EvoApp {
         const p = getPinch();
         this.setAutoCamera(false, true);
         this.setFollowInspected(false);
-        // Zoom anchored at the pinch midpoint so the world point stays under the fingers
         const worldBefore = this.screenToWorld(pinchMidX, pinchMidY);
         const factor = p.dist / Math.max(pinchDist, 1);
         const newZoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
@@ -733,7 +907,7 @@ class EvoApp {
       }
 
       const { worldX, worldY } = this.screenToWorld(e.clientX, e.clientY);
-      const pan = Math.max(-1, Math.min(1, worldX / (WORLD_SIZE * 0.5)));
+      const pan = this.getAudioPan(worldX);
 
       if (e.shiftKey) {
         cancelPendingFeed();
@@ -744,21 +918,23 @@ class EvoApp {
         return;
       }
 
-      // Click directly on a live organism → open Microscope Specimen Inspector!
-      const pickRadius = Math.max(18, 34 / Math.max(this.camera.zoom, 0.6));
+      // Generous touch tap-to-inspect hit radius on coarse pointers / phones
+      const isCoarse =
+        e.pointerType === "touch" || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+      const pickRadius = Math.max(
+        isCoarse ? 30 : 18,
+        (isCoarse ? 52 : 34) / Math.max(this.camera.zoom, 0.6)
+      );
       if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
         cancelPendingFeed();
         suppressDblClickUntil = Date.now() + 450;
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
-        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false);
+        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false, { restoreFocus: false });
         this.refreshHud(true);
         this.revealUi();
         return;
       }
 
-      // If an inspector was open and user clicks empty water, clear selection gently;
-      // otherwise drop organic nutrient droplets into the water (deferred on mouse so
-      // a double-click bloom doesn't double-feed first).
       if (this.hud.isInspectorOpen()) {
         cancelPendingFeed();
         this.clearInspection({ restoreFocus: false });
@@ -771,7 +947,7 @@ class EvoApp {
           this.pendingFeedTimer = null;
           if (!this.simulation) return;
           this.simulation.drop_food(worldX, worldY);
-          this.audio?.feedChime(pan);
+          this.audio?.feedChime(this.getAudioPan(worldX));
         }, 220);
       }
     };
@@ -782,9 +958,8 @@ class EvoApp {
       cancelPendingFeed();
       if (e.button !== 0 || !this.simulation || Date.now() < suppressDblClickUntil) return;
       const { worldX, worldY } = this.screenToWorld(e.clientX, e.clientY);
-      const pan = Math.max(-1, Math.min(1, worldX / (WORLD_SIZE * 0.5)));
       this.simulation.bloom_at(worldX, worldY, 8);
-      this.audio?.bloomChime(pan);
+      this.audio?.bloomChime(this.getAudioPan(worldX));
       this.showToast("Seeded protocell cluster");
       this.refreshHud(true);
     });
@@ -797,11 +972,13 @@ class EvoApp {
     if (!this.simulation || this.burstActive) return;
     if (this.paused) this.togglePause();
     const cur = this.simulation.get_max_generation();
+    this.burstStartGen = cur;
     this.burstTargetGen = cur + deltaGen;
-    this.burstTicksLeft = 3600;
+    this.burstTicksLeft = BURST_MAX_TICKS;
     this.burstActive = true;
     const btn = document.getElementById("burst-evolve-btn");
     if (btn) {
+      btn.disabled = true;
       btn.classList.add("busy");
       btn.textContent = "Evolving…";
     }
@@ -811,14 +988,21 @@ class EvoApp {
 
   finishBurstEvolve() {
     this.burstActive = false;
+    const capped = this.burstTicksLeft <= 0 && this.simulation && this.simulation.get_max_generation() < this.burstTargetGen;
     this.burstTicksLeft = 0;
     const btn = document.getElementById("burst-evolve-btn");
     if (btn) {
+      btn.disabled = false;
       btn.classList.remove("busy");
       btn.textContent = "+25 Gen";
     }
     const gen = this.simulation ? this.simulation.get_max_generation() : 0;
-    this.showToast(`Reached Gen ${gen}`);
+    if (capped) {
+      const gained = Math.max(0, gen - this.burstStartGen);
+      this.showToast(`Reached Gen ${gen} (+${gained}, step cap reached)`);
+    } else {
+      this.showToast(`Reached Gen ${gen}`);
+    }
     this.refreshHud(true);
     this.scheduleUiHide();
   }
@@ -867,6 +1051,7 @@ class EvoApp {
     this.burstTargetGen = 0;
     const burstBtn = document.getElementById("burst-evolve-btn");
     if (burstBtn) {
+      burstBtn.disabled = false;
       burstBtn.classList.remove("busy");
       burstBtn.textContent = "+25 Gen";
     }
@@ -879,6 +1064,8 @@ class EvoApp {
     this.createSimulation();
     this.applyHabitatSettings(this.habitatKey);
     this.renderer?.set_habitat_mode(this.habitatMode);
+    this.syncVents();
+    this.audio?.setHabitat?.(this.habitatMode);
     this.renderer?.reset_trails();
     this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
     this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
@@ -891,7 +1078,12 @@ class EvoApp {
       const val = spec.params[s.key] ?? 1.0;
       const el = document.getElementById(s.id);
       const label = document.getElementById(s.valId);
-      if (el) el.value = String(val);
+      if (el) {
+        el.dataset.default = String(val);
+        el.value = String(val);
+        el.title = `Double-click to reset to ${val.toFixed(s.decimals)}`;
+        syncSliderVisual(el);
+      }
       if (label) label.textContent = val.toFixed(s.decimals);
       this.simulation?.update_param(s.param, val);
     }
@@ -901,7 +1093,12 @@ class EvoApp {
         const el = document.getElementById(s.id);
         const label = document.getElementById(s.valId);
         const val = this.visual[s.key];
-        if (el) el.value = String(val);
+        if (el) {
+          el.dataset.default = String(val);
+          el.value = String(val);
+          el.title = `Double-click to reset to ${val.toFixed(s.decimals)}`;
+          syncSliderVisual(el);
+        }
         if (label) label.textContent = val.toFixed(s.decimals);
       }
       this.applyVisualParams();
@@ -920,10 +1117,12 @@ class EvoApp {
   togglePause() {
     this.paused = !this.paused;
     const btn = document.getElementById("pause");
+    const label = document.getElementById("pause-label");
     if (btn) {
       btn.setAttribute("aria-pressed", String(this.paused));
       btn.classList.toggle("active", this.paused);
     }
+    if (label) label.textContent = this.paused ? "Resume" : "Pause";
     this.showToast(this.paused ? "Paused" : "Resumed");
   }
 
@@ -1006,6 +1205,23 @@ class EvoApp {
   // Audio Unlock & Controls (starts honestly muted; no 6s IR instantiated
   // until the user explicitly enables sound)
   // -------------------------------------------------------------------------
+  syncSoundUi() {
+    const dockBtn = document.getElementById("dock-sound-btn");
+    const labBtn = document.getElementById("lab-sound-btn");
+    const volRow = document.getElementById("volume-row");
+
+    dockBtn?.setAttribute("aria-pressed", String(this.soundOn));
+    dockBtn?.setAttribute(
+      "title",
+      this.soundOn ? "Mute generative sound (M)" : "Enable generative sound (M)"
+    );
+    if (labBtn) {
+      labBtn.setAttribute("aria-pressed", String(this.soundOn));
+      labBtn.textContent = this.soundOn ? "On · Mute" : "Muted · Enable";
+    }
+    volRow?.classList.toggle("is-muted", !this.soundOn);
+  }
+
   armAudioAutostart() {
     if (this.audioUnlockCleanup) return;
     const retryResume = async (e) => {
@@ -1028,7 +1244,6 @@ class EvoApp {
   }
 
   async toggleSound() {
-    const btn = document.getElementById("dock-sound-btn");
     const wantOn = !this.soundOn;
     if (!wantOn) {
       this.soundOn = false;
@@ -1038,7 +1253,7 @@ class EvoApp {
           await this.audio.setEnabled(false);
         } catch {}
       }
-      btn?.setAttribute("aria-pressed", "false");
+      this.syncSoundUi();
       this.showToast("Sound muted");
       return;
     }
@@ -1047,22 +1262,28 @@ class EvoApp {
       if (!this.audio) {
         this.audio = new AudioEngine();
         this.audio.setVolume(this.volume);
+        this.audio.setHabitat?.(this.habitatMode);
         this.audioStarted = true;
       }
+      // Flush accumulated simulation cues silently once before enabling sound
+      // so unmuting never dumps a stale multi-cue burst fanfare!
+      try {
+        this.simulation?.audio_features?.();
+      } catch {}
       await this.audio.setEnabled(true);
       if (this.audio.ctx && this.audio.ctx.state !== "running") {
         this.soundOn = false;
-        btn?.setAttribute("aria-pressed", "false");
+        this.syncSoundUi();
         this.showToast("Sound blocked by browser — tap again");
         return;
       }
       this.soundOn = true;
-      btn?.setAttribute("aria-pressed", "true");
+      this.syncSoundUi();
       this.audioUnlockCleanup?.();
       this.showToast("Sound on");
     } catch {
       this.soundOn = false;
-      btn?.setAttribute("aria-pressed", "false");
+      this.syncSoundUi();
       this.showToast("Audio unavailable");
     }
   }
@@ -1071,7 +1292,10 @@ class EvoApp {
     this.volume = Math.min(Math.max(level, 0), 1);
     const slider = document.getElementById("volume-slider");
     const val = document.getElementById("volume-value");
-    if (slider) slider.value = String(Math.round(this.volume * 100));
+    if (slider) {
+      slider.value = String(Math.round(this.volume * 100));
+      syncSliderVisual(slider);
+    }
     if (val) val.textContent = `${Math.round(this.volume * 100)}%`;
     this.audio?.setVolume(this.volume);
   }
@@ -1106,6 +1330,7 @@ class EvoApp {
       this.camera.y,
       elapsed
     );
+    return shocks;
   }
 
   startRenderLoop() {
@@ -1116,12 +1341,27 @@ class EvoApp {
       if (!this.simulation || !this.renderer) return;
 
       try {
+        if (this.renderer.is_device_lost?.()) {
+          this.fatalError = true;
+          if (this.renderLoopId !== null) {
+            cancelAnimationFrame(this.renderLoopId);
+            this.renderLoopId = null;
+          }
+          this.audio?.setSuspended?.(true);
+          this.showUnsupportedNotice({
+            title: "Graphics context lost",
+            body: "WebGPU reported that the graphics device was lost — often after a GPU reset, driver update, or sleep cycle.",
+            hint: "Reload the page to restore the live microscopy tank.",
+          });
+          return;
+        }
+
         const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
         this.lastFrameTime = now;
 
         if (!this.paused) {
           if (this.burstActive) {
-            // Hyper-lapse burst: 90 ticks per frame (~0.5 s for +25 generations!)
+            // Chunked hyper-lapse burst: 90 ticks/frame up to 4000-tick safety cap
             const chunk = Math.min(90, this.burstTicksLeft);
             this.simulation.step_many(chunk);
             this.burstTicksLeft -= chunk;
@@ -1146,7 +1386,13 @@ class EvoApp {
         this.updateCamera(now);
 
         const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
-        this.renderCurrentFrame(now, interp);
+        const shocks = this.renderCurrentFrame(now, interp);
+
+        const controls = document.getElementById("controls");
+        if (controls && !controls.classList.contains("collapsed") && now - this.lastShockUiUpdate >= 140) {
+          this.lastShockUiUpdate = now;
+          this.hud?.updateShockButtons?.(shocks);
+        }
 
         if (now - this.lastHudUpdate >= (this.hud.isInspectorOpen() || this.burstActive ? 90 : 280)) {
           this.lastHudUpdate = now;
@@ -1155,12 +1401,13 @@ class EvoApp {
 
         if (this.audio && this.soundOn && now - this.lastAudioUpdate >= 160) {
           this.lastAudioUpdate = now;
+          const halfWorld = WORLD_SIZE * 0.5;
           this.audio.update(this.simulation.audio_features(), {
             zoom: this.camera.zoom,
             paused: this.paused,
-            rateScale: this.burstActive ? 3.0 : this.warp,
-            cameraX: this.camera.x,
-            halfWorld: WORLD_SIZE * 0.5,
+            rateScale: this.burstActive ? 6.0 : this.warp,
+            cameraX: -this.camera.x * halfWorld,
+            halfWorld,
           });
         }
       } catch (error) {
@@ -1216,10 +1463,7 @@ class EvoApp {
             ? Math.min(1, outs.reduce((acc, v) => acc + Math.abs(v || 0), 0) / outs.length)
             : 0.25;
         const pos = this.simulation.get_selected_position();
-        const pan =
-          pos && pos.length === 2
-            ? Math.max(-1, Math.min(1, pos[0] / (WORLD_SIZE * 0.5)))
-            : 0;
+        const pan = pos && pos.length === 2 ? this.getAudioPan(pos[0]) : 0;
         this.audio.setInspectedPulse?.(true, {
           activity,
           pan,

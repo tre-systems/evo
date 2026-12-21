@@ -3,18 +3,33 @@
 
 use crate::config::HabitatMode;
 use crate::genes::Genome;
-use crate::simulation::organism::Organism;
+use crate::simulation::organism::{Organism, PendingChild};
 use crate::simulation::rng::{mix_seed, FastRng, BLOOM_SALT, CULL_SALT, OFFSPRING_SALT};
-use crate::simulation::{Simulation, ANCESTOR_SALT};
+use crate::simulation::{next_non_zero_id, Simulation, ANCESTOR_SALT};
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use std::f32::consts::{PI, TAU};
 
-const MIN_PARENT_POST_MITOSIS_ENERGY: f32 = 14.0;
-const MIN_CHILD_ENERGY: f32 = 10.0;
+const MIN_PARENT_RESERVE_FLOOR: f32 = 14.0;
+const MIN_CHILD_RESERVE_FLOOR: f32 = 10.0;
+const PARENT_RESERVE_TICKS: f32 = 55.0;
+const CHILD_RESERVE_TICKS: f32 = 45.0;
+const MAX_GESTATION_TICKS: u16 = 140;
+
+#[inline]
+pub(super) fn post_mitosis_reserve(
+    base_upkeep: f32,
+    max_energy: f32,
+    ticks: f32,
+    floor: f32,
+) -> f32 {
+    let cap = (max_energy * 0.45).max(1.0);
+    let min_r = floor.min(cap);
+    (base_upkeep * ticks).clamp(min_r, cap)
+}
 
 impl Simulation {
-    /// Step 6: Deterministic shuffled mitosis with strict energy conservation.
+    /// Step 6: Deterministic shuffled mitosis with gestation deferral and strict energy conservation.
     pub(crate) fn run_reproduction(&mut self, half: f32, wall_limit: f32, tick_rng: &mut FastRng) {
         let room_total = self
             .config
@@ -27,10 +42,24 @@ impl Simulation {
         // Collect eligible indices and deterministically shuffle them so carrying-capacity
         // slots are never biased toward lower vector indices.
         self.repro_order_buf.clear();
-        for (idx, org) in self.organisms.iter().enumerate() {
+        for (idx, org) in self.organisms.iter_mut().enumerate() {
+            if org.energy < org.body.max_energy * 0.35 {
+                org.pending_child = None;
+            }
+            let p_res = post_mitosis_reserve(
+                org.body.base_upkeep,
+                org.body.max_energy,
+                PARENT_RESERVE_TICKS,
+                MIN_PARENT_RESERVE_FLOOR,
+            );
+            let c_res = post_mitosis_reserve(
+                org.body.base_upkeep,
+                org.body.max_energy,
+                CHILD_RESERVE_TICKS,
+                MIN_CHILD_RESERVE_FLOOR,
+            );
             if org.repro_cooldown == 0
-                && org.energy
-                    >= org.body.repro_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY
+                && org.energy >= org.body.repro_cost + p_res + c_res
                 && org.energy >= org.body.max_energy * 0.56
             {
                 self.repro_order_buf.push(idx);
@@ -55,27 +84,76 @@ impl Simulation {
                 self.step as u64,
             ));
 
-            let (mut child_genome, mut structural) = org.genome.mutate(&mut orng, mut_scale);
-            let mut child_body = child_genome.body.express();
+            let (mut child_genome, mut child_body, mut structural, waited_ticks) =
+                if let Some(pending) = org.pending_child.take() {
+                    (
+                        pending.genome,
+                        pending.body,
+                        pending.structural,
+                        pending.ticks.saturating_add(1),
+                    )
+                } else {
+                    let (cg, st) = org.genome.mutate(&mut orng, mut_scale);
+                    let cb = cg.body.express();
+                    (cg, cb, st, 0)
+                };
+
+            let mut parent_reserve = post_mitosis_reserve(
+                org.body.base_upkeep,
+                org.body.max_energy,
+                PARENT_RESERVE_TICKS,
+                MIN_PARENT_RESERVE_FLOOR,
+            );
+            let mut child_reserve = post_mitosis_reserve(
+                child_body.base_upkeep,
+                child_body.max_energy,
+                CHILD_RESERVE_TICKS,
+                MIN_CHILD_RESERVE_FLOOR,
+            );
+            let required = child_body.repro_cost + parent_reserve + child_reserve;
 
             // Strict conservation: parent must pay daughter's actual `build_cost` surplus
-            // plus both cells' reserves. If a growth mutation exceeds budget, abort the
-            // oversized morphology mutation and divide as a faithful body-plan copy.
-            if org.energy
-                < child_body.repro_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY
-            {
+            // plus upkeep-scaled reserves for both cells. Defer upward growth mutations so
+            // parents can accumulate a gestation reserve instead of silently ratcheting down;
+            // revert only after long delay or when already near `max_energy`.
+            if org.energy < required {
+                let near_full = org.energy >= org.body.max_energy * 0.90;
+                if !near_full && waited_ticks < MAX_GESTATION_TICKS {
+                    org.pending_child = Some(Box::new(PendingChild {
+                        genome: child_genome,
+                        body: child_body,
+                        structural,
+                        ticks: waited_ticks,
+                    }));
+                    continue;
+                }
                 child_genome.body = org.genome.body.clone();
                 child_body = org.body.clone();
                 structural = false;
+                parent_reserve = post_mitosis_reserve(
+                    org.body.base_upkeep,
+                    org.body.max_energy,
+                    PARENT_RESERVE_TICKS,
+                    MIN_PARENT_RESERVE_FLOOR,
+                );
+                child_reserve = post_mitosis_reserve(
+                    child_body.base_upkeep,
+                    child_body.max_energy,
+                    CHILD_RESERVE_TICKS,
+                    MIN_CHILD_RESERVE_FLOOR,
+                );
             }
             let build_cost = child_body.repro_cost;
-            if org.energy < build_cost + MIN_PARENT_POST_MITOSIS_ENERGY + MIN_CHILD_ENERGY {
+            if org.energy < build_cost + parent_reserve + child_reserve {
                 continue;
             }
 
             let surplus = org.energy - build_cost;
             let share = org.genome.offspring_share.clamp(0.32, 0.64);
-            let child_energy = (surplus * share).min(child_body.max_energy);
+            let max_child_from_surplus = (surplus - parent_reserve).max(child_reserve);
+            let child_energy = (surplus * share)
+                .clamp(child_reserve, max_child_from_surplus)
+                .min(child_body.max_energy);
             let parent_after = surplus - child_energy;
             // Exact conservation: `parent_after + child_energy + build_cost == org.energy`.
             org.energy = parent_after;
@@ -86,6 +164,7 @@ impl Simulation {
             let (child_clade, speciated) = self.clades.maybe_branch(
                 org.clade_id,
                 &mut child_genome,
+                &child_body,
                 structural,
                 self.step,
                 child_gen,
@@ -107,8 +186,7 @@ impl Simulation {
                 (cx, cy)
             };
 
-            let child_id = self.next_org_id;
-            self.next_org_id += 1;
+            let child_id = next_non_zero_id(&mut self.next_org_id);
             let parent_id = org.id;
             let px = org.x;
             let py = org.y;
@@ -268,8 +346,7 @@ impl Simulation {
             let (x, y) = self
                 .habitat
                 .sample_open_point(min_x, max_x, min_y, max_y, 16.0, &mut rrng);
-            let id = self.next_org_id;
-            self.next_org_id += 1;
+            let id = next_non_zero_id(&mut self.next_org_id);
             self.organisms.push(Organism::spawn(
                 id,
                 cid,
@@ -314,8 +391,7 @@ impl Simulation {
             );
             let mut g = self.founder_genome.clone();
             g.is_reintroduced_ancestor = true;
-            let id = self.next_org_id;
-            self.next_org_id += 1;
+            let id = next_non_zero_id(&mut self.next_org_id);
             self.organisms.push(Organism::spawn(
                 id,
                 self.founder_clade_id,
@@ -403,8 +479,9 @@ impl Simulation {
         let hue = head_rng.random_range(0.0..1.0);
         let pure_soup = matches!(self.config.habitat, HabitatMode::PrimordialSoup);
         let g0 = Genome::primitive_founder(hue, pure_soup, &mut head_rng);
-        let cid = self.clades.register_founder(g0, self.step, 0, 0);
         let half = self.habitat.world_size * 0.47;
+        let mut registered_cid: Option<u32> = None;
+        let mut spawned = 0u32;
 
         for i in 0..n {
             let mut rng = FastRng::seed_from_u64(mix_seed(
@@ -419,13 +496,14 @@ impl Simulation {
             if self.habitat.inside_rock(px, py, 8.0) {
                 continue;
             }
+            let cid = *registered_cid
+                .get_or_insert_with(|| self.clades.register_founder(g0.clone(), self.step, 0, 0));
             let genome = Genome::primitive_founder(
                 (hue + rng.random_range(-0.02..0.02)).rem_euclid(1.0),
                 pure_soup,
                 &mut rng,
             );
-            let id = self.next_org_id;
-            self.next_org_id += 1;
+            let id = next_non_zero_id(&mut self.next_org_id);
             self.organisms.push(Organism::spawn(
                 id,
                 cid,
@@ -439,18 +517,26 @@ impl Simulation {
                 rng.random_range(0.0..TAU),
                 0,
             ));
+            spawned += 1;
         }
-        self.clades.recount_live(
-            self.organisms
-                .iter()
-                .map(|o| (o.clade_id, o.genome.is_reintroduced_ancestor)),
-        );
-        self.add_effect(x, y, 56.0, 0.0, 28, 1.0, hue);
+        if spawned > 0 {
+            self.clades.recount_live(
+                self.organisms
+                    .iter()
+                    .map(|o| (o.clade_id, o.genome.is_reintroduced_ancestor)),
+            );
+            self.add_effect(x, y, 56.0, 0.0, 28, 1.0, hue);
+        }
     }
 
     pub fn cull(&mut self, fraction: f32) {
         let nonce = self.next_action_nonce();
-        let keep_prob = (1.0 - fraction.clamp(0.0, 0.85)).clamp(0.15, 1.0);
+        let safe_fraction = if fraction.is_finite() {
+            fraction.clamp(0.0, 0.85)
+        } else {
+            0.0
+        };
+        let keep_prob = (1.0 - safe_fraction).clamp(0.15, 1.0);
         let mut rng =
             FastRng::seed_from_u64(mix_seed(self.seed, CULL_SALT ^ nonce, self.step as u64));
         let floor = self

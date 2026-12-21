@@ -45,9 +45,14 @@
         background: #070b16;
         border: 1px solid rgba(141, 162, 255, 0.18);
       }
+      .diagram-scroll {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
       .diagram svg {
         display: block;
         width: 100%;
+        min-width: 560px;
         height: auto;
       }
       .diagram figcaption {
@@ -56,10 +61,35 @@
         line-height: 1.5;
         color: var(--ink-dim);
       }
+      .swipe-hint {
+        display: none;
+        margin: 0 0 8px;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 11px;
+        letter-spacing: 0.04em;
+        color: var(--ink-dim);
+      }
+      @media (max-width: 640px) {
+        .swipe-hint {
+          display: block;
+        }
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
       table.spec {
         width: 100%;
+        min-width: 540px;
         border-collapse: collapse;
-        margin: 18px 0;
+        margin: 10px 0 18px;
         font-size: 14.5px;
       }
       table.spec th,
@@ -83,6 +113,8 @@
       }
       .table-wrap {
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        margin-top: 18px;
       }
     </style>
   </head>
@@ -114,14 +146,20 @@
       <section>
         <h2><span class="num">01</span>26-float telemetry polled every 160 ms</h2>
         <p>
-          Every <code>160 ms</code> (~6.25 times per second), <code>app.js</code> calls
-          <code>WebSimulation::audio_features()</code> and passes the 26-float vector (backward-compatible with legacy
-          20-float callers) into <code>web/js/audio.js</code>. Event intensities and stereo pan reset to zero on each
-          poll so idle pauses never re-trigger cues.
+          Every <code>160 ms</code> (~6.25 times per second),
+          <a href="https://github.com/tre-systems/evo/blob/main/web/js/app.js" target="_blank" rel="noopener noreferrer"><code>web/js/app.js</code></a>
+          calls <code>WebSimulation::audio_features()</code> and passes the 26-float vector (backward-compatible with
+          legacy 20-float callers) into
+          <a href="https://github.com/tre-systems/evo/blob/main/web/js/audio.js" target="_blank" rel="noopener noreferrer"><code>web/js/audio.js</code></a>.
+          <code>AudioEngine</code> is allocated lazily on the first enable/unmute action so the <code>AudioContext</code>,
+          6.0 s hall impulse response, and brown-noise buffers consume zero memory while muted. Event intensities and
+          stereo pan reset to zero on each poll so idle pauses never re-trigger cues.
         </p>
 
-        <div class="table-wrap">
+        <p class="swipe-hint" aria-hidden="true">Swipe table &rarr;</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="telemetry-table-caption">
           <table class="spec">
+            <caption id="telemetry-table-caption" class="sr-only">26-float audio telemetry indices, signals, and musical roles</caption>
             <thead>
               <tr>
                 <th>Indices</th>
@@ -143,7 +181,7 @@
               <tr>
                 <td class="idx">[8..11]</td>
                 <td>Swim speed, bites, Shannon hue entropy, avg cells</td>
-                <td>Controls air noise, note density (<code>~2.0 s</code> down to <code>0.40 s</code> floor), bite cues, and filter cutoffs</td>
+                <td>Controls air noise, note density (<code>1.95 s</code> base down to <code>0.40 s</code> floor before <code>0.72–1.30&times;</code> jitter, <code>~0.29 s</code> min), bite cues, and filter cutoffs</td>
               </tr>
               <tr>
                 <td class="idx">[12..16]</td>
@@ -201,8 +239,10 @@
           <li>
             <strong>Diatonic speciation &amp; phrase rests:</strong> Newly established clades trigger a strictly
             diatonic 3-note bell triad (<code>degree, +4, +7</code>, <code>3.2 s &middot; &radic;rateScale</code>
-            cooldown). The look-ahead scheduler (<code>0.25 s</code> horizon) groups notes into 4–7 note phrases
-            separated by <code>1.15–2.30 s</code> rests (longer when activity is low) plus a 12% per-step rest chance.
+            cooldown). The look-ahead scheduler (<code>0.25 s</code> horizon) groups notes spaced by <code>1.95 s</code>
+            base down to a <code>0.40 s</code> floor (before <code>0.72–1.30&times;</code> jitter, <code>~0.29 s</code>
+            min) into 4–7 note phrases separated by <code>1.15–2.75 s</code> rests (<code>1.15–2.30 s</code> random plus
+            up to <code>0.45 s</code> low-activity stretch) and a 12% per-step rest chance.
           </li>
           <li>
             <strong>Inspected-organism pulse:</strong> Selecting any organism adds a quiet stereo-panned breath (sine +
@@ -210,6 +250,18 @@
             (<code>620–1770 Hz</code>), and gain follow that specimen's live CTRNN motor activity.
           </li>
         </ul>
+        <div class="note info">
+          <span class="tag">Per-habitat sonic signatures</span>
+          <p>
+            Each habitat glides the synth engine smoothly to its own acoustic profile via <code>setHabitat(mode)</code>,
+            further shaped by live telemetry: sunlit <code>Tidal Pool</code> (<code>D/G</code> Lydian bias, faster
+            <code>375/250 ms</code> delay, bright surf air), <code>Abyssal Gradient</code> (deep <code>C/F</code> roots,
+            darker filters, heavier benthic rumble, glassy high bells, <code>0.46</code> reverb send),
+            <code>Open Pelagic</code> (<code>&plusmn;0.88</code> wide stereo spread, sparser phrasing,
+            <code>660/440 ms</code> dotted delay), and <code>Primordial Soup</code> (warm <code>F/C</code> roots, softer
+            filters, meditative pacing, resonant bubble plucks).
+          </p>
+        </div>
       </section>
 
       <section>
@@ -220,131 +272,145 @@
         </p>
 
         <figure class="diagram">
-          <svg viewBox="0 0 760 326" role="img" aria-labelledby="dsp-title dsp-desc" xmlns="http://www.w3.org/2000/svg">
-            <title id="dsp-title">Evo Web Audio DSP signal-flow diagram</title>
-            <desc id="dsp-desc">Signal flow from synth voices, 6-voice dual-modal pad, Lydian sharp-4, sub-bass, brown air bed, benthic rumble, and inspected pulse through pad mid-dip, wet-only Chebyshev T2 shimmer, 6.0 s hall reverb with 3400 Hz post-LP, asymmetric 535/357 ms ping-pong delay, and fixed-drive mastering chain ending in post-limiter user outputGain.</desc>
-            <defs>
-              <marker id="arr-dsp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#79d6ff" />
-              </marker>
-            </defs>
+          <p class="swipe-hint" aria-hidden="true">Swipe diagram &rarr;</p>
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="DSP signal flow diagram">
+            <svg viewBox="0 0 760 344" role="img" aria-labelledby="dsp-title dsp-desc" xmlns="http://www.w3.org/2000/svg">
+              <title id="dsp-title">Evo Web Audio DSP signal-flow diagram</title>
+              <desc id="dsp-desc">Signal flow from synth voices, 6-voice dual-modal pad, Lydian sharp-4, sub-bass, brown air bed, benthic rumble, and inspected pulse (with delayIn tap) through pad mid-dip, wet-only Chebyshev T2 shimmer, 6.0 s hall reverb with 3400 Hz post-LP, asymmetric 535/357 ms ping-pong delay, and fixed-drive mastering chain ending in post-limiter user outputGain.</desc>
+              <defs>
+                <marker id="arr-dsp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#79d6ff" />
+                </marker>
+              </defs>
 
-            <rect x="8" y="8" width="744" height="310" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
+              <rect x="8" y="8" width="744" height="328" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
 
-            <!-- Sources (left column) -->
-            <g font-family="JetBrains Mono, monospace" font-size="10">
-              <rect x="22" y="28" width="154" height="44" rx="6" fill="#132240" stroke="#4de3a7" stroke-width="1.3" />
-              <text x="99" y="46" text-anchor="middle" fill="#f3f6ff" font-weight="700">6-Voice Dual Pad</text>
-              <text x="99" y="61" text-anchor="middle" fill="#9aa6c8" font-size="9">Lydian &#8596; Dorian + #4</text>
+              <!-- Sources (left column) -->
+              <g font-family="JetBrains Mono, monospace" font-size="10">
+                <rect x="22" y="28" width="154" height="44" rx="6" fill="#132240" stroke="#4de3a7" stroke-width="1.3" />
+                <text x="99" y="46" text-anchor="middle" fill="#f3f6ff" font-weight="700">6-Voice Dual Pad</text>
+                <text x="99" y="61" text-anchor="middle" fill="#9aa6c8" font-size="9.5">Lydian &#8596; Dorian + #4</text>
 
-              <rect x="22" y="84" width="154" height="44" rx="6" fill="#132240" stroke="#79d6ff" stroke-width="1.3" />
-              <text x="99" y="102" text-anchor="middle" fill="#f3f6ff" font-weight="700">Voices &amp; Cues (&#8804;14)</text>
-              <text x="99" y="117" text-anchor="middle" fill="#9aa6c8" font-size="9">bell / tri / saw / div / lysis</text>
+                <rect x="22" y="84" width="154" height="42" rx="6" fill="#132240" stroke="#79d6ff" stroke-width="1.3" />
+                <text x="99" y="102" text-anchor="middle" fill="#f3f6ff" font-weight="700">Voices &amp; Cues (&#8804;14)</text>
+                <text x="99" y="117" text-anchor="middle" fill="#9aa6c8" font-size="9.5">bell/tri/saw/div/lysis</text>
 
-              <rect x="22" y="140" width="154" height="38" rx="6" fill="#132240" stroke="#b794ff" stroke-width="1.3" />
-              <text x="99" y="157" text-anchor="middle" fill="#f3f6ff" font-weight="700">Inspected Pulse</text>
-              <text x="99" y="170" text-anchor="middle" fill="#9aa6c8" font-size="9">CTRNN vib + pan</text>
+                <rect x="22" y="148" width="154" height="38" rx="6" fill="#132240" stroke="#b794ff" stroke-width="1.3" />
+                <text x="99" y="165" text-anchor="middle" fill="#f3f6ff" font-weight="700">Inspected Pulse</text>
+                <text x="99" y="178" text-anchor="middle" fill="#9aa6c8" font-size="9.5">CTRNN vib + pan</text>
 
-              <rect x="22" y="190" width="154" height="38" rx="6" fill="#132240" stroke="#ffc97a" stroke-width="1.2" />
-              <text x="99" y="207" text-anchor="middle" fill="#f3f6ff" font-weight="700">Sub-Bass (mono)</text>
-              <text x="99" y="220" text-anchor="middle" fill="#9aa6c8" font-size="9">D1 / G1 / A1 &#183; 110 Hz LP</text>
+                <rect x="22" y="196" width="154" height="38" rx="6" fill="#132240" stroke="#ffc97a" stroke-width="1.2" />
+                <text x="99" y="213" text-anchor="middle" fill="#f3f6ff" font-weight="700">Sub-Bass (mono)</text>
+                <text x="99" y="226" text-anchor="middle" fill="#9aa6c8" font-size="9.5">D1/G1/A1 &#183; 110 Hz LP</text>
 
-              <rect x="22" y="240" width="154" height="54" rx="6" fill="#132240" stroke="#8ec6cf" stroke-width="1.2" />
-              <text x="99" y="259" text-anchor="middle" fill="#f3f6ff" font-weight="700">Brown Air + Rumble</text>
-              <text x="99" y="273" text-anchor="middle" fill="#9aa6c8" font-size="8.8">4 s DC-zero, 40 ms fade</text>
-              <text x="99" y="286" text-anchor="middle" fill="#9aa6c8" font-size="8.8">300 Hz air / 86-134 Hz bed</text>
-            </g>
+                <rect x="22" y="244" width="154" height="54" rx="6" fill="#132240" stroke="#8ec6cf" stroke-width="1.2" />
+                <text x="99" y="263" text-anchor="middle" fill="#f3f6ff" font-weight="700">Brown Air + Rumble</text>
+                <text x="99" y="277" text-anchor="middle" fill="#9aa6c8" font-size="9.5">4 s DC-zero, 40 ms fade</text>
+                <text x="99" y="290" text-anchor="middle" fill="#9aa6c8" font-size="9.5">300 Hz / 86-134 Hz bed</text>
+              </g>
 
-            <!-- Buses & Space (middle columns) -->
-            <g font-family="JetBrains Mono, monospace" font-size="9.5">
-              <!-- Pad EQ -->
-              <rect x="208" y="28" width="128" height="44" rx="6" fill="#102935" stroke="#4de3a7" stroke-width="1.2" />
-              <text x="272" y="46" text-anchor="middle" fill="#f3f6ff">padLp + midDip</text>
-              <text x="272" y="61" text-anchor="middle" fill="#9aa6c8" font-size="8.8">760 Hz (-5.5 dB)</text>
+              <!-- Buses & Space (middle columns) -->
+              <g font-family="JetBrains Mono, monospace" font-size="9.5">
+                <!-- Pad EQ -->
+                <rect x="204" y="28" width="128" height="44" rx="6" fill="#102935" stroke="#4de3a7" stroke-width="1.2" />
+                <text x="268" y="46" text-anchor="middle" fill="#f3f6ff" font-size="10">padLp + midDip</text>
+                <text x="268" y="61" text-anchor="middle" fill="#9aa6c8">760 Hz (-5.5 dB)</text>
 
-              <!-- T2 Shimmer (post-dip) -->
-              <rect x="208" y="84" width="146" height="46" rx="6" fill="#1a1f3a" stroke="#b794ff" stroke-width="1.2" />
-              <text x="281" y="102" text-anchor="middle" fill="#f3f6ff">Chebyshev T2 (4&#215;)</text>
-              <text x="281" y="117" text-anchor="middle" fill="#9aa6c8" font-size="8.6">280 HP &#8594; 520 HP &#8594; BP</text>
+                <!-- T2 Shimmer (post-dip) -->
+                <rect x="204" y="84" width="146" height="42" rx="6" fill="#1a1f3a" stroke="#b794ff" stroke-width="1.2" />
+                <text x="277" y="102" text-anchor="middle" fill="#f3f6ff" font-size="10">Chebyshev T2 (4&#215;)</text>
+                <text x="277" y="117" text-anchor="middle" fill="#9aa6c8">280 HP &#8594; 520 HP &#8594; BP</text>
 
-              <!-- Delay bus -->
-              <rect x="380" y="96" width="152" height="52" rx="6" fill="#17243d" stroke="#79d6ff" stroke-width="1.3" />
-              <text x="456" y="114" text-anchor="middle" fill="#f3f6ff" font-weight="700">Ping-Pong Delay</text>
-              <text x="456" y="128" text-anchor="middle" fill="#9aa6c8" font-size="8.6">160 HP &#183; 535/357 ms</text>
-              <text x="456" y="140" text-anchor="middle" fill="#9aa6c8" font-size="8.6">1950/1650 LP &#183; fb 0.38</text>
+                <!-- Hall Reverb bus -->
+                <rect x="392" y="28" width="148" height="56" rx="6" fill="#17243d" stroke="#4de3a7" stroke-width="1.3" />
+                <text x="466" y="45" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Hall Reverb (6.0 s)</text>
+                <text x="466" y="59" text-anchor="middle" fill="#9aa6c8">24 ms pre &#183; 12 taps</text>
+                <text x="466" y="73" text-anchor="middle" fill="#9aa6c8">-60 dB IR &#183; 3400 Hz LP</text>
 
-              <!-- Hall Reverb bus -->
-              <rect x="380" y="28" width="152" height="56" rx="6" fill="#17243d" stroke="#4de3a7" stroke-width="1.3" />
-              <text x="456" y="45" text-anchor="middle" fill="#f3f6ff" font-weight="700">Hall Reverb (6.0 s)</text>
-              <text x="456" y="59" text-anchor="middle" fill="#9aa6c8" font-size="8.6">24 ms pre &#183; 12 taps (0.34)</text>
-              <text x="456" y="72" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-60 dB IR &#183; 3400 Hz LP</text>
+                <!-- Delay bus -->
+                <rect x="392" y="96" width="148" height="52" rx="6" fill="#17243d" stroke="#79d6ff" stroke-width="1.3" />
+                <text x="466" y="114" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Ping-Pong Delay</text>
+                <text x="466" y="128" text-anchor="middle" fill="#9aa6c8">160 HP &#183; 535/357 ms</text>
+                <text x="466" y="141" text-anchor="middle" fill="#9aa6c8">1950/1650 LP &#183; fb 0.38</text>
 
-              <!-- Master summing bus -->
-              <rect x="380" y="176" width="152" height="44" rx="6" fill="#23283d" stroke="#ffc97a" stroke-width="1.4" />
-              <text x="456" y="195" text-anchor="middle" fill="#f3f6ff" font-weight="700">master &#8594; preFx</text>
-              <text x="456" y="209" text-anchor="middle" fill="#ffc97a" font-size="8.8">fixed gain 0.85</text>
-            </g>
+                <!-- Master summing bus -->
+                <rect x="392" y="176" width="148" height="48" rx="6" fill="#23283d" stroke="#ffc97a" stroke-width="1.4" />
+                <text x="466" y="196" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">master &#8594; preFx</text>
+                <text x="466" y="211" text-anchor="middle" fill="#ffc97a">fixed gain 0.85</text>
+              </g>
 
-            <!-- Mastering chain (right column) -->
-            <g font-family="JetBrains Mono, monospace" font-size="9.5">
-              <rect x="564" y="28" width="170" height="52" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
-              <text x="649" y="45" text-anchor="middle" fill="#f3f6ff" font-weight="700">HP + Carve + Breath</text>
-              <text x="649" y="59" text-anchor="middle" fill="#9aa6c8" font-size="8.6">34 HP &#183; 680 Hz (-3.2 dB)</text>
-              <text x="649" y="72" text-anchor="middle" fill="#9aa6c8" font-size="8.6">LP 1.2-4 kHz (0.10 Hz LFO)</text>
+              <!-- Mastering chain (right column) -->
+              <g font-family="JetBrains Mono, monospace" font-size="9.5">
+                <rect x="576" y="28" width="162" height="52" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+                <text x="657" y="45" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">HP + Carve + Breath</text>
+                <text x="657" y="59" text-anchor="middle" fill="#9aa6c8">34 HP &#183; 680 Hz (-3.2 dB)</text>
+                <text x="657" y="73" text-anchor="middle" fill="#9aa6c8">LP 1.2-4 kHz (0.10 Hz)</text>
 
-              <rect x="564" y="92" width="170" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
-              <text x="649" y="110" text-anchor="middle" fill="#f3f6ff" font-weight="700">tanh(2.1x) Tape Sat</text>
-              <text x="649" y="124" text-anchor="middle" fill="#9aa6c8" font-size="8.6">4&#215; OS &#183; 16% wet / 84% dry</text>
+                <rect x="576" y="92" width="162" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+                <text x="657" y="110" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">tanh(2.1x) Tape Sat</text>
+                <text x="657" y="124" text-anchor="middle" fill="#9aa6c8">4&#215; OS &#183; 16% wet / 84% dry</text>
 
-              <rect x="564" y="146" width="170" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
-              <text x="649" y="164" text-anchor="middle" fill="#f3f6ff" font-weight="700">Glue Compressor</text>
-              <text x="649" y="178" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-18 dB &#183; 2.8:1 &#183; +1.22&#215;</text>
+                <rect x="576" y="146" width="162" height="42" rx="6" fill="#261f33" stroke="#ffc97a" stroke-width="1.3" />
+                <text x="657" y="164" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Glue Compressor</text>
+                <text x="657" y="178" text-anchor="middle" fill="#9aa6c8">-18 dB &#183; 2.8:1 &#183; +1.22&#215;</text>
 
-              <rect x="564" y="200" width="170" height="44" rx="6" fill="#261f33" stroke="#ff6870" stroke-width="1.3" />
-              <text x="649" y="218" text-anchor="middle" fill="#f3f6ff" font-weight="700">Limiter + Ceiling</text>
-              <text x="649" y="232" text-anchor="middle" fill="#9aa6c8" font-size="8.6">-2.5 dB (20:1) &#183; 0.985 cap</text>
+                <rect x="576" y="200" width="162" height="44" rx="6" fill="#261f33" stroke="#ff6870" stroke-width="1.3" />
+                <text x="657" y="218" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">Limiter + Ceiling</text>
+                <text x="657" y="232" text-anchor="middle" fill="#9aa6c8">-2.5 dB (20:1) &#183; 0.985 cap</text>
 
-              <rect x="564" y="256" width="170" height="42" rx="6" fill="#102e28" stroke="#4de3a7" stroke-width="1.8" />
-              <text x="649" y="274" text-anchor="middle" fill="#f3f6ff" font-weight="700">outputGain (Volume)</text>
-              <text x="649" y="288" text-anchor="middle" fill="#4de3a7" font-size="8.6">post-limiter &#8594; speakers</text>
-            </g>
+                <rect x="576" y="256" width="162" height="42" rx="6" fill="#102e28" stroke="#4de3a7" stroke-width="1.8" />
+                <text x="657" y="274" text-anchor="middle" fill="#f3f6ff" font-size="10" font-weight="700">outputGain (Volume)</text>
+                <text x="657" y="288" text-anchor="middle" fill="#4de3a7">post-limiter &#8594; speakers</text>
+              </g>
 
-            <!-- Routing arrows -->
-            <g fill="none" stroke="#79d6ff" stroke-opacity="0.72" stroke-width="1.4" marker-end="url(#arr-dsp)">
-              <!-- Pad -> padLp -> master & reverb & shimmer -->
-              <path d="M 176 50 L 208 50" />
-              <path d="M 336 50 L 380 50" />
-              <path d="M 272 72 L 272 84" />
-              <path d="M 354 107 L 368 107 L 368 62 L 380 62" />
-              <path d="M 336 62 L 358 62 L 358 188 L 380 188" />
+              <!-- Routing arrows (lanes spaced >= 10-12px apart) -->
+              <g fill="none" stroke="#79d6ff" stroke-opacity="0.72" stroke-width="1.4" marker-end="url(#arr-dsp)">
+                <!-- Pad -> padLp -> Hall Reverb, T2 Shimmer, and master (lane x=360) -->
+                <path d="M 176 50 L 204 50" />
+                <path d="M 332 44 L 392 44" />
+                <path d="M 268 72 L 268 84" />
+                <path d="M 332 60 L 360 60 L 360 184 L 392 184" />
+                <!-- Chebyshev T2 -> Hall Reverb (lane x=374, 14px right of x=360) -->
+                <path d="M 350 105 L 374 105 L 374 68 L 392 68" />
 
-              <!-- Voices & pulse -> delay, reverb, master -->
-              <path d="M 176 106 L 196 106 L 196 142 L 380 142" />
-              <path d="M 176 159 L 366 159 L 366 196 L 380 196" />
-              <path d="M 176 209 L 380 209" />
-              <path d="M 176 266 L 372 266 L 372 214 L 380 214" />
+                <!-- Voices & Cues -> delayIn bus (y=138) -->
+                <path d="M 176 105 L 190 105 L 190 138 L 392 138" />
+                <!-- Inspected Pulse -> master (lane x=348, 12px left of x=360) -->
+                <path d="M 176 170 L 348 170 L 348 196 L 392 196" />
+                <!-- Sub-Bass & Brown Air -> master -->
+                <path d="M 176 208 L 392 208" />
+                <path d="M 176 268 L 378 268 L 378 218 L 392 218" />
 
-              <!-- Delay -> Reverb & Master -->
-              <path d="M 456 96 L 456 84" />
-              <path d="M 456 148 L 456 176" />
+                <!-- Delay -> Reverb & Master -->
+                <path d="M 466 96 L 466 84" />
+                <path d="M 466 148 L 466 176" />
 
-              <!-- Reverb -> Master -->
-              <path d="M 532 56 L 544 56 L 544 190 L 532 190" />
+                <!-- Hall Reverb -> master (lane x=552) -->
+                <path d="M 540 56 L 552 56 L 552 188 L 540 188" />
 
-              <!-- Master -> Mastering stack -->
-              <path d="M 532 204 L 552 204 L 552 54 L 564 54" />
-              <path d="M 649 80 L 649 92" />
-              <path d="M 649 134 L 649 146" />
-              <path d="M 649 188 L 649 200" />
-              <path d="M 649 244 L 649 256" />
-            </g>
+                <!-- master -> HP (lane x=564, 12px right of x=552; y=46, 10px above y=56) -->
+                <path d="M 540 206 L 564 206 L 564 46 L 576 46" />
+                <path d="M 657 80 L 657 92" />
+                <path d="M 657 134 L 657 146" />
+                <path d="M 657 188 L 657 200" />
+                <path d="M 657 244 L 657 256" />
+              </g>
 
-            <!-- Small legend -->
-            <text x="24" y="308" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="8.8">Note: voices &amp; inspected pulse also feed reverbIn directly alongside delayIn.</text>
-          </svg>
+              <!-- Visual delayIn tap from Inspected Pulse into the delayIn bus -->
+              <path d="M 176 156 L 190 156 L 190 138" fill="none" stroke="#b794ff" stroke-opacity="0.88" stroke-width="1.4" />
+              <circle cx="190" cy="138" r="2.8" fill="#b794ff" />
+              <rect x="236" y="130" width="56" height="16" rx="4" fill="#0b1224" stroke="#79d6ff" stroke-opacity="0.34" stroke-width="0.8" />
+              <text x="264" y="141" text-anchor="middle" fill="#79d6ff" font-family="JetBrains Mono, monospace" font-size="9.5">delayIn</text>
+
+              <!-- Legend with generous bottom padding -->
+              <text x="24" y="322" fill="#9aa6c8" font-family="JetBrains Mono, monospace" font-size="9.5">Note: Voices &amp; Inspected Pulse also feed reverbIn directly alongside the delayIn tap.</text>
+            </svg>
+          </div>
           <figcaption>
-            End-to-end Web Audio graph in <code>web/js/audio.js</code>. Placing the user volume slider after the
-            limiter and 0.985 ceiling shaper keeps drive, tone, and dynamics consistent across listening levels.
+            End-to-end Web Audio graph in
+            <a href="https://github.com/tre-systems/evo/blob/main/web/js/audio.js" target="_blank" rel="noopener noreferrer"><code>web/js/audio.js</code></a>.
+            Placing the user volume slider after the limiter and 0.985 ceiling shaper keeps drive, tone, and dynamics
+            consistent across listening levels.
           </figcaption>
         </figure>
 
@@ -394,6 +460,7 @@
       <div class="collection">
         <p class="collection-label">Total Reality Engineering</p>
         <div class="collection-links">
+          <a href="https://github.com/tre-systems/evo" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="https://tre.systems" target="_blank" rel="noopener noreferrer">tre.systems</a>
           <a href="https://geno2.tre.systems/" target="_blank" rel="noopener noreferrer">Geno-2</a>
           <a href="https://cymion.tre.systems/" target="_blank" rel="noopener noreferrer">Cymion</a>

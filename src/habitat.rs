@@ -59,19 +59,18 @@ pub struct NutrientParticle {
     pub kind: NutrientKind,
     pub age: u32,
     pub max_age: u32,
+    pub phase: f32,
 }
 
-/// Width of the lightweight Eulerian chemical plume diffusion grid.
-pub const PLUME_W: usize = 32;
-/// Height of the lightweight Eulerian chemical plume diffusion grid.
-pub const PLUME_H: usize = 20;
+/// Resolution of the square Eulerian chemical plume diffusion grid (`PLUME_N × PLUME_N`).
+pub const PLUME_N: usize = 24;
 /// Period in ticks of the gentle natural diurnal irradiance & upwelling cycle.
 pub const DIURNAL_PERIOD_TICKS: f32 = 1800.0;
 
-/// Gentle sinusoidal diurnal irradiance multiplier in `[0.56, 1.0]`.
+/// Sinusoidal diurnal irradiance multiplier in `[0.20, 1.0]`.
 #[inline]
 pub fn diurnal_factor(step: u32) -> f32 {
-    0.78 + 0.22 * (step as f32 * std::f32::consts::TAU / DIURNAL_PERIOD_TICKS).cos()
+    0.60 + 0.40 * (step as f32 * std::f32::consts::TAU / DIURNAL_PERIOD_TICKS).cos()
 }
 
 /// Complete physical aquatic environment for one simulation world.
@@ -87,6 +86,7 @@ pub struct Habitat {
     alarm_plume: Vec<f32>,
     scratch_food: Vec<f32>,
     scratch_alarm: Vec<f32>,
+    rock_mask: Vec<bool>,
 }
 
 impl Habitat {
@@ -216,11 +216,13 @@ impl Habitat {
             vents,
             nutrients: Vec::with_capacity(340),
             max_nutrients: 300,
-            food_plume: vec![0.0; PLUME_W * PLUME_H],
-            alarm_plume: vec![0.0; PLUME_W * PLUME_H],
-            scratch_food: vec![0.0; PLUME_W * PLUME_H],
-            scratch_alarm: vec![0.0; PLUME_W * PLUME_H],
+            food_plume: vec![0.0; PLUME_N * PLUME_N],
+            alarm_plume: vec![0.0; PLUME_N * PLUME_N],
+            scratch_food: vec![0.0; PLUME_N * PLUME_N],
+            scratch_alarm: vec![0.0; PLUME_N * PLUME_N],
+            rock_mask: vec![false; PLUME_N * PLUME_N],
         };
+        habitat.rebuild_rock_mask();
 
         // Pre-seed initial drifting plankton & mineral particles so the dish looks alive on tick 0.
         for _ in 0..200 {
@@ -304,84 +306,166 @@ impl Habitat {
     /// Deposit chemical food scent into the Eulerian plume grid.
     #[inline]
     pub fn deposit_food_plume(&mut self, x: f32, y: f32, amount: f32) {
+        if !x.is_finite() || !y.is_finite() || !amount.is_finite() || amount <= 0.0 {
+            return;
+        }
         let idx = self.plume_index(x, y);
-        self.food_plume[idx] = (self.food_plume[idx] + amount).min(4.0);
+        if self.rock_mask[idx] {
+            return;
+        }
+        let cur = if self.food_plume[idx].is_finite() {
+            self.food_plume[idx].max(0.0)
+        } else {
+            0.0
+        };
+        self.food_plume[idx] = (cur + amount).clamp(0.0, 4.0);
     }
 
     /// Deposit wounded-prey / lysis alarm scent into the Eulerian plume grid.
     #[inline]
     pub fn deposit_alarm_plume(&mut self, x: f32, y: f32, amount: f32) {
+        if !x.is_finite() || !y.is_finite() || !amount.is_finite() || amount <= 0.0 {
+            return;
+        }
         let idx = self.plume_index(x, y);
-        self.alarm_plume[idx] = (self.alarm_plume[idx] + amount).min(4.0);
+        if self.rock_mask[idx] {
+            return;
+        }
+        let cur = if self.alarm_plume[idx].is_finite() {
+            self.alarm_plume[idx].max(0.0)
+        } else {
+            0.0
+        };
+        self.alarm_plume[idx] = (cur + amount).clamp(0.0, 4.0);
     }
 
-    /// Sample food plume gradient `(gx, gy)` and local value at `(x, y)`.
+    /// Sample food plume gradient `(gx, gy)` and local value at `(x, y)` with bilinear interpolation.
     #[inline]
     pub fn sample_food_plume(&self, x: f32, y: f32) -> (f32, f32, f32) {
         self.sample_plume_field(&self.food_plume, x, y)
     }
 
-    /// Sample alarm/carrion plume gradient `(gx, gy)` and local value at `(x, y)`.
+    /// Sample wounded-prey / lysis alarm plume gradient `(gx, gy)` and local value at `(x, y)`.
     #[inline]
     pub fn sample_alarm_plume(&self, x: f32, y: f32) -> (f32, f32, f32) {
         self.sample_plume_field(&self.alarm_plume, x, y)
     }
 
-    fn plume_coords(&self, x: f32, y: f32) -> (usize, usize) {
+    fn rebuild_rock_mask(&mut self) {
         let half = (self.world_size * 0.5).max(1.0);
-        let u = ((x / half) * 0.5 + 0.5).clamp(0.0, 0.9999);
-        let v = ((y / half) * 0.5 + 0.5).clamp(0.0, 0.9999);
-        let ix = (u * PLUME_W as f32) as usize;
-        let iy = (v * PLUME_H as f32) as usize;
-        (ix.min(PLUME_W - 1), iy.min(PLUME_H - 1))
+        for iy in 0..PLUME_N {
+            let cy = ((iy as f32 + 0.5) / PLUME_N as f32 - 0.5) * 2.0 * half;
+            for ix in 0..PLUME_N {
+                let cx = ((ix as f32 + 0.5) / PLUME_N as f32 - 0.5) * 2.0 * half;
+                self.rock_mask[iy * PLUME_N + ix] = self.inside_rock(cx, cy, 0.0);
+            }
+        }
+    }
+
+    fn plume_coords_f(&self, x: f32, y: f32) -> (f32, f32) {
+        let half = (self.world_size * 0.5).max(1.0);
+        let max_idx = (PLUME_N - 1) as f32;
+        let u = ((x / half) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let v = ((y / half) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let gx = (u * PLUME_N as f32 - 0.5).clamp(0.0, max_idx);
+        let gy = (v * PLUME_N as f32 - 0.5).clamp(0.0, max_idx);
+        (gx, gy)
     }
 
     fn plume_index(&self, x: f32, y: f32) -> usize {
-        let (ix, iy) = self.plume_coords(x, y);
-        iy * PLUME_W + ix
+        let (gx, gy) = self.plume_coords_f(x, y);
+        let ix = (gx.round() as usize).min(PLUME_N - 1);
+        let iy = (gy.round() as usize).min(PLUME_N - 1);
+        iy * PLUME_N + ix
+    }
+
+    #[inline]
+    fn bilinear_sample(field: &[f32], gx: f32, gy: f32) -> f32 {
+        let x0 = (gx.floor() as usize).min(PLUME_N - 1);
+        let y0 = (gy.floor() as usize).min(PLUME_N - 1);
+        let x1 = (x0 + 1).min(PLUME_N - 1);
+        let y1 = (y0 + 1).min(PLUME_N - 1);
+        let tx = (gx - x0 as f32).clamp(0.0, 1.0);
+        let ty = (gy - y0 as f32).clamp(0.0, 1.0);
+        let s = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        let c00 = s(field[y0 * PLUME_N + x0]);
+        let c10 = s(field[y0 * PLUME_N + x1]);
+        let c01 = s(field[y1 * PLUME_N + x0]);
+        let c11 = s(field[y1 * PLUME_N + x1]);
+        let top = c00 + (c10 - c00) * tx;
+        let bot = c01 + (c11 - c01) * tx;
+        top + (bot - top) * ty
     }
 
     fn sample_plume_field(&self, field: &[f32], x: f32, y: f32) -> (f32, f32, f32) {
-        let (ix, iy) = self.plume_coords(x, y);
-        let ix0 = ix.saturating_sub(1);
-        let ix1 = (ix + 1).min(PLUME_W - 1);
-        let iy0 = iy.saturating_sub(1);
-        let iy1 = (iy + 1).min(PLUME_H - 1);
-        let gx = (field[iy * PLUME_W + ix1] - field[iy * PLUME_W + ix0]) * 0.5;
-        let gy = (field[iy1 * PLUME_W + ix] - field[iy0 * PLUME_W + ix]) * 0.5;
-        let val = field[iy * PLUME_W + ix];
-        (gx, gy, val)
+        if !x.is_finite() || !y.is_finite() {
+            return (0.0, 0.0, 0.0);
+        }
+        let max_idx = (PLUME_N - 1) as f32;
+        let (gx, gy) = self.plume_coords_f(x, y);
+        let xm = (gx - 1.0).max(0.0);
+        let xp = (gx + 1.0).min(max_idx);
+        let ym = (gy - 1.0).max(0.0);
+        let yp = (gy + 1.0).min(max_idx);
+        let span_x = (xp - xm).max(1e-3);
+        let span_y = (yp - ym).max(1e-3);
+        let grad_x =
+            (Self::bilinear_sample(field, xp, gy) - Self::bilinear_sample(field, xm, gy)) / span_x;
+        let grad_y =
+            (Self::bilinear_sample(field, gx, yp) - Self::bilinear_sample(field, gx, ym)) / span_y;
+        let val = Self::bilinear_sample(field, gx, gy);
+        (grad_x, grad_y, val)
     }
 
     fn diffuse_plumes(&mut self) {
-        // 4-neighbor isotropic diffusion + gentle decay (zero heap allocations).
-        let diff = 0.22f32;
-        let keep = 0.965f32;
-        for y in 0..PLUME_H {
-            let y0 = y.saturating_sub(1);
-            let y1 = (y + 1).min(PLUME_H - 1);
-            let row = y * PLUME_W;
-            let row0 = y0 * PLUME_W;
-            let row1 = y1 * PLUME_W;
-            for x in 0..PLUME_W {
-                let x0 = x.saturating_sub(1);
-                let x1 = (x + 1).min(PLUME_W - 1);
-                let idx = row + x;
-                let f_c = self.food_plume[idx];
-                let f_avg = (self.food_plume[row + x0]
-                    + self.food_plume[row + x1]
-                    + self.food_plume[row0 + x]
-                    + self.food_plume[row1 + x])
-                    * 0.25;
-                self.scratch_food[idx] = (f_c + (f_avg - f_c) * diff) * keep;
+        // 4-neighbor Neumann rock-masked diffusion + gentle decay with NaN sanitization.
+        let diff = 0.32f32;
+        let keep_food = 0.985f32;
+        let keep_alarm = 0.955f32;
+        let san = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 4.0)
+            } else {
+                0.0
+            }
+        };
 
-                let a_c = self.alarm_plume[idx];
-                let a_avg = (self.alarm_plume[row + x0]
-                    + self.alarm_plume[row + x1]
-                    + self.alarm_plume[row0 + x]
-                    + self.alarm_plume[row1 + x])
-                    * 0.25;
-                self.scratch_alarm[idx] = (a_c + (a_avg - a_c) * diff) * 0.94;
+        for y in 0..PLUME_N {
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(PLUME_N - 1);
+            let row = y * PLUME_N;
+            for x in 0..PLUME_N {
+                let idx = row + x;
+                if self.rock_mask[idx] {
+                    self.scratch_food[idx] = 0.0;
+                    self.scratch_alarm[idx] = 0.0;
+                    continue;
+                }
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(PLUME_N - 1);
+                let f_c = san(self.food_plume[idx]);
+                let a_c = san(self.alarm_plume[idx]);
+                let mut f_sum = 0.0f32;
+                let mut a_sum = 0.0f32;
+                let mut n_cnt = 0.0f32;
+                for (nx, ny) in [(x0, y), (x1, y), (x, y0), (x, y1)] {
+                    if nx == x && ny == y {
+                        continue;
+                    }
+                    let n_idx = ny * PLUME_N + nx;
+                    if !self.rock_mask[n_idx] {
+                        f_sum += san(self.food_plume[n_idx]);
+                        a_sum += san(self.alarm_plume[n_idx]);
+                        n_cnt += 1.0;
+                    }
+                }
+                let (f_avg, a_avg) = if n_cnt > 0.0 {
+                    (f_sum / n_cnt, a_sum / n_cnt)
+                } else {
+                    (f_c, a_c)
+                };
+                self.scratch_food[idx] = san((f_c + (f_avg - f_c) * diff) * keep_food);
+                self.scratch_alarm[idx] = san((a_c + (a_avg - a_c) * diff) * keep_alarm);
             }
         }
         std::mem::swap(&mut self.food_plume, &mut self.scratch_food);
@@ -445,16 +529,59 @@ impl Habitat {
             }
             let (cx, cy) =
                 Self::current_raw(world_size, mode, n.x, n.y, flow_phase, current_strength);
-            // Warm hydrothermal mineral plumes drift gently upward before mixing.
-            let buoyancy = if n.kind == NutrientKind::Mineral {
-                -0.07
+            // Organic turbulent eddy flutter breaks up vertical vent trains & wall beads.
+            let flutter_t = n.age as f32 * 0.085 + n.phase;
+            let (eddy_x, eddy_y) = if n.kind == NutrientKind::Mineral {
+                let wx = flutter_t.sin() * 0.14 + (flutter_t * 2.13 + n.y * 0.025).cos() * 0.07;
+                let wy = -0.055 + (flutter_t * 1.47 + n.x * 0.02).sin() * 0.035;
+                (wx, wy)
             } else {
-                0.012
+                let wx = (flutter_t * 0.65).sin() * 0.022;
+                let wy = 0.010 + (flutter_t * 0.55).cos() * 0.014;
+                (wx, wy)
             };
-            n.vx = n.vx * 0.92 + cx * 0.35;
-            n.vy = n.vy * 0.92 + cy * 0.35 + buoyancy;
-            n.x = (n.x + n.vx).clamp(-half, half);
-            n.y = (n.y + n.vy).clamp(-half, half);
+            n.vx = n.vx * 0.90 + cx * 0.45 + eddy_x;
+            n.vy = n.vy * 0.90 + cy * 0.45 + eddy_y;
+
+            // Gentle inward cushion band near glass walls prevents straight bead lines.
+            let wall_band = 24.0f32;
+            if n.x < -half + wall_band {
+                let t = ((-half + wall_band - n.x) / wall_band).clamp(0.0, 1.0);
+                n.vx += 0.06 * t + (flutter_t * 1.7).cos() * 0.02;
+            } else if n.x > half - wall_band {
+                let t = ((n.x - (half - wall_band)) / wall_band).clamp(0.0, 1.0);
+                n.vx -= 0.06 * t + (flutter_t * 1.7).cos() * 0.02;
+            }
+            if n.y < -half + wall_band {
+                let t = ((-half + wall_band - n.y) / wall_band).clamp(0.0, 1.0);
+                n.vy += 0.06 * t + (flutter_t * 1.9).sin() * 0.02;
+            } else if n.y > half - wall_band {
+                let t = ((n.y - (half - wall_band)) / wall_band).clamp(0.0, 1.0);
+                n.vy -= 0.06 * t + (flutter_t * 1.9).sin() * 0.02;
+            }
+
+            let spd_sq = n.vx * n.vx + n.vy * n.vy;
+            if spd_sq > 2.2 * 2.2 {
+                let s = 2.2 / spd_sq.sqrt();
+                n.vx *= s;
+                n.vy *= s;
+            }
+            n.x += n.vx;
+            n.y += n.vy;
+            if n.x < -half {
+                n.x = -half + (n.phase.sin().abs() * 3.5);
+                n.vx = n.vx.abs() * 0.45 + 0.04;
+            } else if n.x > half {
+                n.x = half - (n.phase.sin().abs() * 3.5);
+                n.vx = -n.vx.abs() * 0.45 - 0.04;
+            }
+            if n.y < -half {
+                n.y = -half + (n.phase.cos().abs() * 3.5);
+                n.vy = n.vy.abs() * 0.45 + 0.04;
+            } else if n.y > half {
+                n.y = half - (n.phase.cos().abs() * 3.5);
+                n.vy = -n.vy.abs() * 0.45 - 0.04;
+            }
 
             for r in rocks {
                 let dx = n.x - r.x;
@@ -478,14 +605,12 @@ impl Habitat {
             i += 1;
         }
 
-        // Emit subtle scent from live nutrient particles into the Eulerian plume field.
+        // Emit subtle scent from live nutrient particles into the food plume field.
+        // Alarm plume is reserved strictly for bite wounds and kill lysis!
         for idx in 0..self.nutrients.len() {
             let n = self.nutrients[idx];
             match n.kind {
-                NutrientKind::Carrion => {
-                    self.deposit_food_plume(n.x, n.y, 0.14);
-                    self.deposit_alarm_plume(n.x, n.y, 0.08);
-                }
+                NutrientKind::Carrion => self.deposit_food_plume(n.x, n.y, 0.14),
                 NutrientKind::Mineral => self.deposit_food_plume(n.x, n.y, 0.06),
                 NutrientKind::Plankton => self.deposit_food_plume(n.x, n.y, 0.045),
             }
@@ -512,7 +637,13 @@ impl Habitat {
         flow_phase: f32,
         strength: f32,
     ) -> (f32, f32) {
-        if strength <= 1e-4 {
+        if !strength.is_finite()
+            || strength <= 1e-4
+            || !world_size.is_finite()
+            || !x.is_finite()
+            || !y.is_finite()
+            || !flow_phase.is_finite()
+        {
             return (0.0, 0.0);
         }
         let inv = std::f32::consts::TAU / world_size.max(1.0);
@@ -542,28 +673,49 @@ impl Habitat {
         if self.nutrients.len() >= 360 {
             return;
         }
+        let sun = if sunlight_scale.is_finite() {
+            sunlight_scale.max(0.0)
+        } else {
+            1.0
+        };
+        let nut = if nutrient_scale.is_finite() {
+            nutrient_scale.clamp(0.4, 1.8)
+        } else {
+            1.0
+        };
+        let upwell = if upwelling_mul.is_finite() {
+            upwelling_mul.clamp(0.5, 2.5)
+        } else {
+            1.0
+        };
         let half = self.world_size * 0.46;
-        let vent_prob = (0.42 * upwelling_mul).clamp(0.25, 0.70);
+        let vent_prob = (0.42 * upwell).clamp(0.25, 0.72);
         let from_vent = !self.vents.is_empty() && rng.random::<f32>() < vent_prob;
 
         if from_vent {
             let v = self.vents[rng.random_range(0..self.vents.len())];
             let ang = rng.random_range(0.0..std::f32::consts::TAU);
-            let dist = rng.random_range(4.0..38.0);
+            let dist = rng.random_range(6.0..52.0);
             let x = (v.x + ang.cos() * dist).clamp(-half, half);
             let y = (v.y + ang.sin() * dist - 6.0).clamp(-half, half);
             if !self.inside_rock(x, y, 4.0) {
+                let raw_e = 28.0 * v.strength * upwell * nut;
+                let energy = if raw_e.is_finite() {
+                    raw_e.clamp(14.0, 52.0)
+                } else {
+                    28.0
+                };
                 self.nutrients.push(NutrientParticle {
                     x,
                     y,
-                    vx: rng.random_range(-0.35..0.35),
-                    vy: rng.random_range(-0.65..-0.10),
-                    energy: (28.0 * v.strength * upwelling_mul * nutrient_scale.clamp(0.4, 1.8))
-                        .clamp(14.0, 48.0),
+                    vx: rng.random_range(-0.55..0.55),
+                    vy: rng.random_range(-0.55..0.05),
+                    energy,
                     radius: rng.random_range(3.2..4.8),
                     kind: NutrientKind::Mineral,
                     age: 0,
                     max_age: rng.random_range(420..760),
+                    phase: rng.random_range(0.0..std::f32::consts::TAU),
                 });
             }
         } else {
@@ -575,8 +727,12 @@ impl Habitat {
                 }
             };
             let (x, y) = self.sample_open_point(min_x, max_x, min_y, max_y, 6.0, rng);
-            let energy = (24.0 * (0.45 + 0.55 * sunlight_scale) * nutrient_scale.clamp(0.4, 1.8))
-                .clamp(12.0, 40.0);
+            let raw_e = 24.0 * (0.45 + 0.55 * sun) * nut;
+            let energy = if raw_e.is_finite() {
+                raw_e.clamp(12.0, 40.0)
+            } else {
+                24.0
+            };
             self.nutrients.push(NutrientParticle {
                 x,
                 y,
@@ -587,17 +743,20 @@ impl Habitat {
                 kind: NutrientKind::Plankton,
                 age: 0,
                 max_age: rng.random_range(460..820),
+                phase: rng.random_range(0.0..std::f32::consts::TAU),
             });
         }
     }
 
     /// Release nutritious carrion detritus droplets where an organism died or bled.
     pub fn spawn_carrion(&mut self, x: f32, y: f32, total_energy: f32, rng: &mut FastRng) {
+        if !x.is_finite() || !y.is_finite() || !total_energy.is_finite() || total_energy <= 0.0 {
+            return;
+        }
         let count = ((total_energy / 22.0).round() as usize).clamp(1, 5);
         let per = (total_energy / count as f32).clamp(4.0, 36.0);
         let half = self.world_size * 0.48;
         self.deposit_food_plume(x, y, 0.9);
-        self.deposit_alarm_plume(x, y, 0.8);
         for _ in 0..count {
             if self.nutrients.len() >= 380 {
                 break;
@@ -619,6 +778,7 @@ impl Habitat {
                 kind: NutrientKind::Carrion,
                 age: 0,
                 max_age: rng.random_range(320..560),
+                phase: rng.random_range(0.0..std::f32::consts::TAU),
             });
         }
     }
@@ -648,6 +808,7 @@ impl Habitat {
                 kind: NutrientKind::Plankton,
                 age: 0,
                 max_age: 620,
+                phase: rng.random_range(0.0..std::f32::consts::TAU),
             });
         }
     }

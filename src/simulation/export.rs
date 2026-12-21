@@ -4,8 +4,8 @@
 use crate::genes::CellType;
 use crate::simulation::clades::{classify_role, EvolutionPayload, FossilCell};
 use crate::simulation::organism::{
-    org_seed, EffectRenderTuple, InspectedSpecimen, Organism, RenderBond, RenderCell,
-    RenderNutrient, RenderRock, BIRTH_ANIM_TICKS,
+    org_seed, EffectRenderTuple, InspectedSpecimen, RenderBond, RenderCell, RenderNutrient,
+    RenderRock, BIRTH_ANIM_TICKS,
 };
 use crate::simulation::Simulation;
 
@@ -415,17 +415,47 @@ impl Simulation {
         })
     }
 
+    /// Export up to 4 hydrothermal vents as 16 floats (`4 × [x, y, strength, phase]`, zero-padded).
+    pub fn get_vents(&self) -> Vec<f32> {
+        let mut out = vec![0.0f32; 16];
+        for (i, v) in self.habitat.vents.iter().take(4).enumerate() {
+            let base = i * 4;
+            out[base] = v.x;
+            out[base + 1] = v.y;
+            out[base + 2] = v.strength;
+            out[base + 3] = v.phase;
+        }
+        out
+    }
+
     pub fn evolution_payload(&self) -> EvolutionPayload {
-        let mean_hunting_score = if self.organisms.is_empty() {
-            0.0
+        if self.organisms.is_empty() {
+            return self.clades.payload(0.0, 0.0, 0.0);
+        }
+        let mut hunt_sum = 0.0f32;
+        let mut pred_count = 0usize;
+        let mut pred_hunt_sum = 0.0f32;
+        for o in &self.organisms {
+            let h = o.hunting_score();
+            hunt_sum += h;
+            if o.body.jaw_count > 0 {
+                pred_count += 1;
+                pred_hunt_sum += h;
+            }
+        }
+        let total = self.organisms.len() as f32;
+        let mean_hunting_score = hunt_sum / total;
+        let predator_share = pred_count as f32 / total;
+        let mean_predator_hunting_score = if pred_count > 0 {
+            pred_hunt_sum / pred_count as f32
         } else {
-            self.organisms
-                .iter()
-                .map(Organism::hunting_score)
-                .sum::<f32>()
-                / self.organisms.len() as f32
+            0.0
         };
-        self.clades.payload(mean_hunting_score)
+        self.clades.payload(
+            mean_hunting_score,
+            predator_share,
+            mean_predator_hunting_score,
+        )
     }
 
     pub fn view_focus(&self) -> (f32, f32, f32) {

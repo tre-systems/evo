@@ -174,6 +174,11 @@ impl WebSimulation {
         vec![cx, cy, r]
     }
 
+    /// Export up to 4 hydrothermal vents as 16 floats (`4 × [x, y, strength, phase]`, zero-padded).
+    pub fn get_vents(&self) -> Vec<f32> {
+        self.simulation.get_vents()
+    }
+
     pub fn update_param(&mut self, param: SimParam, value: f32) {
         let cfg = self.simulation.config_mut();
         match param {

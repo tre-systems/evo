@@ -1,14 +1,14 @@
 // Cinema-grade HDR post-processing with world-space reprojected wake trails:
 //   1. `fade_trails` — reproject previous half-res wake buffer by camera delta
-//      so trails stay locked in world space when panning/zooming, with gentle
-//      bioluminescent diffusion and persistence decay.
+//      with divergence-free curl advection and gentle water diffusion so wakes
+//      swirl organically in world space instead of straight laser darts.
 //   2. `composite_trails` — additive composite of soft wakes into freshly cleared
 //      HDR scene underneath crisp full-res organisms.
-//   3. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2)
+//   3. 5-tap Karis-averaged soft-knee bright-pass (Full → 1/2) + 5-tap Gaussian H/V
 //   4. 9-tap Jimenez radial tent downsample (1/2 → 1/4) + 5-tap Gaussian H/V
 //   5. 9-tap radial tent downsample (1/4 → 1/8) for airy wide atmosphere
-//   6. Multi-scale bloom combine + AgX Punchy filmic tonemap (linear saturation)
-//      + luminance-exact triangular dither for 8-bit sRGB swapchains.
+//   6. Multi-scale bloom combine + Punchy AgX filmic tonemap (shadow-preserving
+//      linear decode & saturation) + monochrome optical micro-grain + dither.
 
 struct PostParams {
     // a = (bloom_strength, trail_persistence, exposure, time)
@@ -70,13 +70,24 @@ fn fade_trails(in: VsOut) -> @location(0) vec4<f32> {
         * step(prev_uv.y, 0.998);
     let safe_uv = clamp(prev_uv, vec2<f32>(0.001), vec2<f32>(0.999));
 
+    // Tiny divergence-free analytic curl advection (streamfunction rotated 90 deg)
+    // so swimming wakes swirl like living micro-currents without pinching or drifting wildly.
+    let t = post.a.w;
+    let tex_inv = 1.0 / vec2<f32>(textureDimensions(src));
+    let cp = safe_uv * vec2<f32>(11.0, 9.5) + vec2<f32>(t * 0.38, -t * 0.31);
+    let cq = safe_uv.x * 17.0 - safe_uv.y * 14.0 - t * 0.52;
+    let dpsi_dx = 11.0 * cos(cp.x) * cos(cp.y) + 9.35 * cos(cq);
+    let dpsi_dy = -9.5 * sin(cp.x) * sin(cp.y) - 7.70 * cos(cq);
+    let curl_v = vec2<f32>(dpsi_dy, -dpsi_dx) * 0.020;
+    let adv_uv = clamp(safe_uv - curl_v * tex_inv, vec2<f32>(0.001), vec2<f32>(0.999));
+
     // Subtle 5-tap water diffusion turns wakes into gossamer glowing ribbons.
-    let d = 0.65 / vec2<f32>(textureDimensions(src));
-    let c = textureSampleLevel(src, samp, safe_uv, 0.0).rgb * 0.64
-        + (textureSampleLevel(src, samp, clamp(safe_uv + vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
-         + textureSampleLevel(src, samp, clamp(safe_uv - vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
-         + textureSampleLevel(src, samp, clamp(safe_uv + vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
-         + textureSampleLevel(src, samp, clamp(safe_uv - vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb) * 0.09;
+    let d = 0.65 * tex_inv;
+    let c = textureSampleLevel(src, samp, adv_uv, 0.0).rgb * 0.64
+        + (textureSampleLevel(src, samp, clamp(adv_uv + vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(adv_uv - vec2<f32>(d.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(adv_uv + vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+         + textureSampleLevel(src, samp, clamp(adv_uv - vec2<f32>(0.0, d.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb) * 0.09;
 
     // Extra damping when zooming sharply so trails never stretch coarsely.
     let zoom_damp = clamp(1.0 - abs(1.0 - post.b.y) * 2.5, 0.45, 1.0);
@@ -116,11 +127,11 @@ fn bright_pass(in: VsOut) -> @location(0) vec4<f32> {
         / max(wc + w0 + w1 + w2 + w3, 1e-4);
 
     let y = luma(c);
-    let threshold = 1.10;
-    let knee = 0.45;
+    let threshold = 0.88;
+    let knee = 0.52;
     let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
-    return vec4<f32>(c * clamp(contrib, 0.0, 1.85), 1.0);
+    return vec4<f32>(c * clamp(contrib, 0.0, 1.75), 1.0);
 }
 
 // 9-tap Jimenez radial tent downsample (smooth circular halo, zero box artifacts).
@@ -194,12 +205,15 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     let max_ev = 4.026069;
     v = clamp(log2(v), vec3<f32>(min_ev), vec3<f32>(max_ev));
     v = (v - min_ev) / (max_ev - min_ev);
-    v = agx_default_contrast(v);
-    v = agx_mat_inv * v;
-    // Decode from AgX display gamma 2.2 (with 1.10 punch -> 2.42) to linear before saturation.
-    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.42));
+    v = clamp(agx_default_contrast(v), vec3<f32>(0.0), vec3<f32>(1.0));
+    v = max(agx_mat_inv * v, vec3<f32>(0.0));
+    // Exact AgX 2.2 display-to-linear decode (avoids crushing deep abyss blues).
+    v = pow(v, vec3<f32>(2.2));
+    // Toe-safe Punchy power & saturation in linear space so deep abyss shadows stay velvety.
     let lum = luma(v);
-    v = max(vec3<f32>(lum) + (v - vec3<f32>(lum)) * 1.24, vec3<f32>(0.0));
+    let punch = mix(v, pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.08)), smoothstep(0.03, 0.25, lum));
+    let p_lum = luma(punch);
+    v = max(vec3<f32>(p_lum) + (punch - vec3<f32>(p_lum)) * 1.22, vec3<f32>(0.0));
     return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -228,9 +242,9 @@ fn composite(in: VsOut) -> @location(0) vec4<f32> {
     let b_quarter = textureSample(bloom_quarter, samp, in.uv).rgb;
     let b_eighth = textureSample(bloom_eighth, samp, in.uv).rgb;
 
-    // 3-tier multi-scale bloom: crisp inner glow + velvety mid-halo + wide airy atmosphere.
-    let bloom = b_half * 0.36 + b_quarter * 0.42 + b_eighth * 0.22;
-    var hdr = scene + bloom * (post.a.x * 0.70);
+    // 3-tier blurred multi-scale bloom: velvety inner halo + mid-glow + wide airy atmosphere.
+    let bloom = b_half * 0.34 + b_quarter * 0.42 + b_eighth * 0.24;
+    var hdr = scene + bloom * (post.a.x * 0.62);
 
     // Gentle deep-water vignette.
     let centered = in.uv * 2.0 - 1.0;
@@ -242,12 +256,14 @@ fn composite(in: VsOut) -> @location(0) vec4<f32> {
     let exposure = post.a.z * mix(1.08, 0.90, smoothstep(0.12, 2.2, surrounds));
     var col = agx_tonemap(hdr * exposure);
 
-    // Luminance-exact triangular dither (~0.75 LSB in 8-bit sRGB space) applied
-    // across both software-encoded UNORM and hardware-encoded sRGB swapchains
-    // to eliminate ocean-gradient banding without adding bias.
+    // Subtle monochrome optical micro-grain (~0.35%) for dark-field film tactility
+    // combined with luminance-exact triangular dither (~0.75 LSB) against gradient banding.
+    let grain_t = fract(post.a.w * 7.31) * 19.7;
+    let grain = (ign(in.pos.xy + vec2<f32>(grain_t, grain_t * 1.618)) - 0.5) * 0.0035;
+    let grain_w = 0.55 + 0.45 * (1.0 - luma(col));
     let tri = ign(in.pos.xy) + ign(in.pos.xy + vec2<f32>(17.3, 41.7)) - 1.0;
     let srgb_dithered = clamp(
-        linear_to_srgb(col) + tri * (0.75 / 255.0),
+        linear_to_srgb(col) + grain * grain_w + tri * (0.75 / 255.0),
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );

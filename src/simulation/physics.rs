@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 const JAW_COOLDOWN_TICKS: u8 = 9;
 const BITE_ENERGY_COST: f32 = 0.9;
 const TROPHIC_TRANSFER: f32 = 0.68;
-const CARRION_SPILL_FRAC: f32 = 0.36;
+const CARRION_SPILL_FRAC: f32 = 0.32;
 const GRAPPLE_HOLD_TICKS: u8 = 22;
 /// Continuous genetic distance threshold preventing immediate mother-daughter matricide
 /// while allowing unrelated starter clades and divergent mutants to hunt each other.
@@ -174,23 +174,23 @@ fn nutrient_efficiency(kind: NutrientKind, cell_type: CellType) -> f32 {
     match kind {
         NutrientKind::Plankton => match cell_type {
             CellType::Photo => 1.0,
-            CellType::Core => 0.90,
+            CellType::Core => 0.58,
             CellType::Flagellum => 0.45,
             CellType::Jaw => 0.25,
             CellType::Eye | CellType::Armor => 0.0,
         },
         NutrientKind::Mineral => match cell_type {
             CellType::Core => 1.0,
+            CellType::Armor => 0.85,
             CellType::Flagellum => 0.55,
-            CellType::Armor => 0.45,
             CellType::Jaw => 0.40,
             CellType::Photo => 0.35,
             CellType::Eye => 0.0,
         },
         NutrientKind::Carrion => match cell_type {
             CellType::Jaw => 1.0,
-            CellType::Core => 0.65,
             CellType::Flagellum => 0.30,
+            CellType::Core => 0.28,
             CellType::Photo => 0.20,
             CellType::Eye | CellType::Armor => 0.0,
         },
@@ -524,9 +524,11 @@ impl Simulation {
                                 || (tb == CellType::Jaw && cd_b == 0)
                             {
                                 let dist = *cached_dist.get_or_insert_with(|| {
-                                    self.organisms[i]
-                                        .genome
-                                        .evolutionary_distance(&self.organisms[j].genome)
+                                    self.organisms[i].genome.evolutionary_distance_with_bodies(
+                                        &self.organisms[i].body,
+                                        &self.organisms[j].genome,
+                                        &self.organisms[j].body,
+                                    )
                                 });
                                 if ta == CellType::Jaw
                                     && cd_a == 0

@@ -417,7 +417,7 @@ impl BodyPlan {
             max_energy += c.cell_type.energy_capacity() * size_scale;
             repro_cost += c.cell_type.build_cost() * size_scale;
             let upkeep_exp = if c.cell_type == CellType::Photo {
-                1.30
+                1.14
             } else {
                 1.15
             };
@@ -436,7 +436,7 @@ impl BodyPlan {
         // Mild self-shadowing across multiple chloroplasts prevents giant Photo blobs
         // from strictly dominating every niche.
         if photo_count > 1 {
-            let shade = 1.0 / (1.0 + 0.11 * (photo_count - 1) as f32);
+            let shade = 1.0 / (1.0 + 0.04 * (photo_count - 1) as f32);
             for c in &mut cells {
                 if c.cell_type == CellType::Photo {
                     c.exposure = (c.exposure * shade).clamp(0.25, 1.0);
@@ -567,16 +567,22 @@ impl BodyPlan {
     /// Morphological distance in `[0, 1]` between two body plans (counts organ
     /// composition, total complexity, and streamlining).
     pub fn morphological_distance(&self, other: &Self) -> f32 {
-        let a = self.express();
-        let b = other.express();
-        let count_diff = (a.cells.len() as f32 - b.cells.len() as f32).abs() / 10.0;
-        let organ_diff = ((a.photo_count as f32 - b.photo_count as f32).abs()
-            + (a.flagellum_count as f32 - b.flagellum_count as f32).abs()
-            + (a.eye_count as f32 - b.eye_count as f32).abs()
-            + (a.jaw_count as f32 - b.jaw_count as f32).abs()
-            + (a.armor_count as f32 - b.armor_count as f32).abs())
+        self.express().morphological_distance(&other.express())
+    }
+}
+
+impl ExpressedBody {
+    /// Morphological distance in `[0, 1]` between two already-expressed bodies
+    /// (zero re-expression overhead in hot collision & clade loops).
+    pub fn morphological_distance(&self, other: &Self) -> f32 {
+        let count_diff = (self.cells.len() as f32 - other.cells.len() as f32).abs() / 10.0;
+        let organ_diff = ((self.photo_count as f32 - other.photo_count as f32).abs()
+            + (self.flagellum_count as f32 - other.flagellum_count as f32).abs()
+            + (self.eye_count as f32 - other.eye_count as f32).abs()
+            + (self.jaw_count as f32 - other.jaw_count as f32).abs()
+            + (self.armor_count as f32 - other.armor_count as f32).abs())
             / 10.0;
-        let shape_diff = (a.elongation - b.elongation).abs() / 2.0;
+        let shape_diff = (self.elongation - other.elongation).abs() / 2.0;
         (count_diff * 0.35 + organ_diff * 0.50 + shape_diff * 0.15).clamp(0.0, 1.0)
     }
 }
@@ -645,7 +651,20 @@ impl Genome {
 
     /// Combined morphological + neural evolutionary distance in `[0, 1]`.
     pub fn evolutionary_distance(&self, other: &Self) -> f32 {
-        let m = self.body.morphological_distance(&other.body);
+        let a = self.body.express();
+        let b = other.body.express();
+        self.evolutionary_distance_with_bodies(&a, other, &b)
+    }
+
+    /// Combined morphological + neural evolutionary distance in `[0, 1]` reusing
+    /// pre-expressed bodies to avoid redundant `BodyPlan::express()` work.
+    pub fn evolutionary_distance_with_bodies(
+        &self,
+        body: &ExpressedBody,
+        other: &Self,
+        other_body: &ExpressedBody,
+    ) -> f32 {
+        let m = body.morphological_distance(other_body);
         let b = self.brain.distance(&other.brain);
         (m * 0.68 + b * 0.32).clamp(0.0, 1.0)
     }

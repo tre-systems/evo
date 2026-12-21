@@ -15,7 +15,7 @@
 //! - `5`: Obstacle / wall left–right clearance cue (`[-1, 1]`, + = obstacle on right)
 //! - `6`: Local sunlight irradiance (`[0, 1]`)
 //! - `7`: Internal energy ratio (`[-1, 1]`, -1 = starving, +1 = full)
-//! - `8`: Carrion / alarm chemical plume left–right gradient (`[-1, 1]`, + = right)
+//! - `8`: Wounded-prey / lysis alarm chemical plume left–right gradient (`[-1, 1]`, + = right)
 //! - `9`: Internal central-pattern-generator oscillator (`sin(phase)`)
 //!
 //! Outputs (`NUM_OUTPUTS = 3`):
@@ -40,7 +40,7 @@ pub struct BrainGenome {
     pub w_hh: [[f32; NUM_HIDDEN]; NUM_HIDDEN],
     /// Hidden neuron biases `[NUM_HIDDEN]`.
     pub b_h: [f32; NUM_HIDDEN],
-    /// Hidden neuron leak rates `[NUM_HIDDEN]` in `[0.18, 0.92]` (CTRNN dynamics).
+    /// Hidden neuron leak rates `[NUM_HIDDEN]` in `[0.15, 0.94]` (CTRNN dynamics).
     pub leak: [f32; NUM_HIDDEN],
     /// Hidden → Output weights `[NUM_OUTPUTS][NUM_HIDDEN]`.
     pub w_ho: [[f32; NUM_HIDDEN]; NUM_OUTPUTS],
@@ -50,7 +50,7 @@ pub struct BrainGenome {
     pub w_io: [[f32; NUM_INPUTS]; NUM_OUTPUTS],
     /// Output neuron biases `[NUM_OUTPUTS]`.
     pub b_o: [f32; NUM_OUTPUTS],
-    /// Internal CPG oscillator frequency in radians/tick (`[0.06, 0.34]`).
+    /// Internal CPG oscillator frequency in radians/tick (`[0.06, 0.36]`).
     pub cpg_freq: f32,
 }
 

@@ -43,14 +43,17 @@
   <body class="ui-idle">
     <div id="container">
       <div id="loading" role="status" aria-live="polite">
-        <div class="loader-ring" aria-hidden="true"></div>
+        <div class="loader-mitosis" aria-hidden="true">
+          <span class="lobe lobe-a"></span>
+          <span class="lobe lobe-b"></span>
+        </div>
         <span class="loader-label">Seeding tidal pool…</span>
       </div>
 
       <main id="canvas-container">
         <canvas id="simulation-canvas" aria-label="Interactive Evo-Devo artificial life simulation"></canvas>
 
-        <!-- Persistent error/unsupported WebGPU notice -->
+        <!-- Persistent error/unsupported WebGPU or device-lost recovery notice -->
         <section id="status-notice" role="alert" aria-live="assertive" hidden>
           <div class="notice-card">
             <h1 id="status-notice-title">WebGPU required</h1>
@@ -72,33 +75,47 @@
         <!-- Subtle transient feedback toast (persistently mounted live region for screen readers) -->
         <div id="status-toast" class="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
-        <!-- Expandable Fossil Record + Muller Ribbon (pinned above bottom dock when toggled) -->
+        <!-- Expandable Fossil Record + Muller Ribbon -->
         <aside id="fossil-drawer" class="fossil-drawer ui-chrome" aria-label="Fossil record and phylogeny" hidden>
-          <div class="fossil-head">
+          <div class="drawer-sheet-head fossil-head">
             <div class="fossil-title-group">
               <span class="fossil-kicker">Fossil Record</span>
               <span id="fossil-summary" class="fossil-summary">Gen 0 protocells</span>
             </div>
-            <div class="fossil-organ-pills" id="organ-mix-pills"></div>
-            <button id="fossil-close-btn" type="button" class="icon-mini" aria-label="Hide fossil record">✕</button>
+            <button id="fossil-close-btn" type="button" class="icon-mini" aria-label="Hide fossil record" title="Close (E)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+            </button>
           </div>
-          <div id="fossil-metrics" class="fossil-metrics" hidden></div>
-          <div id="fossil-strip" class="fossil-strip" aria-label="Evolved body plans across generations"></div>
-          <div class="muller-wrap">
-            <canvas
-              id="muller-canvas"
-              class="muller-canvas"
-              width="520"
-              height="44"
-              aria-label="Muller plot of clade shares over time"
-            ></canvas>
-            <span id="muller-caption" class="muller-caption">Lineages over time · click any band to isolate</span>
+          <div class="fossil-body">
+            <div class="fossil-organ-pills" id="organ-mix-pills" aria-label="Organ share across living organisms"></div>
+            <div id="fossil-metrics" class="fossil-metrics" hidden></div>
+            <div id="fossil-strip" class="fossil-strip" aria-label="Evolved body plans across generations"></div>
+            <div class="muller-wrap">
+              <div class="muller-stage">
+                <canvas
+                  id="muller-canvas"
+                  class="muller-canvas"
+                  width="520"
+                  height="72"
+                  tabindex="0"
+                  role="img"
+                  aria-label="Muller plot of clade shares over time. Use left and right arrow keys to cycle clades and Enter to isolate."
+                ></canvas>
+                <div id="muller-tooltip" class="canvas-tooltip" hidden aria-hidden="true"></div>
+              </div>
+              <div class="muller-axes" aria-hidden="true">
+                <span id="muller-start-axis">Gen 0</span>
+                <span>0–100% pop share</span>
+                <span id="muller-now-axis">Now</span>
+              </div>
+              <span id="muller-caption" class="muller-caption">Lineages over time · click or arrow-select any band to isolate</span>
+            </div>
           </div>
         </aside>
 
-        <!-- Floating Microscope Specimen Inspector (appears when clicking any organism) -->
+        <!-- Floating Microscope Specimen Inspector (right-docked on desktop) -->
         <aside id="inspector-card" class="inspector-card" aria-label="Microscope specimen inspector" hidden>
-          <div class="inspect-head">
+          <div class="drawer-sheet-head inspect-head">
             <div class="inspect-top-row">
               <div class="inspect-id-group">
                 <span id="inspect-swatch" class="inspect-swatch" aria-hidden="true"></span>
@@ -106,13 +123,23 @@
               </div>
               <div class="inspect-actions">
                 <button
-                  id="inspect-follow-btn"
+                  id="inspect-isolate-btn"
                   class="pill-btn"
+                  type="button"
+                  aria-pressed="false"
+                  title="Isolate this clade across the tank"
+                >
+                  Isolate
+                </button>
+                <button
+                  id="inspect-follow-btn"
+                  class="pill-btn pill-follow"
                   type="button"
                   aria-pressed="false"
                   title="Track this organism with the camera"
                 >
-                  Follow
+                  <span class="follow-dot" aria-hidden="true"></span>
+                  <span id="inspect-follow-label">Follow</span>
                 </button>
                 <button
                   id="inspect-close-btn"
@@ -121,35 +148,67 @@
                   aria-label="Close inspector"
                   title="Clear selection (Esc)"
                 >
-                  ✕
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
                 </button>
               </div>
             </div>
             <div class="inspect-sub-row">
               <span id="inspect-role" class="inspect-role">Protocell</span>
               <span id="inspect-meta" class="inspect-meta">3 cells · 1 living</span>
+              <button id="inspect-parent-btn" class="parent-link" type="button" hidden></button>
             </div>
           </div>
 
-          <div class="inspect-visuals">
-            <div class="inspect-pane">
-              <span class="pane-label">Anatomy</span>
-              <canvas id="anatomy-canvas" width="116" height="130" aria-label="Magnified cellular anatomy"></canvas>
+          <div class="inspect-body">
+            <div class="inspect-visuals">
+              <div class="inspect-pane">
+                <span class="pane-label">Anatomy <span class="pane-sub">▲ fwd</span></span>
+                <canvas id="anatomy-canvas" width="116" height="148" aria-label="Magnified cellular anatomy"></canvas>
+              </div>
+              <div class="inspect-pane pane-brain">
+                <div class="pane-label">
+                  <span>Neural Net</span>
+                  <span class="pane-meta-right">
+                    <span class="brain-legend" aria-hidden="true">
+                      <i class="lg-pos"></i>+ <i class="lg-neg"></i>−
+                    </span>
+                    <span id="inspect-syn-count" class="pane-sub">0 syn</span>
+                  </span>
+                </div>
+                <div class="brain-stage">
+                  <canvas id="brain-canvas" width="216" height="148" aria-label="Live CTRNN neural network activations. Hover neurons for live values."></canvas>
+                  <div id="brain-tooltip" class="canvas-tooltip brain-tooltip" hidden aria-hidden="true"></div>
+                </div>
+              </div>
             </div>
-            <div class="inspect-pane pane-brain">
-              <span class="pane-label">Live Neural Net <span id="inspect-syn-count" class="pane-sub">0 syn</span></span>
-              <canvas id="brain-canvas" width="172" height="130" aria-label="Live CTRNN neural network activations"></canvas>
-            </div>
+
+            <div id="inspect-organs" class="inspect-organs" aria-label="Expressed organs"></div>
+
+            <dl class="inspect-stats">
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Energy</dt><dd id="inspect-energy">0%</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-energy-fill" class="stat-bar-fill"></span>
+                  <i class="stat-marker marker-starve" title="Starvation warning"></i>
+                  <i class="stat-marker marker-divide" title="Mitosis threshold (56%)"></i>
+                </div>
+              </div>
+              <div class="stat-with-bar">
+                <div class="stat-row"><dt>Age</dt><dd id="inspect-age">0/0</dd></div>
+                <div class="stat-bar" aria-hidden="true">
+                  <span id="inspect-age-fill" class="stat-bar-fill fill-age"></span>
+                </div>
+              </div>
+              <div class="stat-compact">
+                <dt>Offspring</dt>
+                <dd id="inspect-offspring">0</dd>
+              </div>
+              <div class="stat-compact">
+                <dt>Kills</dt>
+                <dd id="inspect-kills">0</dd>
+              </div>
+            </dl>
           </div>
-
-          <div id="inspect-organs" class="inspect-organs"></div>
-
-          <dl class="inspect-stats">
-            <div><dt>Energy</dt><dd id="inspect-energy">0%</dd></div>
-            <div><dt>Age</dt><dd id="inspect-age">0/0</dd></div>
-            <div><dt>Offspring</dt><dd id="inspect-offspring">0</dd></div>
-            <div><dt>Kills</dt><dd id="inspect-kills">0</dd></div>
-          </dl>
         </aside>
 
         <!-- Minimalist Mouse-Reveal Floating Command Dock (completely invisible when mouse is idle) -->
@@ -212,7 +271,7 @@
             type="button"
             aria-pressed="false"
             aria-label="Toggle sound"
-            title="Sound on/off (M)"
+            title="Enable generative sound (M)"
           >
             <svg class="ico-sound-on" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" />
@@ -231,7 +290,7 @@
             aria-label="Open lab settings"
             aria-expanded="false"
             aria-controls="controls"
-            title="Lab settings &amp; habitats (H)"
+            title="Lab settings &amp; habitats (H / L)"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
@@ -242,147 +301,306 @@
           </button>
         </nav>
 
-        <!-- Collapsible Lab Drawer (slides cleanly above dock only when opened) -->
-        <div id="controls" class="collapsed ui-chrome" role="region" aria-label="Laboratory controls">
-          <div id="controls-body">
-            <div class="panel-head">
-              <div>
-                <h2 class="brand">Evo</h2>
-                <span class="subtitle">Evo-Devo &amp; Neural Selection</span>
-              </div>
+        <!-- Left-Docked Tabbed Lab Drawer (desktop ≥1100px; bottom sheet ≤680px) -->
+        <aside id="controls" class="collapsed ui-chrome" role="region" aria-label="Laboratory controls">
+          <div class="drawer-sheet-head panel-head">
+            <div class="brand-group">
+              <h2 class="brand">Evo</h2>
+              <span class="subtitle">Evo-Devo Lab</span>
+            </div>
+            <div class="panel-head-actions">
+              <button id="new-seed" class="icon-mini" type="button" aria-label="New random seed" title="New seed (N)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.4 4.1 4.1 1.4-4.1 1.4L8 12.5 6.6 8.4 2.5 7l4.1-1.4L8 1.5z" fill="currentColor" /></svg>
+              </button>
+              <button id="reset" class="icon-mini" type="button" aria-label="Restart habitat" title="Restart habitat (R)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 2.8v2.6H9.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
               <button
                 id="controls-close"
                 class="icon-mini"
                 type="button"
                 aria-label="Close lab settings"
-                title="Close (H or Esc)"
+                title="Close (H, L or Esc)"
               >
-                ✕
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
               </button>
             </div>
+          </div>
 
-            <div class="scenario-row">
-              <select id="scenario-select" aria-label="Habitat preset" title="Choose a physical habitat">
-                <option value="tidal" selected>Tidal Pool · Sun &amp; Reef</option>
-                <option value="abyss">Abyssal Gradient · Split Basin</option>
-                <option value="pelagic">Open Pelagic · Current Arena</option>
-                <option value="soup">Primordial Soup · Single Ancestor</option>
-                <option value="random">Random Seed</option>
-              </select>
-              <button id="new-seed" class="icon-mini" type="button" aria-label="New random seed" title="New seed (N)">✦</button>
-              <button id="reset" class="icon-mini" type="button" aria-label="Restart habitat" title="Restart (R)">↻</button>
+          <div class="lab-tabs" focusgroup="tablist nomemory" role="tablist" aria-label="Laboratory panels">
+            <button type="button" role="tab" id="tab-world" data-tab="world" aria-selected="true" focusgroupstart>World</button>
+            <button type="button" role="tab" id="tab-optics" data-tab="optics" aria-selected="false">Optics</button>
+            <button type="button" role="tab" id="tab-about" data-tab="about" aria-selected="false">About</button>
+          </div>
+
+          <div id="controls-body">
+            <!-- WORLD TAB -->
+            <div id="panel-world" role="tabpanel" aria-labelledby="tab-world" data-panel="world">
+              <div class="tab-panel-inner">
+                <div class="field-group">
+                  <label class="mini-label" for="scenario-select">Habitat Preset</label>
+                  <select id="scenario-select" name="habitat" aria-label="Habitat preset" title="Choose a physical habitat">
+                    <option value="tidal" selected>Tidal Pool · Sun &amp; Reef</option>
+                    <option value="abyss">Abyssal Gradient · Split Basin</option>
+                    <option value="pelagic">Open Pelagic · Current Arena</option>
+                    <option value="soup">Primordial Soup · Single Ancestor</option>
+                    <option value="random">Random Seed</option>
+                  </select>
+                </div>
+
+                <div class="actions">
+                  <button id="pause" class="btn act" type="button" aria-pressed="false" title="Pause / Resume (Space)">
+                    <svg class="ico-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" /><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" /></svg>
+                    <svg class="ico-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3l8 5-8 5V3z" fill="currentColor" /></svg>
+                    <span id="pause-label">Pause</span>
+                  </button>
+                  <button id="cull" class="btn act btn-danger" type="button" title="Bottleneck population by half">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2L14 13H2L8 2.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M8 6.2v3.3M8 11.4v.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+                    <span>Bottleneck</span>
+                  </button>
+                  <button id="color-mode" class="btn act btn-lens" type="button" title="Cycle microscope lens: Anatomy, Lineage, Neural, Energy">
+                    <span class="lens-left">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.4" /><circle cx="8" cy="8" r="1.8" fill="currentColor" /></svg>
+                      <span>Lens</span>
+                    </span>
+                    <span id="color-mode-badge" class="lens-badge">Anatomy</span>
+                  </button>
+                </div>
+
+                <div class="shock-block">
+                  <span class="mini-label">Selection Experiments</span>
+                  <div class="shock-grid">
+                    <button type="button" class="btn shock-btn" data-shock="0" title="Dim sunlight for 14 s to pressure photosynthesizers">
+                      <span class="shock-fill" aria-hidden="true"></span>
+                      <span class="shock-content">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.8 2.4a5.6 5.6 0 1 0 2.8 9.2A4.8 4.8 0 0 1 10.8 2.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+                        <span>Solar Dim</span>
+                        <span class="shock-time" aria-hidden="true"></span>
+                      </span>
+                    </button>
+                    <button type="button" class="btn shock-btn" data-shock="1" title="Reintroduce 14 Gen-0 founders into the evolved tank (B)">
+                      <span class="shock-fill" aria-hidden="true"></span>
+                      <span class="shock-content">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="#ffd873" stroke-width="1.4" /><circle cx="8" cy="8" r="2" fill="#ffd873" /></svg>
+                        <span>Ancestors</span>
+                      </span>
+                    </button>
+                    <button type="button" class="btn shock-btn" data-shock="2" title="3.2× Evo-Devo &amp; neural mutation pulse for 12 s">
+                      <span class="shock-fill" aria-hidden="true"></span>
+                      <span class="shock-content">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5c2 2.5 6 2.5 8 5s-2 2.5-8 6M12 2.5c-2 2.5-6 2.5-8 5s2 2.5 8 6" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /></svg>
+                        <span>Mutagen</span>
+                        <span class="shock-time" aria-hidden="true"></span>
+                      </span>
+                    </button>
+                    <button type="button" class="btn shock-btn" data-shock="3" title="Seed fresh plankton &amp; hydrothermal mineral blooms (clears Solar Dim)">
+                      <span class="shock-fill" aria-hidden="true"></span>
+                      <span class="shock-content">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2C6 5.2 3.8 7.5 3.8 9.8a4.2 4.2 0 1 0 8.4 0C12.2 7.5 10 5.2 8 2.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+                        <span>Feed Plume</span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <details class="group" open>
+                  <summary>
+                    <span>Habitat Physics</span>
+                    <svg class="summary-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </summary>
+                  <div class="details-inner">
+                    <div class="ctrl">
+                      <div class="row"><label for="param-sunlight">Sunlight</label><span class="val" id="val-sunlight">1.00</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="param-sunlight" min="0.1" max="2.2" step="0.05" value="1.0" data-default="1.0" title="Double-click to reset to 1.00" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="param-nutrients">Nutrients</label><span class="val" id="val-nutrients">1.00</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="param-nutrients" min="0.2" max="2.2" step="0.05" value="1.0" data-default="1.0" title="Double-click to reset to 1.00" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="param-mutation">Mutation</label><span class="val" id="val-mutation">1.00</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="param-mutation" min="0.3" max="2.5" step="0.05" value="1.0" data-default="1.0" title="Double-click to reset to 1.00" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="param-predation">Jaw Power</label><span class="val" id="val-predation">1.00</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="param-predation" min="0.3" max="2.2" step="0.05" value="1.0" data-default="1.0" title="Double-click to reset to 1.00" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="param-currents">Currents</label><span class="val" id="val-currents">0.75</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="param-currents" min="0.0" max="1.8" step="0.05" value="0.75" data-default="0.75" title="Double-click to reset to 0.75" />
+                      </div>
+                    </div>
+                    <p class="hint-micro">Double-click any slider to reset to its habitat default.</p>
+                  </div>
+                </details>
+              </div>
             </div>
 
-            <div class="actions">
-              <button id="pause" class="btn act" type="button" aria-pressed="false" title="Pause / Resume (Space)">Pause</button>
-              <button id="cull" class="btn act" type="button" title="Bottleneck population by half">Bottleneck</button>
-              <button id="color-mode" class="btn act" type="button" title="Cycle microscope lens: Anatomy, Lineage, Neural, Energy">Lens: Anatomy</button>
+            <!-- OPTICS TAB -->
+            <div id="panel-optics" role="tabpanel" aria-labelledby="tab-optics" data-panel="optics" hidden>
+              <div class="tab-panel-inner">
+                <div class="control-row">
+                  <label for="autopilot-toggle">Autopilot microscope</label>
+                  <input id="autopilot-toggle" type="checkbox" class="switch" role="switch" title="Glide smoothly between complex evolved organisms (A)" />
+                </div>
+
+                <div class="audio-panel">
+                  <div class="audio-panel-head">
+                    <span class="mini-label">Generative Sound</span>
+                    <button
+                      id="lab-sound-btn"
+                      class="pill-btn sound-status-pill"
+                      type="button"
+                      aria-pressed="false"
+                      title="Enable or mute the Web Audio soundscape (M)"
+                    >
+                      Muted · Enable
+                    </button>
+                  </div>
+                  <div id="volume-row" class="volume-bar is-muted">
+                    <label for="volume-slider" class="vol-label">Level</label>
+                    <div class="slider-wrap">
+                      <span class="slider-tick" aria-hidden="true"></span>
+                      <input id="volume-slider" type="range" min="0" max="100" value="50" step="1" data-default="50" aria-label="Audio volume" title="Double-click to reset to 50%" />
+                    </div>
+                    <span id="volume-value" class="val">50%</span>
+                  </div>
+                </div>
+
+                <details class="group" open>
+                  <summary>
+                    <span>Microscope Optics</span>
+                    <svg class="summary-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </summary>
+                  <div class="details-inner">
+                    <div class="ctrl">
+                      <div class="row"><label for="glow">Bioluminescence</label><span class="val" id="glow-value">0.42</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="glow" min="0" max="0.80" step="0.02" value="0.42" data-default="0.42" title="Double-click to reset to 0.42" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="trails">Fluid Wakes</label><span class="val" id="trails-value">0.84</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="trails" min="0.50" max="0.95" step="0.01" value="0.84" data-default="0.84" title="Double-click to reset to 0.84" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="creature-size">Magnification</label><span class="val" id="size-value">1.15</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="creature-size" min="0.65" max="1.65" step="0.05" value="1.15" data-default="1.15" title="Double-click to reset to 1.15" />
+                      </div>
+                    </div>
+                    <div class="ctrl">
+                      <div class="row"><label for="brightness">Exposure</label><span class="val" id="brightness-value">0.96</span></div>
+                      <div class="slider-wrap">
+                        <span class="slider-tick" aria-hidden="true"></span>
+                        <input type="range" id="brightness" min="0.55" max="1.35" step="0.05" value="0.96" data-default="0.96" title="Double-click to reset to 0.96" />
+                      </div>
+                    </div>
+                  </div>
+                </details>
+
+                <div class="control-row" id="wake-row" hidden>
+                  <label for="keep-awake">Keep screen awake</label>
+                  <input id="keep-awake" type="checkbox" class="switch" role="switch" />
+                </div>
+              </div>
             </div>
 
-            <div class="shock-block">
-              <span class="mini-label">Selection Experiments</span>
-              <div class="shock-grid">
-                <button type="button" class="btn shock-btn" data-shock="0" title="Dim sunlight for 14 s to pressure photosynthesizers">Solar Dim</button>
-                <button type="button" class="btn shock-btn" data-shock="1" title="Drop 14 Gen-0 founders back into the evolved dish">Drop Gen 0</button>
-                <button type="button" class="btn shock-btn" data-shock="2" title="3.2× Evo-Devo &amp; neural mutation pulse for 12 s">Mutagen</button>
-                <button type="button" class="btn shock-btn" data-shock="3" title="Seed fresh plankton &amp; hydrothermal mineral blooms">Nutrients</button>
-              </div>
-            </div>
+            <!-- ABOUT TAB -->
+            <div id="panel-about" role="tabpanel" aria-labelledby="tab-about" data-panel="about" hidden>
+              <div class="tab-panel-inner">
+                <p class="about-copy">
+                  Multicellular marine organisms evolve physical organs and recurrent CTRNN neural brains from primitive protocells by natural selection. Running natively in Rust, WebAssembly, WebGPU, and generative Web Audio.
+                </p>
 
-            <div class="control-row">
-              <label for="autopilot-toggle">Autopilot microscope</label>
-              <input id="autopilot-toggle" type="checkbox" class="switch" role="switch" title="Glide smoothly between complex evolved organisms (A)" />
-            </div>
+                <div class="about-essays">
+                  <a class="essay-link" href="/biology">
+                    <span class="essay-title">Biology &amp; Evolution</span>
+                    <span class="essay-desc">Evo-devo body plans, energy budget, CTRNN brains, and speciation.</span>
+                  </a>
+                  <a class="essay-link" href="/sound">
+                    <span class="essay-title">Generative Sound</span>
+                    <span class="essay-desc">Dual-modal Lydian/Dorian synthesis driven by live ecology.</span>
+                  </a>
+                </div>
 
-            <div class="volume-bar">
-              <label for="volume-slider" class="vol-label">Audio</label>
-              <input id="volume-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Audio volume" />
-              <span id="volume-value" class="val">50%</span>
-            </div>
+                <div class="about-legend">
+                  <span class="mini-label">Organ Key</span>
+                  <div class="legend-grid">
+                    <span><i style="background:#67d2eb"></i>Core</span>
+                    <span><i style="background:#2bf08a"></i>Photo</span>
+                    <span><i style="background:#42dcff"></i>Flagella</span>
+                    <span><i style="background:#ffd248"></i>Eyes</span>
+                    <span><i style="background:#ff4e56"></i>Jaws</span>
+                    <span><i style="background:#8ec6cf"></i>Armor</span>
+                  </div>
+                </div>
 
-            <details class="group" open>
-              <summary>Habitat Physics</summary>
-              <div class="ctrl">
-                <div class="row"><label for="param-sunlight">Sunlight</label><span class="val" id="val-sunlight">1.00</span></div>
-                <input type="range" id="param-sunlight" min="0.1" max="2.2" step="0.05" value="1.0" />
+                <a class="credit" href="https://tre.systems" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="214" y="288" width="80" height="206" fill="currentColor" transform="rotate(22,262,295)" /><path d="M256 36 L72 476 L440 476 Z" fill="none" stroke="currentColor" stroke-width="34" stroke-linejoin="round" /><circle cx="256" cy="288" r="40" fill="currentColor" /></svg>
+                  Total Reality Engineering
+                </a>
               </div>
-              <div class="ctrl">
-                <div class="row"><label for="param-nutrients">Nutrients</label><span class="val" id="val-nutrients">1.00</span></div>
-                <input type="range" id="param-nutrients" min="0.2" max="2.2" step="0.05" value="1.0" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="param-mutation">Mutation</label><span class="val" id="val-mutation">1.00</span></div>
-                <input type="range" id="param-mutation" min="0.3" max="2.5" step="0.05" value="1.0" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="param-predation">Jaw Power</label><span class="val" id="val-predation">1.00</span></div>
-                <input type="range" id="param-predation" min="0.3" max="2.2" step="0.05" value="1.0" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="param-currents">Currents</label><span class="val" id="val-currents">0.75</span></div>
-                <input type="range" id="param-currents" min="0.0" max="1.8" step="0.05" value="0.75" />
-              </div>
-            </details>
-
-            <details class="group">
-              <summary>Optics</summary>
-              <div class="ctrl">
-                <div class="row"><label for="glow">Bioluminescence</label><span class="val" id="glow-value">0.42</span></div>
-                <input type="range" id="glow" min="0" max="0.80" step="0.02" value="0.42" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="trails">Fluid Wakes</label><span class="val" id="trails-value">0.84</span></div>
-                <input type="range" id="trails" min="0.50" max="0.95" step="0.01" value="0.84" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="creature-size">Magnification</label><span class="val" id="size-value">1.15</span></div>
-                <input type="range" id="creature-size" min="0.65" max="1.65" step="0.05" value="1.15" />
-              </div>
-              <div class="ctrl">
-                <div class="row"><label for="brightness">Exposure</label><span class="val" id="brightness-value">0.96</span></div>
-                <input type="range" id="brightness" min="0.55" max="1.35" step="0.05" value="0.96" />
-              </div>
-              <div class="control-row" id="wake-row" hidden>
-                <label for="keep-awake">Keep screen awake</label>
-                <input id="keep-awake" type="checkbox" class="switch" role="switch" />
-              </div>
-            </details>
-
-            <div class="panel-footer">
-              <div class="footer-row">
-                <a class="doclink" href="/biology">Biology</a>
-                <a class="doclink" href="/sound">Sound</a>
-                <button id="share-seed-btn" type="button" class="doclink">Share Seed</button>
-                <button id="save-poster-btn" type="button" class="doclink">Save Poster</button>
-                <button id="shortcuts-btn" type="button" class="doclink" popovertarget="shortcuts-popover">Shortcuts</button>
-              </div>
-              <a class="credit" href="https://tre.systems" target="_blank" rel="noopener noreferrer">
-                <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="214" y="288" width="80" height="206" fill="#888" transform="rotate(22,262,295)" /><path d="M256 36 L72 476 L440 476 Z" fill="none" stroke="#888" stroke-width="34" stroke-linejoin="round" /><circle cx="256" cy="288" r="40" fill="#888" /></svg>
-                Total Reality Engineering
-              </a>
             </div>
           </div>
-        </div>
+
+          <div class="panel-footer">
+            <button id="share-seed-btn" type="button" class="footer-btn" title="Copy shareable link with current habitat and seed">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 1 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 1 1-3.5-3.5L5.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+              <span>Share</span>
+            </button>
+            <button id="save-poster-btn" type="button" class="footer-btn" title="Export current microscopy frame as PNG">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M3 11.4l3.3-3 2.3 2 2-1.8 2.4 2.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              <span>Poster</span>
+            </button>
+            <button id="shortcuts-btn" type="button" class="footer-btn" popovertarget="shortcuts-popover" title="Keyboard &amp; pointer shortcuts (?)">
+              <span class="kbd-q" aria-hidden="true">?</span>
+              <span>Shortcuts</span>
+            </button>
+          </div>
+        </aside>
 
         <!-- Native Keyboard & Gesture Popover -->
         <div id="shortcuts-popover" class="shortcuts-popover" popover aria-labelledby="shortcuts-title">
           <div class="shortcuts-head">
             <h2 id="shortcuts-title">Microscope Controls</h2>
-            <button type="button" class="icon-mini" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">✕</button>
+            <button type="button" class="icon-mini" popovertarget="shortcuts-popover" popovertargetaction="hide" aria-label="Close">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+            </button>
           </div>
           <div class="shortcuts-list">
             <kbd>Click creature</kbd><span>Inspect anatomy, live neural net &amp; clade</span>
             <kbd>Click water</kbd><span>Seed organic nutrient droplets</span>
-            <kbd>Shift+Click / Dbl</kbd><span>Seed a small cluster of protocells</span>
+            <kbd>Shift+Click / Double-click</kbd><span>Seed a small cluster of protocells</span>
             <kbd>Drag / Scroll</kbd><span>Pan and magnify the microscope view</span>
             <kbd>G</kbd><span>Hyper-lapse forward +25 generations</span>
             <kbd>B</kbd><span>Drop Gen-0 ancestors back into the tank</span>
             <kbd>E</kbd><span>Toggle Fossil Record &amp; lineage strip</span>
             <kbd>1 / 4</kbd><span>Switch between 1× real-time &amp; 4× warp</span>
-            <kbd>Space</kbd><span>Pause or resume</span>
+            <kbd>Space</kbd><span>Pause or resume simulation</span>
             <kbd>A / F</kbd><span>Autopilot microscope / frame habitat</span>
             <kbd>M · ↑/↓</kbd><span>Mute or adjust generative soundscape</span>
-            <kbd>H / Esc</kbd><span>Toggle lab panel / clear selection</span>
+            <kbd>H / L</kbd><span>Toggle left-docked Lab drawer</span>
+            <kbd>? / Esc</kbd><span>Shortcuts help / close active panel</span>
           </div>
         </div>
       </main>

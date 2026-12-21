@@ -171,11 +171,40 @@ async function checkPrimaryBoot(browser) {
     await page.locator("#controls-toggle").click();
     const expanded = await page
       .locator("#controls")
-      .evaluate((el) => !el.classList.contains("collapsed"));
-    assert.equal(expanded, true, "clicking controls toggle must expand lab drawer");
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const closeBtn = document.getElementById("controls-close");
+        const cRect = closeBtn.getBoundingClientRect();
+        const topEl = document.elementFromPoint(cRect.left + cRect.width / 2, cRect.top + cRect.height / 2);
+        return {
+          open: !el.classList.contains("collapsed"),
+          dockedLeft: r.left < 60 && r.right < window.innerWidth * 0.45,
+          closeUnobstructed: Boolean(topEl && closeBtn.contains(topEl)),
+        };
+      });
+    assert.equal(expanded.open, true, "clicking controls toggle must expand lab drawer");
+    assert.equal(expanded.dockedLeft, true, "controls drawer must be left-docked on desktop >=1100px");
+    assert.equal(expanded.closeUnobstructed, true, "Lab close button must stay unobstructed in sticky header");
 
     await page.locator("#scenario-select").selectOption("abyss");
     await page.locator("#scenario-select").selectOption("soup");
+
+    // Verify Lab tabs switch cleanly and honest muted audio UI renders on Optics tab
+    await page.locator("#tab-optics").click();
+    const opticsState = await page.evaluate(() => ({
+      opticsVisible: !document.getElementById("panel-optics").hidden,
+      soundText: document.getElementById("lab-sound-btn")?.textContent?.trim() || "",
+      volMuted: document.getElementById("volume-row")?.classList.contains("is-muted") || false,
+    }));
+    assert.equal(opticsState.opticsVisible, true, "Optics tab panel must become visible");
+    assert.ok(opticsState.soundText.includes("Muted"), `Expected honest muted button label, got: ${opticsState.soundText}`);
+    assert.equal(opticsState.volMuted, true, "Volume row must be visually dimmed while muted");
+
+    await page.locator("#tab-about").click();
+    const aboutVisible = await page.locator("#panel-about").evaluate((el) => !el.hidden);
+    assert.equal(aboutVisible, true, "About tab panel must become visible");
+    await page.locator("#tab-world").click();
+
     await page.locator("#shortcuts-btn").click();
     const popoverOpen = await page
       .locator("#shortcuts-popover")
@@ -183,7 +212,7 @@ async function checkPrimaryBoot(browser) {
     assert.equal(popoverOpen, true, "shortcuts popover must open");
     await page.keyboard.press("Escape");
 
-    await page.mouse.click(40, 40);
+    await page.mouse.click(640, 400);
     const collapsedAfterOutside = await page
       .locator("#controls")
       .evaluate((el) => el.classList.contains("collapsed"));
@@ -197,7 +226,7 @@ async function checkPrimaryBoot(browser) {
     assert.equal(collapsedAfterEsc, true, "pressing Escape must collapse drawer");
 
     console.log(
-      "Smoke test passed (zero-chrome idle boot, mouse-reveal dock, WebGPU microscopy, fossils, habitats & popover verified).",
+      "Smoke test passed (zero-chrome idle boot, mouse-reveal dock, WebGPU microscopy, left-docked tabbed Lab, fossils, habitats & popover verified).",
     );
   } else {
     assert.equal(noticeHidden, false, "expected #status-notice when WebGPU is unavailable");
@@ -324,9 +353,17 @@ async function checkMobileDock(browser) {
     const controlsBox = await page.locator("#controls").boundingBox();
     assert.ok(
       controlsBox && controlsBox.x >= 0 && controlsBox.x + controlsBox.width <= 390,
-      "lab controls drawer must fit within 390px width",
+      "lab controls bottom sheet must fit within 390px width",
     );
-    console.log("Mobile 390x844 dock & drawer layout check passed.");
+    await page.locator("#controls-close").click();
+
+    await page.locator("#fossils-btn").click();
+    const fossilsBox = await page.locator("#fossil-drawer").boundingBox();
+    assert.ok(
+      fossilsBox && fossilsBox.x >= 0 && fossilsBox.x + fossilsBox.width <= 390,
+      "fossil bottom sheet must fit within 390px width",
+    );
+    console.log("Mobile 390x844 dock & unified bottom-sheet layout check passed.");
   } else {
     console.log("Mobile 390x844 check skipped dock assertions (WebGPU unavailable in headless context).");
   }

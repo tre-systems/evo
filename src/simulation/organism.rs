@@ -118,6 +118,15 @@ pub struct RenderNutrient {
 /// - `kind = 7.0`: full cellular lysis & membrane rupture burst on kill (`aux_x` = radius, `aux_y` = seed angle)
 pub type EffectRenderTuple = (f32, f32, f32, f32, f32, f32, f32, f32);
 
+/// Deferred upward-growth mutation held while parent accumulates gestation energy.
+#[derive(Clone)]
+pub(crate) struct PendingChild {
+    pub genome: Genome,
+    pub body: ExpressedBody,
+    pub structural: bool,
+    pub ticks: u16,
+}
+
 #[derive(Clone)]
 pub(crate) struct Effect {
     pub x: f32,
@@ -128,6 +137,8 @@ pub(crate) struct Effect {
     pub max_age: u32,
     pub kind: f32,
     pub hue: f32,
+    /// True on the tick the effect was created so it does not age prematurely.
+    pub fresh: bool,
     /// Optional live organism/cell tracking endpoints (`0` = untracked).
     pub src_org_id: u32,
     pub src_cell: u8,
@@ -236,6 +247,8 @@ pub struct Organism {
     pub cell_hp: Vec<f32>,
     /// Active mandible grapple lock while tearing apart a prey cell.
     pub grapple: Option<GrappleState>,
+    /// Optional gestating upward-growth mutation awaiting sufficient surplus energy.
+    pub(crate) pending_child: Option<Box<PendingChild>>,
     /// Cached world-space cell positions `(cx, cy, radius, world_angle)` for collisions & render.
     pub world_cells: Vec<(f32, f32, f32, f32)>,
     /// Previous tick world-space cell positions `(px, py)` for GPU motion interpolation & wakes.
@@ -329,6 +342,7 @@ impl Organism {
             jaw_cooldowns: vec![0; cell_count],
             cell_hp: vec![1.0; cell_count],
             grapple: None,
+            pending_child: None,
             world_cells: Vec::with_capacity(cell_count),
             prev_world_cells: Vec::with_capacity(cell_count),
         };

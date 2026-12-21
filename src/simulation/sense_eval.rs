@@ -20,7 +20,17 @@ pub(crate) struct OrgSenseProxy {
     pub x: f32,
     pub y: f32,
     pub mass: f32,
+    pub bounding_radius: f32,
+    pub photo_count: u8,
     pub has_jaw: bool,
+}
+
+#[derive(Clone, Copy)]
+struct EyeSensor {
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
 }
 
 /// Per-organism result computed in parallel via Rayon and applied deterministically.
@@ -34,16 +44,39 @@ pub(crate) struct ParallelEval {
     pub photo_gain: f32,
 }
 
-/// Check whether normalized direction `(ux, uy)` in world space lies within any
-/// expressed `Eye` cell's forward cone.
+/// Return cone-alignment visibility weight in `[0.35, 1.0]` if `(tx, ty)` is
+/// visible and unoccluded from any live `Eye` cell world position; else `0.0`.
 #[inline]
-fn in_any_eye_cone(eye_dirs: &[(f32, f32)], count: usize, ux: f32, uy: f32) -> bool {
-    for &(ex, ey) in &eye_dirs[..count] {
-        if ux * ex + uy * ey >= EYE_CONE_COS {
-            return true;
+fn best_eye_visibility(
+    eyes: &[EyeSensor],
+    count: usize,
+    tx: f32,
+    ty: f32,
+    habitat: &Habitat,
+) -> f32 {
+    let mut best_align = -1.0f32;
+    for eye in &eyes[..count] {
+        let ex = tx - eye.x;
+        let ey = ty - eye.y;
+        let d2 = ex * ex + ey * ey;
+        if d2 <= 1e-4 {
+            continue;
+        }
+        let inv_d = 1.0 / d2.sqrt();
+        let align = (ex * eye.dx + ey * eye.dy) * inv_d;
+        if align >= EYE_CONE_COS
+            && align > best_align
+            && !habitat.line_occluded_by_rock(eye.x, eye.y, tx, ty)
+        {
+            best_align = align;
         }
     }
-    false
+    if best_align >= EYE_CONE_COS {
+        let cone_w = ((best_align - EYE_CONE_COS) / (1.0 - EYE_CONE_COS)).clamp(0.0, 1.0);
+        0.35 + 0.65 * cone_w
+    } else {
+        0.0
+    }
 }
 
 /// Smooth obstacle lateral cue avoiding the discontinuous `signum()` jump at `ly == 0`.
@@ -78,14 +111,30 @@ pub(crate) fn evaluate_organism(
     let blind_sq = BLIND_SENSE_RANGE * BLIND_SENSE_RANGE;
     let has_eyes = org.body.eye_count > 0;
 
-    // Collect world-space orientation vectors for every actual Eye organ.
-    let mut eye_dirs = [(0.0f32, 0.0f32); MAX_EXPRESSED_CELLS];
+    // Collect world-space positions and orientations for every live Eye organ.
+    let mut eyes = [EyeSensor {
+        x: org.x,
+        y: org.y,
+        dx: ch,
+        dy: sh,
+    }; MAX_EXPRESSED_CELLS];
     let mut eye_n = 0usize;
     if has_eyes {
-        for c in &org.body.cells {
-            if c.cell_type == CellType::Eye && eye_n < MAX_EXPRESSED_CELLS {
-                let ang = org.heading + c.local_angle;
-                eye_dirs[eye_n] = (ang.cos(), ang.sin());
+        for (ci, c) in org.body.cells.iter().enumerate() {
+            if c.cell_type == CellType::Eye && org.is_cell_alive(ci) && eye_n < MAX_EXPRESSED_CELLS
+            {
+                let (ex, ey, _, e_ang) = org.world_cells.get(ci).copied().unwrap_or((
+                    org.x,
+                    org.y,
+                    c.radius,
+                    org.heading + c.local_angle,
+                ));
+                eyes[eye_n] = EyeSensor {
+                    x: ex,
+                    y: ey,
+                    dx: e_ang.cos(),
+                    dy: e_ang.sin(),
+                };
                 eye_n += 1;
             }
         }
@@ -106,9 +155,12 @@ pub(crate) fn evaluate_organism(
         let ux = dx / d;
         let uy = dy / d;
 
-        let visible = eye_n > 0
-            && in_any_eye_cone(&eye_dirs, eye_n, ux, uy)
-            && !habitat.line_occluded_by_rock(org.x, org.y, nut.x, nut.y);
+        let vis_w = if eye_n > 0 {
+            best_eye_visibility(&eyes, eye_n, nut.x, nut.y, habitat)
+        } else {
+            0.0
+        };
+        let visible = vis_w > 0.0;
         let tactile = d2 <= blind_sq;
         if !visible && !tactile {
             continue;
@@ -117,19 +169,17 @@ pub(crate) fn evaluate_organism(
         let lx = ux * ch + uy * sh; // +1 = ahead, -1 = behind
         let ly = -ux * sh + uy * ch; // +1 = starboard/right, -1 = port/left
         let prox = if visible {
-            (1.0 - d / range).powi(2) * 1.45
+            (1.0 - d / range).powi(2) * 1.45 * vis_w
         } else {
             (1.0 - d / BLIND_SENSE_RANGE).powi(2) * 0.42
         };
-        if lx > -0.30 || tactile {
-            if ly >= 0.0 {
-                nut_right += prox * ly;
-            } else {
-                nut_left += prox * (-ly);
-            }
-            if lx > 0.0 {
-                nut_fwd += prox * lx;
-            }
+        if ly >= 0.0 {
+            nut_right += prox * ly;
+        } else {
+            nut_left += prox * (-ly);
+        }
+        if lx > 0.0 {
+            nut_fwd += prox * lx;
         }
     }
 
@@ -150,9 +200,24 @@ pub(crate) fn evaluate_organism(
     let mut threat_left = 0.0f32;
     let mut threat_right = 0.0f32;
     let mut kin_sum = 0.0f32;
+    let mut canopy_occ = 0.0f32;
     for other in proxies {
         if other.id == org.id {
             continue;
+        }
+        // Accumulate mild vertical inter-organism canopy shading from phototrophs above.
+        if other.photo_count > 0 && other.y < org.y - 4.0 {
+            let dy_above = org.y - other.y;
+            if dy_above < 240.0 {
+                let dx_abs = (other.x - org.x).abs();
+                let horiz_span = other.bounding_radius + org.body.bounding_radius + 26.0;
+                if dx_abs < horiz_span {
+                    let horiz_w = 1.0 - dx_abs / horiz_span;
+                    let depth_w = 1.0 - dy_above / 240.0;
+                    canopy_occ +=
+                        other.photo_count as f32 * horiz_w * (0.45 + 0.55 * depth_w) * 0.08;
+                }
+            }
         }
         let dx = other.x - org.x;
         let dy = other.y - org.y;
@@ -164,9 +229,12 @@ pub(crate) fn evaluate_organism(
         let ux = dx / d;
         let uy = dy / d;
 
-        let visible = eye_n > 0
-            && in_any_eye_cone(&eye_dirs, eye_n, ux, uy)
-            && !habitat.line_occluded_by_rock(org.x, org.y, other.x, other.y);
+        let vis_w = if eye_n > 0 {
+            best_eye_visibility(&eyes, eye_n, other.x, other.y, habitat)
+        } else {
+            0.0
+        };
+        let visible = vis_w > 0.0;
         let tactile = d2 <= blind_sq;
         if !visible && !tactile {
             continue;
@@ -174,7 +242,7 @@ pub(crate) fn evaluate_organism(
 
         let ly = -ux * sh + uy * ch;
         let prox = if visible {
-            (1.0 - d / range).powi(2) * 1.35
+            (1.0 - d / range).powi(2) * 1.35 * vis_w
         } else {
             (1.0 - d / BLIND_SENSE_RANGE).powi(2) * 0.38
         };
@@ -226,14 +294,16 @@ pub(crate) fn evaluate_organism(
     let px_f = org.x + ch * wall_probe;
     let py_f = org.y + sh * wall_probe;
     if px_f.abs() > half - 26.0 || py_f.abs() > half - 26.0 {
-        let to_center_y = -org.x * sh - org.y * ch;
+        let to_center_y = org.x * sh - org.y * ch;
         let dir = smooth_side_cue(to_center_y / half.max(1.0), org.id);
         obs_lr -= dir * 0.65;
     }
     let s5_obs_lr = obs_lr.clamp(-1.0, 1.0);
 
-    // 4. Local sunlight irradiance, internal energy state, and carrion/alarm plume gradient.
-    let local_light = (habitat.sunlight_at(org.x, org.y, flow_phase) * solar_scale).clamp(0.0, 1.5);
+    // 4. Local sunlight irradiance (with vertical canopy shading), internal energy state, and lysis alarm plume gradient.
+    let canopy_shade = (1.0 - canopy_occ).clamp(0.45, 1.0);
+    let local_light = (habitat.sunlight_at(org.x, org.y, flow_phase) * solar_scale * canopy_shade)
+        .clamp(0.0, 1.5);
     let s6_light = local_light.clamp(0.0, 1.0);
     let s7_energy = ((org.energy / org.body.max_energy.max(1.0)) * 2.0 - 1.0).clamp(-1.0, 1.0);
     let (agx, agy, _) = habitat.sample_alarm_plume(org.x, org.y);
@@ -310,8 +380,8 @@ pub(crate) fn evaluate_organism(
     for (ci, c) in org.body.cells.iter().enumerate() {
         if c.cell_type == CellType::Photo {
             let (cx, cy, _, _) = org.world_cells[ci];
-            let cell_light =
-                (habitat.sunlight_at(cx, cy, flow_phase) * solar_scale).clamp(0.0, 1.6);
+            let cell_light = (habitat.sunlight_at(cx, cy, flow_phase) * solar_scale * canopy_shade)
+                .clamp(0.0, 1.6);
             let area = (c.radius / 4.0).powf(1.12);
             photo_gain += 0.56 * area * c.exposure * cell_light * crowding_shade;
         }

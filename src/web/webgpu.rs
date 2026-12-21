@@ -92,19 +92,26 @@ const _: () = {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct SimulationUniforms {
-    world_size: f32,
-    interpolation_factor: f32,
-    camera_zoom: f32,
-    camera_x: f32,
-    camera_y: f32,
-    creature_scale: f32,
-    color_mode: f32,
-    aspect: f32,
-    time: f32,
-    habitat_mode: f32,
-    shock_dim: f32,
-    shock_mutagen: f32,
+    world_size: f32,           // offset 0
+    interpolation_factor: f32, // offset 4
+    camera_zoom: f32,          // offset 8
+    camera_x: f32,             // offset 12
+    camera_y: f32,             // offset 16
+    creature_scale: f32,       // offset 20
+    color_mode: f32,           // offset 24
+    aspect: f32,               // offset 28
+    time: f32,                 // offset 32
+    habitat_mode: f32,         // offset 36
+    shock_dim: f32,            // offset 40
+    shock_mutagen: f32,        // offset 44
+    vents: [[f32; 4]; 4],      // offset 48..112: (world_x, world_y, strength, phase)
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<SimulationUniforms>() == 112);
+    assert!(std::mem::align_of::<SimulationUniforms>() <= 16);
+    assert!(std::mem::offset_of!(SimulationUniforms, vents) == 48);
+};
 
 #[wasm_bindgen]
 pub struct WebGpuRenderer {
@@ -140,6 +147,7 @@ pub struct WebGpuRenderer {
     habitat_mode: f32,
     shock_dim: f32,
     shock_mutagen: f32,
+    vents: [[f32; 4]; 4],
 }
 
 #[wasm_bindgen]
@@ -250,6 +258,7 @@ impl WebGpuRenderer {
             habitat_mode: 0.0,
             shock_dim: 0.0,
             shock_mutagen: 0.0,
+            vents: [[0.0; 4]; 4],
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -575,6 +584,7 @@ impl WebGpuRenderer {
             habitat_mode: 0.0,
             shock_dim: 0.0,
             shock_mutagen: 0.0,
+            vents: [[0.0; 4]; 4],
         })
     }
 
@@ -636,7 +646,18 @@ impl WebGpuRenderer {
 
     pub fn set_habitat_mode(&mut self, habitat: u32) {
         self.habitat_mode = habitat as f32;
+        self.rock_cache.clear();
         self.postprocess.reset_trails();
+    }
+
+    /// Updates up to 4 hydrothermal vents `[world_x, world_y, strength, phase]`,
+    /// zero-filling missing slots.
+    pub fn set_vents(&mut self, vents: &[f32]) {
+        let mut packed = [[0.0f32; 4]; 4];
+        for (slot, chunk) in packed.iter_mut().zip(vents.chunks_exact(4)) {
+            slot.copy_from_slice(chunk);
+        }
+        self.vents = packed;
     }
 
     pub fn set_shock_visuals(&mut self, dim: f32, mutagen: f32) {
@@ -695,6 +716,7 @@ impl WebGpuRenderer {
             habitat_mode: self.habitat_mode,
             shock_dim: self.shock_dim,
             shock_mutagen: self.shock_mutagen,
+            vents: self.vents,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
@@ -833,7 +855,7 @@ impl WebGpuRenderer {
             // Bind shared simulation uniforms once for all scene pipelines sharing this layout.
             pass.set_bind_group(0, &self.bind_group, &[]);
 
-            // 1) Aquatic habitat backdrop (volumetric light shafts, Voronoi caustics, vent plumes).
+            // 1) Aquatic habitat backdrop (volumetric light shafts, optical wave caustics, live vent plumes).
             pass.set_pipeline(&self.backdrop_pipeline);
             pass.draw(0..3, 0..1);
 

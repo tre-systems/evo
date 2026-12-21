@@ -10,6 +10,7 @@ struct Targets {
     trail_a_view: wgpu::TextureView,
     trail_b_view: wgpu::TextureView,
     bloom_half_view: wgpu::TextureView,
+    bloom_half_b_view: wgpu::TextureView,
     bloom_q_a_view: wgpu::TextureView,
     bloom_q_b_view: wgpu::TextureView,
     bloom_eighth_view: wgpu::TextureView,
@@ -17,6 +18,7 @@ struct Targets {
     trail_a_bg: wgpu::BindGroup,
     trail_b_bg: wgpu::BindGroup,
     bloom_half_bg: wgpu::BindGroup,
+    bloom_half_b_bg: wgpu::BindGroup,
     bloom_q_a_bg: wgpu::BindGroup,
     bloom_q_b_bg: wgpu::BindGroup,
     bloom_pyramid_bg: wgpu::BindGroup,
@@ -300,7 +302,8 @@ impl PostProcess {
         let scene_view = target(size.0, size.1, "Scene HDR");
         let trail_a_view = target(size.0 / 2, size.1 / 2, "Trail HDR A");
         let trail_b_view = target(size.0 / 2, size.1 / 2, "Trail HDR B");
-        let bloom_half_view = target(size.0 / 2, size.1 / 2, "Bloom Half");
+        let bloom_half_view = target(size.0 / 2, size.1 / 2, "Bloom Half A");
+        let bloom_half_b_view = target(size.0 / 2, size.1 / 2, "Bloom Half B");
         let bloom_q_a_view = target(size.0 / 4, size.1 / 4, "Bloom Quarter A");
         let bloom_q_b_view = target(size.0 / 4, size.1 / 4, "Bloom Quarter B");
         let bloom_eighth_view = target(size.0 / 8, size.1 / 8, "Bloom Eighth");
@@ -345,7 +348,8 @@ impl PostProcess {
             scene_bg: blur_bg(&scene_view, "Scene BG"),
             trail_a_bg: blur_bg(&trail_a_view, "Trail A BG"),
             trail_b_bg: blur_bg(&trail_b_view, "Trail B BG"),
-            bloom_half_bg: blur_bg(&bloom_half_view, "Bloom Half BG"),
+            bloom_half_bg: blur_bg(&bloom_half_view, "Bloom Half A BG"),
+            bloom_half_b_bg: blur_bg(&bloom_half_b_view, "Bloom Half B BG"),
             bloom_q_a_bg: blur_bg(&bloom_q_a_view, "Bloom Quarter A BG"),
             bloom_q_b_bg: blur_bg(&bloom_q_b_view, "Bloom Quarter B BG"),
             bloom_pyramid_bg,
@@ -353,6 +357,7 @@ impl PostProcess {
             trail_a_view,
             trail_b_view,
             bloom_half_view,
+            bloom_half_b_view,
             bloom_q_a_view,
             bloom_q_b_view,
             bloom_eighth_view,
@@ -441,7 +446,7 @@ impl PostProcess {
         render_pass.draw(0..3, 0..1);
     }
 
-    /// Run 3-tier Karis/tent/Gaussian bloom + AgX composite into `output`.
+    /// Run 3-tier Karis/tent/Gaussian bloom (including blurred 1/2 tier) + AgX composite into `output`.
     pub fn run(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
         self.pass(
             encoder,
@@ -451,6 +456,24 @@ impl PostProcess {
             None,
             None,
             "Bloom Bright",
+        );
+        self.pass(
+            encoder,
+            &self.targets.bloom_half_b_view,
+            &self.blur_h_pipeline,
+            &self.targets.bloom_half_bg,
+            None,
+            None,
+            "Bloom Half Blur H",
+        );
+        self.pass(
+            encoder,
+            &self.targets.bloom_half_view,
+            &self.blur_v_pipeline,
+            &self.targets.bloom_half_b_bg,
+            None,
+            None,
+            "Bloom Half Blur V",
         );
         self.pass(
             encoder,

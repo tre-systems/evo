@@ -1,16 +1,42 @@
 // Microscope Fossil Record, Muller Ribbon, and Live CTRNN Neural + Anatomy Inspector.
 
 const ORGAN_META = [
-  { key: "core", label: "Core", color: "#67d2eb" },
-  { key: "photo", label: "Photo", color: "#2bf08a" },
-  { key: "flagellum", label: "Flagella", color: "#42dcff" },
-  { key: "eye", label: "Eyes", color: "#ffd248" },
-  { key: "jaw", label: "Jaws", color: "#ff4e56" },
-  { key: "armor", label: "Armor", color: "#8ec6cf" },
+  { key: "core", label: "Core", short: "Core", color: "#67d2eb" },
+  { key: "photo", label: "Photo", short: "Photo", color: "#2bf08a" },
+  { key: "flagellum", label: "Flagella", short: "Flag", color: "#42dcff" },
+  { key: "eye", label: "Eyes", short: "Eyes", color: "#ffd248" },
+  { key: "jaw", label: "Jaws", short: "Jaws", color: "#ff4e56" },
+  { key: "armor", label: "Armor", short: "Armor", color: "#8ec6cf" },
 ];
 
 const INPUT_LABELS = ["Food", "Ahead", "Prey", "Threat", "Kin", "Rock", "Light", "Energy", "Plume", "CPG"];
 const OUTPUT_LABELS = ["Drive", "Turn", "Burst"];
+
+const NEURON_INFO = {
+  0: [
+    "Food — lateral scent gradient toward nearest plankton or mineral",
+    "Ahead — forward scent concentration straight ahead",
+    "Prey — bearing toward smaller vulnerable organisms",
+    "Threat — bearing toward larger jawed predators",
+    "Kin — bearing toward nearby same-clade relatives",
+    "Rock — repulsion signal from reef walls & obstacles",
+    "Light — ambient solar irradiance at organism depth",
+    "Energy — internal metabolic reserve fraction",
+    "Plume — proximity to warm hydrothermal mineral vent",
+    "CPG — rhythmic central pattern generator oscillator",
+  ],
+  1: Array.from({ length: 6 }, (_, i) => `Hidden H${i + 1} — recurrent CTRNN memory interneuron`),
+  2: [
+    "Drive — forward flagellar thrust output",
+    "Turn — left/right steering torque output",
+    "Burst — high-energy lunge & evasion impulse",
+  ],
+};
+
+const SHOCK_MAX_TICKS = {
+  0: 420, // Solar Dim: 14 s @ 30 TPS
+  2: 360, // Mutagen: 12 s @ 30 TPS
+};
 
 function hueToCss(h, s = 82, l = 58, a = 1) {
   const deg = (((h % 1) + 1) % 1) * 360;
@@ -39,10 +65,10 @@ function syncCanvasSize(canvas, cachedSize, fallbackW, fallbackH) {
  */
 function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false, size = null } = {}) {
   if (!canvas || !cells || cells.length === 0) return;
-  const { ctx, w, h } = syncCanvasSize(canvas, size, 116, 130);
+  const { ctx, w, h } = syncCanvasSize(canvas, size, 116, 148);
 
   const cx = w * 0.5;
-  const cy = h * 0.5;
+  const cy = h * 0.52;
   const bound = Math.max(bounding_radius || 14, 11);
   const scale = (Math.min(w, h) * 0.36) / bound;
 
@@ -50,11 +76,20 @@ function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { s
     ctx.strokeStyle = "rgba(154, 212, 240, 0.08)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(cx, 6);
+    ctx.moveTo(cx, 13);
     ctx.lineTo(cx, h - 6);
     ctx.moveTo(6, cy);
     ctx.lineTo(w - 6, cy);
     ctx.stroke();
+
+    // Subtle anterior direction tick (▲) pointing toward organism forward (+lx → up)
+    ctx.fillStyle = "rgba(86, 224, 200, 0.72)";
+    ctx.beginPath();
+    ctx.moveTo(cx, 5);
+    ctx.lineTo(cx - 4, 11.5);
+    ctx.lineTo(cx + 4, 11.5);
+    ctx.closePath();
+    ctx.fill();
   }
 
   // Rotate anterior (+x in organism frame) upward (-y on canvas) for clean textbook orientation!
@@ -135,7 +170,7 @@ function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { s
     }
 
     ctx.fillStyle = c.cell_type === 0 ? hueToCss(hue, 78, 56, 0.85) : meta.color;
-    ctx.globalAlpha = c.cell_type === 0 ? 0.92 : 0.78;
+    ctx.globalAlpha = c.cell_type === 0 ? 0.92 : 0.82;
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
@@ -159,18 +194,18 @@ function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { s
 
 /**
  * Draw the live firing 10→6→3 CTRNN + Braitenberg skip-connection neural network,
- * including hidden→hidden recurrent arcs and self-loops.
+ * with boosted hidden→hidden recurrent arcs, self-loops, and node hit targets for hover tooltips.
  */
-function drawLiveBrain(canvas, brain, { size = null } = {}) {
-  if (!canvas || !brain) return;
-  const { ctx, w, h } = syncCanvasSize(canvas, size, 172, 130);
+function drawLiveBrain(canvas, brain, { size = null, hoveredNode = null } = {}) {
+  if (!canvas || !brain) return [];
+  const { ctx, w, h } = syncCanvasSize(canvas, size, 216, 148);
 
   const inputs = brain.inputs || [];
   const hidden = brain.hidden || [];
   const outputs = brain.outputs || [];
 
   const padY = 12;
-  const xCols = [44, w * 0.54, w - 38];
+  const xCols = [48, w * 0.54, w - 42];
   const layerPos = (count, col) => {
     const out = [];
     const span = h - padY * 2;
@@ -188,37 +223,8 @@ function drawLiveBrain(canvas, brain, { size = null } = {}) {
   ];
   const acts = [inputs, hidden, outputs];
 
-  // 1a. Delicate hidden→hidden recurrent edges & self-loops drawn underneath feedforward edges
+  // 1a. Feedforward & Braitenberg skip synapses underneath recurrent highlights
   const synapses = brain.synapses || [];
-  for (const [fl, fi, tl, ti, weight] of synapses) {
-    if (fl !== 1 || tl !== 1) continue;
-    const p0 = pos[1]?.[fi];
-    const p1 = pos[1]?.[ti];
-    if (!p0 || !p1) continue;
-    const preAct = Math.abs(hidden[fi] ?? 0);
-    const strength = Math.min(1, Math.abs(weight) / 2.2);
-    const alpha = 0.14 + strength * 0.28 + preAct * strength * 0.34;
-    ctx.strokeStyle =
-      weight >= 0
-        ? `rgba(86, 224, 200, ${alpha.toFixed(2)})`
-        : `rgba(255, 102, 114, ${alpha.toFixed(2)})`;
-    ctx.lineWidth = 0.55 + strength * 0.95;
-    ctx.beginPath();
-    if (fi === ti) {
-      const side = fi % 2 === 0 ? -1 : 1;
-      const lr = 6.5;
-      ctx.arc(p0[0] + side * lr, p0[1], lr * 0.82, 0, Math.PI * 2);
-    } else {
-      const dy = p1[1] - p0[1];
-      const dir = fi < ti ? -1 : 1;
-      const bulge = (10 + Math.min(18, Math.abs(dy) * 0.28)) * dir;
-      ctx.moveTo(p0[0], p0[1]);
-      ctx.quadraticCurveTo(p0[0] + bulge, (p0[1] + p1[1]) * 0.5, p1[0], p1[1]);
-    }
-    ctx.stroke();
-  }
-
-  // 1b. Feedforward & Braitenberg skip synapses (green = excitatory +, coral = inhibitory -)
   for (const [fl, fi, tl, ti, weight] of synapses) {
     if (fl === 1 && tl === 1) continue;
     const p0 = pos[fl]?.[fi];
@@ -226,55 +232,117 @@ function drawLiveBrain(canvas, brain, { size = null } = {}) {
     if (!p0 || !p1) continue;
     const preAct = Math.abs(acts[fl]?.[fi] ?? 0);
     const strength = Math.min(1, Math.abs(weight) / 2.2);
-    const alpha = 0.14 + strength * 0.34 + preAct * strength * 0.45;
+    const isHovEdge =
+      hoveredNode &&
+      ((hoveredNode.l === fl && hoveredNode.i === fi) ||
+        (hoveredNode.l === tl && hoveredNode.i === ti));
+    const dimOther = hoveredNode && !isHovEdge;
+    const alpha = dimOther
+      ? 0.06
+      : isHovEdge
+        ? 0.55 + strength * 0.42
+        : 0.16 + strength * 0.32 + preAct * strength * 0.38;
     ctx.strokeStyle =
       weight >= 0
         ? `rgba(86, 224, 200, ${alpha.toFixed(2)})`
         : `rgba(255, 102, 114, ${alpha.toFixed(2)})`;
-    ctx.lineWidth = 0.65 + strength * 1.45;
+    ctx.lineWidth = (isHovEdge ? 1.15 : 0.65) + strength * (isHovEdge ? 1.65 : 1.35);
     ctx.beginPath();
     ctx.moveTo(p0[0], p0[1]);
     if (fl === 0 && tl === 2) {
-      // Subtle curve for direct Braitenberg skip links so they don't hide behind hidden nodes
-      ctx.quadraticCurveTo(w * 0.56, (p0[1] + p1[1]) * 0.5 - 10, p1[0], p1[1]);
+      ctx.quadraticCurveTo(w * 0.56, (p0[1] + p1[1]) * 0.5 - 12, p1[0], p1[1]);
     } else {
       ctx.lineTo(p1[0], p1[1]);
     }
     ctx.stroke();
   }
 
-  // 2. Neuron nodes + compact labels
-  ctx.font = '9px "JetBrains Mono", monospace';
+  // 1b. Boosted hidden→hidden curved recurrent arcs & self-loops for clear memory topology
+  for (const [fl, fi, tl, ti, weight] of synapses) {
+    if (fl !== 1 || tl !== 1) continue;
+    const p0 = pos[1]?.[fi];
+    const p1 = pos[1]?.[ti];
+    if (!p0 || !p1) continue;
+    const preAct = Math.abs(hidden[fi] ?? 0);
+    const strength = Math.min(1, Math.abs(weight) / 1.9);
+    const isHovEdge =
+      hoveredNode &&
+      hoveredNode.l === 1 &&
+      (hoveredNode.i === fi || hoveredNode.i === ti);
+    const dimOther = hoveredNode && !isHovEdge;
+    const alpha = dimOther
+      ? 0.09
+      : isHovEdge
+        ? 0.72 + strength * 0.28
+        : 0.34 + strength * 0.36 + preAct * 0.26;
+    ctx.save();
+    ctx.strokeStyle =
+      weight >= 0
+        ? `rgba(104, 244, 222, ${Math.min(1, alpha).toFixed(2)})`
+        : `rgba(255, 118, 130, ${Math.min(1, alpha).toFixed(2)})`;
+    ctx.lineWidth = (isHovEdge ? 1.45 : 0.95) + strength * 1.25;
+    ctx.beginPath();
+    if (fi === ti) {
+      const side = fi % 2 === 0 ? -1 : 1;
+      const lr = 8.2;
+      ctx.setLineDash([2.5, 1.5]);
+      ctx.arc(p0[0] + side * lr, p0[1], lr * 0.78, 0, Math.PI * 2);
+    } else {
+      const dy = p1[1] - p0[1];
+      const dir = fi < ti ? -1 : 1;
+      const bulge = (16 + Math.min(26, Math.abs(dy) * 0.34)) * dir;
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.quadraticCurveTo(p0[0] + bulge, (p0[1] + p1[1]) * 0.5, p1[0], p1[1]);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Neuron nodes + crisp labels + collect hover hit targets
+  const targets = [];
+  ctx.font = '9.5px "JetBrains Mono", monospace';
   ctx.textBaseline = "middle";
   for (let l = 0; l < 3; l++) {
     for (let i = 0; i < pos[l].length; i++) {
       const [x, y] = pos[l][i];
       const v = acts[l][i] ?? 0;
       const mag = Math.min(1, Math.abs(v));
-      const r = l === 2 ? 4.2 : 3.3;
+      const isHov = hoveredNode && hoveredNode.l === l && hoveredNode.i === i;
+      const r = (l === 2 ? 4.6 : l === 1 ? 4.0 : 3.5) + (isHov ? 1.5 : 0);
+
+      if (isHov) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 3.2, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
 
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle =
         v >= 0
-          ? `rgba(98, 238, 214, ${(0.22 + mag * 0.78).toFixed(2)})`
-          : `rgba(255, 112, 122, ${(0.22 + mag * 0.78).toFixed(2)})`;
+          ? `rgba(98, 238, 214, ${(0.24 + mag * 0.76).toFixed(2)})`
+          : `rgba(255, 112, 122, ${(0.24 + mag * 0.76).toFixed(2)})`;
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = isHov ? "#ffffff" : "rgba(255, 255, 255, 0.48)";
+      ctx.lineWidth = isHov ? 1.2 : 0.85;
       ctx.stroke();
 
       if (l === 0) {
-        ctx.fillStyle = "rgba(206, 226, 244, 0.68)";
+        ctx.fillStyle = isHov ? "#ffffff" : "rgba(210, 228, 245, 0.76)";
         ctx.textAlign = "right";
-        ctx.fillText(INPUT_LABELS[i] || `S${i}`, x - 6, y);
+        ctx.fillText(INPUT_LABELS[i] || `S${i}`, x - 7, y);
       } else if (l === 2) {
-        ctx.fillStyle = "rgba(206, 226, 244, 0.82)";
+        ctx.fillStyle = isHov ? "#ffffff" : "rgba(218, 236, 250, 0.88)";
         ctx.textAlign = "left";
-        ctx.fillText(OUTPUT_LABELS[i] || `M${i}`, x + 6, y);
+        ctx.fillText(OUTPUT_LABELS[i] || `M${i}`, x + 7, y);
       }
+
+      targets.push({ l, i, x, y, v });
     }
   }
+  return targets;
 }
 
 export class EvolutionHud {
@@ -305,6 +373,9 @@ export class EvolutionHud {
     this.fossilStrip = document.getElementById("fossil-strip");
     this.organPills = document.getElementById("organ-mix-pills");
     this.mullerCanvas = document.getElementById("muller-canvas");
+    this.mullerTooltip = document.getElementById("muller-tooltip");
+    this.mullerStartAxis = document.getElementById("muller-start-axis");
+    this.mullerNowAxis = document.getElementById("muller-now-axis");
     this.mullerCaption = document.getElementById("muller-caption");
     this.fossilsBtn = document.getElementById("fossils-btn");
     this.dockStatusBtn = document.getElementById("dock-status-btn");
@@ -314,21 +385,33 @@ export class EvolutionHud {
     this.inspectTitle = document.getElementById("inspect-title");
     this.inspectRole = document.getElementById("inspect-role");
     this.inspectMeta = document.getElementById("inspect-meta");
+    this.inspectParentBtn = document.getElementById("inspect-parent-btn");
+    this.inspectIsolateBtn = document.getElementById("inspect-isolate-btn");
     this.inspectSynCount = document.getElementById("inspect-syn-count");
     this.inspectOrgans = document.getElementById("inspect-organs");
     this.inspectEnergy = document.getElementById("inspect-energy");
+    this.inspectEnergyFill = document.getElementById("inspect-energy-fill");
     this.inspectAge = document.getElementById("inspect-age");
+    this.inspectAgeFill = document.getElementById("inspect-age-fill");
     this.inspectOffspring = document.getElementById("inspect-offspring");
     this.inspectKills = document.getElementById("inspect-kills");
     this.inspectFollowBtn = document.getElementById("inspect-follow-btn");
+    this.inspectFollowLabel = document.getElementById("inspect-follow-label");
     this.anatomyCanvas = document.getElementById("anatomy-canvas");
     this.brainCanvas = document.getElementById("brain-canvas");
+    this.brainTooltip = document.getElementById("brain-tooltip");
 
     this.highlightedClade = 0;
     this.lastColumnBands = [];
+    this.activeCladeOrder = [];
+    this.mullerHover = null;
+    this.mullerKeyIdx = -1;
+    this.brainTargets = [];
+    this.hoveredBrainNode = null;
     this.lastFossilSig = "";
     this.lastOrganSig = "";
     this.lastMixSig = "";
+    this.lastMetricsSig = "";
     this.lastAnatomyId = -1;
     this.lastInspected = null;
     this.lastPayload = null;
@@ -355,8 +438,9 @@ export class EvolutionHud {
             size: { w: width, h: height },
           });
         } else if (target === this.brainCanvas && this.lastInspected?.alive) {
-          drawLiveBrain(this.brainCanvas, this.lastInspected.brain, {
+          this.brainTargets = drawLiveBrain(this.brainCanvas, this.lastInspected.brain, {
             size: { w: width, h: height },
+            hoveredNode: this.hoveredBrainNode,
           });
         }
       }
@@ -369,15 +453,24 @@ export class EvolutionHud {
   reset() {
     this.highlightedClade = 0;
     this.lastColumnBands = [];
+    this.activeCladeOrder = [];
+    this.mullerHover = null;
+    this.mullerKeyIdx = -1;
+    this.brainTargets = [];
+    this.hoveredBrainNode = null;
     this.lastFossilSig = "";
     this.lastOrganSig = "";
     this.lastMixSig = "";
+    this.lastMetricsSig = "";
     this.lastAnatomyId = -1;
     this.lastInspected = null;
     this.lastPayload = null;
     this.suppressDeathNotice = true;
     if (this.inspectorCard) this.inspectorCard.hidden = true;
     if (this.fossilMetrics) this.fossilMetrics.hidden = true;
+    if (this.mullerTooltip) this.mullerTooltip.hidden = true;
+    if (this.brainTooltip) this.brainTooltip.hidden = true;
+    this.updateShockButtons([0, 0]);
   }
 
   bindEvents() {
@@ -392,7 +485,40 @@ export class EvolutionHud {
     this.inspectFollowBtn?.addEventListener("click", () => {
       this.onToggleFollow?.();
     });
+    this.inspectIsolateBtn?.addEventListener("click", () => {
+      if (!this.lastInspected?.clade_id) return;
+      const cid = this.lastInspected.clade_id;
+      const next = this.highlightedClade === cid ? 0 : cid;
+      this.onSelectClade?.(next);
+    });
+    this.inspectParentBtn?.addEventListener("click", () => {
+      const pid = this.lastInspected?.parent_clade || 0;
+      if (pid <= 0 || this.inspectParentBtn.getAttribute("aria-disabled") === "true") return;
+      const next = this.highlightedClade === pid ? 0 : pid;
+      this.onSelectClade?.(next);
+    });
 
+    // Muller plot hover crosshair + click + keyboard cycling
+    this.mullerCanvas?.addEventListener("pointermove", (e) => {
+      const hit = this.hitTestMuller(e.clientX, e.clientY);
+      if (hit) {
+        this.mullerHover = hit;
+        this.positionMullerTooltip(hit);
+      } else {
+        this.mullerHover = null;
+        if (this.mullerTooltip) this.mullerTooltip.hidden = true;
+      }
+      if (this.lastPayload?.snapshots) {
+        this.drawMuller(this.lastPayload.snapshots);
+      }
+    });
+    this.mullerCanvas?.addEventListener("pointerleave", () => {
+      this.mullerHover = null;
+      if (this.mullerTooltip) this.mullerTooltip.hidden = true;
+      if (this.lastPayload?.snapshots) {
+        this.drawMuller(this.lastPayload.snapshots);
+      }
+    });
     this.mullerCanvas?.addEventListener("click", (e) => {
       const hit = this.hitTestMuller(e.clientX, e.clientY);
       if (!hit || hit.id === 0) {
@@ -402,6 +528,96 @@ export class EvolutionHud {
         this.onSelectClade?.(next);
       }
     });
+    this.mullerCanvas?.addEventListener("keydown", (e) => {
+      const ids = this.activeCladeOrder.filter((id) => id > 0);
+      if (ids.length === 0) return;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        this.mullerKeyIdx = (this.mullerKeyIdx + 1) % ids.length;
+        this.onSelectClade?.(ids[this.mullerKeyIdx]);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        this.mullerKeyIdx = (this.mullerKeyIdx - 1 + ids.length) % ids.length;
+        this.onSelectClade?.(ids[this.mullerKeyIdx]);
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (this.mullerKeyIdx >= 0 && this.mullerKeyIdx < ids.length) {
+          const cid = ids[this.mullerKeyIdx];
+          this.onSelectClade?.(cid === this.highlightedClade ? 0 : cid);
+        }
+      } else if (e.key === "Escape" && this.highlightedClade > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.onSelectClade?.(0);
+      }
+    });
+
+    // Live Neural Net neuron hover tooltips
+    this.brainCanvas?.addEventListener("pointermove", (e) => {
+      const rect = this.brainCanvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      let best = null;
+      let bestDist = 14;
+      for (const t of this.brainTargets) {
+        const d = Math.hypot(px - t.x, py - t.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = t;
+        }
+      }
+      this.hoveredBrainNode = best;
+      if (best && this.brainTooltip) {
+        const desc = NEURON_INFO[best.l]?.[best.i] || `Node ${best.i}`;
+        const sign = best.v >= 0 ? "+" : "";
+        this.brainTooltip.textContent = `${sign}${best.v.toFixed(2)} · ${desc}`;
+        this.brainTooltip.hidden = false;
+        const left = best.x < rect.width * 0.55 ? Math.min(rect.width - 120, best.x + 12) : Math.max(4, best.x - 170);
+        const top = Math.max(4, Math.min(rect.height - 46, best.y - 18));
+        this.brainTooltip.style.left = `${left}px`;
+        this.brainTooltip.style.top = `${top}px`;
+      } else if (this.brainTooltip) {
+        this.brainTooltip.hidden = true;
+      }
+      if (this.lastInspected?.alive) {
+        this.brainTargets = drawLiveBrain(this.brainCanvas, this.lastInspected.brain, {
+          size: this.canvasSizes.get(this.brainCanvas) || null,
+          hoveredNode: this.hoveredBrainNode,
+        });
+      }
+    });
+    this.brainCanvas?.addEventListener("pointerleave", () => {
+      this.hoveredBrainNode = null;
+      if (this.brainTooltip) this.brainTooltip.hidden = true;
+      if (this.lastInspected?.alive) {
+        this.brainTargets = drawLiveBrain(this.brainCanvas, this.lastInspected.brain, {
+          size: this.canvasSizes.get(this.brainCanvas) || null,
+          hoveredNode: null,
+        });
+      }
+    });
+  }
+
+  updateShockButtons(shocks) {
+    const dimTicks = shocks?.[0] ?? 0;
+    const mutTicks = shocks?.[1] ?? 0;
+    const entries = [
+      [0, dimTicks, SHOCK_MAX_TICKS[0]],
+      [2, mutTicks, SHOCK_MAX_TICKS[2]],
+    ];
+    for (const [kind, rem, maxTicks] of entries) {
+      const btn = document.querySelector(`.shock-btn[data-shock="${kind}"]`);
+      if (!btn) continue;
+      const active = rem > 0;
+      const frac = active ? Math.max(0, Math.min(1, rem / maxTicks)) : 0;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.style.setProperty("--shock-progress", frac.toFixed(3));
+      const timerEl = btn.querySelector(".shock-time");
+      if (timerEl) {
+        timerEl.textContent = active ? `${Math.max(1, Math.ceil(rem / 30))}s` : "";
+      }
+    }
   }
 
   isFossilsOpen() {
@@ -429,12 +645,18 @@ export class EvolutionHud {
         this.drawMuller(this.lastPayload.snapshots || []);
       }
     } else if (wasOpen) {
+      this.mullerHover = null;
+      if (this.mullerTooltip) this.mullerTooltip.hidden = true;
       this.onFossilsClosed?.();
     }
   }
 
   setFollowState(following) {
-    this.inspectFollowBtn?.setAttribute("aria-pressed", String(Boolean(following)));
+    const on = Boolean(following);
+    this.inspectFollowBtn?.setAttribute("aria-pressed", String(on));
+    if (this.inspectFollowLabel) {
+      this.inspectFollowLabel.textContent = on ? "Following" : "Follow";
+    }
   }
 
   update({ payload, highlightedClade, inspected }) {
@@ -450,22 +672,53 @@ export class EvolutionHud {
 
       if (this.isFossilsOpen()) {
         if (this.fossilSummary) {
+          const cladeN = latest.active_clades;
+          const cladeWord = cladeN === 1 ? "clade" : "clades";
           const anc = payload.ancestor_alive > 0 ? ` · ${payload.ancestor_alive} Gen-0 alive` : "";
-          this.fossilSummary.textContent = `${latest.active_clades} clades · ${latest.mean_synapses.toFixed(0)} syn${anc}`;
+          this.fossilSummary.innerHTML =
+            `${cladeN} ${cladeWord} · ` +
+            `<span title="Mean active synaptic weights per living neural network">${latest.mean_synapses.toFixed(0)} syn</span>` +
+            anc;
+        }
+        if (this.mullerStartAxis) {
+          this.mullerStartAxis.textContent = `Gen ${snaps[0].max_gen}`;
+        }
+        if (this.mullerNowAxis) {
+          this.mullerNowAxis.textContent = `Gen ${latest.max_gen}`;
         }
         if (this.fossilMetrics) {
-          const parts = [];
+          const chips = [];
           if (typeof payload.shannon_diversity === "number" && Number.isFinite(payload.shannon_diversity)) {
-            parts.push(`H′ ${payload.shannon_diversity.toFixed(2)}`);
+            chips.push(
+              `<span class="metric-chip" title="Shannon diversity index H′ (in nats): higher means more evenly balanced living clades">H′ <b>${payload.shannon_diversity.toFixed(2)}</b></span>`,
+            );
           }
           if (typeof payload.extinction_count === "number" && Number.isFinite(payload.extinction_count)) {
-            parts.push(`${payload.extinction_count} extinct`);
+            chips.push(
+              `<span class="metric-chip" title="Cumulative established clades that have gone extinct"><b>${payload.extinction_count}</b> extinct</span>`,
+            );
           }
           if (typeof payload.mean_hunting_score === "number" && Number.isFinite(payload.mean_hunting_score)) {
-            parts.push(`hunt ${payload.mean_hunting_score.toFixed(2)}`);
+            const predHunt =
+              typeof payload.mean_predator_hunting_score === "number" &&
+              Number.isFinite(payload.mean_predator_hunting_score)
+                ? ` · predators only: ${payload.mean_predator_hunting_score.toFixed(2)}`
+                : "";
+            chips.push(
+              `<span class="metric-chip" title="Mean predation hunting index (0–1) across living organisms${predHunt}">hunt <b>${payload.mean_hunting_score.toFixed(2)}</b></span>`,
+            );
           }
-          if (parts.length > 0) {
-            this.fossilMetrics.textContent = parts.join(" · ");
+          if (typeof payload.predator_share === "number" && Number.isFinite(payload.predator_share)) {
+            chips.push(
+              `<span class="metric-chip" title="Share of living organisms carrying at least one jaw cell">pred <b>${Math.round(payload.predator_share * 100)}%</b></span>`,
+            );
+          }
+          if (chips.length > 0) {
+            const sig = chips.join("|");
+            if (sig !== this.lastMetricsSig) {
+              this.lastMetricsSig = sig;
+              this.fossilMetrics.innerHTML = chips.join("");
+            }
             this.fossilMetrics.hidden = false;
           } else {
             this.fossilMetrics.hidden = true;
@@ -473,19 +726,19 @@ export class EvolutionHud {
         }
         if (this.organPills) {
           const mixItems = [
-            ["Photo", "#2bf08a", Math.round(latest.photo_share * 100)],
-            ["Flagella", "#42dcff", Math.round(latest.flagellum_share * 100)],
-            ["Eyes", "#ffd248", Math.round(latest.eye_share * 100)],
-            ["Jaws", "#ff4e56", Math.round(latest.jaw_share * 100)],
-            ["Armor", "#c2adf9", Math.round(latest.armor_share * 100)],
+            [ORGAN_META[1], Math.round(latest.photo_share * 100)],
+            [ORGAN_META[2], Math.round(latest.flagellum_share * 100)],
+            [ORGAN_META[3], Math.round(latest.eye_share * 100)],
+            [ORGAN_META[4], Math.round(latest.jaw_share * 100)],
+            [ORGAN_META[5], Math.round(latest.armor_share * 100)],
           ];
-          const mixSig = mixItems.map(([, , pct]) => pct).join(",");
+          const mixSig = mixItems.map(([, pct]) => pct).join(",");
           if (mixSig !== this.lastMixSig) {
             this.lastMixSig = mixSig;
             this.organPills.innerHTML = mixItems
               .map(
-                ([label, color, pct]) =>
-                  `<span class="organ-dot" title="${label}: ${pct}%"><i style="background:${color}" aria-hidden="true"></i>${pct}%<span class="sr-only"> ${label}</span></span>`,
+                ([m, pct]) =>
+                  `<span class="organ-dot" title="${m.label}: ${pct}% of living cells"><i style="background:${m.color}" aria-hidden="true"></i>${m.short} <strong>${pct}%</strong></span>`,
               )
               .join("");
           }
@@ -499,11 +752,11 @@ export class EvolutionHud {
     if (this.mullerCaption) {
       this.mullerCaption.textContent =
         this.highlightedClade > 0
-          ? `Isolating Clade #${this.highlightedClade} · click to clear`
-          : "Lineages over time · click any band to isolate";
+          ? `Isolating Clade #${this.highlightedClade} · click or press Esc to clear`
+          : "Lineages over time · click or arrow-select any band to isolate";
     }
 
-    this.renderInspector(inspected);
+    this.renderInspector(inspected, snaps);
   }
 
   renderFossilStrip(payload) {
@@ -518,18 +771,42 @@ export class EvolutionHud {
     this.lastFossilSig = sig;
 
     this.fossilStrip.innerHTML = "";
-    const list = items.map((f, idx) => ({ ...f, isLive: false, label: idx === 0 ? "Gen 0" : `Gen ${f.generation}` }));
-    if (live && (list.length === 0 || list[list.length - 1].generation !== live.generation || list[list.length - 1].clade_id !== live.clade_id)) {
-      list.push({ ...live, isLive: true, label: `Now · G${live.generation}` });
+    const list = items.map((f, idx) => ({
+      ...f,
+      isLive: false,
+      label: idx === 0 ? "Gen 0" : `Gen ${f.generation}`,
+      tooltip: `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id} (born G${f.generation})`,
+    }));
+    if (
+      live &&
+      (list.length === 0 ||
+        list[list.length - 1].generation !== live.generation ||
+        list[list.length - 1].clade_id !== live.clade_id)
+    ) {
+      list.push({
+        ...live,
+        isLive: true,
+        label: `Dom · born G${live.generation}`,
+        tooltip: `Current dominant lineage: ${live.role} · ${live.cell_count} cells · Clade #${live.clade_id} (originated Gen ${live.generation})`,
+      });
     }
 
-    for (const f of list) {
+    this.fossilStrip.classList.toggle("is-sparse", list.length <= 2);
+
+    list.forEach((f, idx) => {
+      if (idx > 0) {
+        const conn = document.createElement("span");
+        conn.className = "fossil-connector";
+        conn.setAttribute("aria-hidden", "true");
+        this.fossilStrip.appendChild(conn);
+      }
+
       const card = document.createElement("button");
       card.type = "button";
       card.className = "fossil-card" + (f.isLive ? " is-live" : "");
       card.dataset.cladeId = String(f.clade_id);
       card.setAttribute("aria-pressed", String(f.clade_id === this.highlightedClade));
-      card.title = `${f.role} · ${f.cell_count} cells · Clade #${f.clade_id}`;
+      card.title = f.tooltip;
       card.addEventListener("click", () => {
         const next = f.clade_id === this.highlightedClade ? 0 : f.clade_id;
         this.onSelectClade?.(next);
@@ -548,7 +825,7 @@ export class EvolutionHud {
       card.append(cv, genEl, roleEl);
       this.fossilStrip.appendChild(card);
       drawSpecimenAnatomy(cv, f, { size: { w: 58, h: 58 } });
-    }
+    });
   }
 
   syncFossilCardPressed() {
@@ -559,16 +836,29 @@ export class EvolutionHud {
     }
   }
 
+  positionMullerTooltip(hit) {
+    if (!this.mullerTooltip || !this.mullerCanvas) return;
+    const rect = this.mullerCanvas.getBoundingClientRect();
+    const label = hit.id === 0 ? "Other minor clades" : `Clade #${hit.id}`;
+    this.mullerTooltip.textContent = `${label} · ${Math.round(hit.share * 100)}% (${hit.count}) · Gen ${hit.maxGen}`;
+    this.mullerTooltip.hidden = false;
+    const tipX = Math.max(4, Math.min(rect.width - 190, hit.x + 10));
+    const tipY = Math.max(4, Math.min(rect.height - 26, hit.y - 24));
+    this.mullerTooltip.style.left = `${tipX}px`;
+    this.mullerTooltip.style.top = `${tipY}px`;
+  }
+
   drawMuller(snapshots) {
     if (!this.mullerCanvas) return;
     const { ctx, w, h } = syncCanvasSize(
       this.mullerCanvas,
       this.canvasSizes.get(this.mullerCanvas),
       520,
-      44,
+      72,
     );
     if (snapshots.length < 2) {
       this.lastColumnBands = [];
+      this.activeCladeOrder = [];
       ctx.font = '11px "JetBrains Mono", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -588,6 +878,7 @@ export class EvolutionHud {
       }
     }
     cladeOrder.sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
+    this.activeCladeOrder = cladeOrder;
 
     const colCount = snapshots.length;
     const series = new Map();
@@ -604,16 +895,17 @@ export class EvolutionHud {
       let cursor = 0;
       const bands = [];
       for (const id of cladeOrder) {
-        const share = (map.get(id) || 0) / total;
+        const count = map.get(id) || 0;
+        const share = count / total;
         const y0 = cursor * h;
         const y1 = (cursor + share) * h;
         cursor += share;
         const s = series.get(id);
         s.y0[i] = y0;
         s.y1[i] = y1;
-        if (share > 0.004) bands.push({ id, y0, y1 });
+        if (share > 0.004) bands.push({ id, y0, y1, share, count, maxGen: snap.max_gen });
       }
-      this.lastColumnBands.push({ bands });
+      this.lastColumnBands.push({ bands, maxGen: snap.max_gen });
     }
 
     const xAt = (i) => (i / (colCount - 1)) * w;
@@ -621,8 +913,9 @@ export class EvolutionHud {
       const meta = cladeMeta.get(id);
       const s = series.get(id);
       const isHi = this.highlightedClade > 0 && id === this.highlightedClade;
-      const isDim = this.highlightedClade > 0 && id !== this.highlightedClade;
-      const alpha = id === 0 ? 0.28 : isHi ? 0.95 : isDim ? 0.20 : 0.78;
+      const isHov = this.mullerHover && this.mullerHover.id === id;
+      const isDim = this.highlightedClade > 0 && id !== this.highlightedClade && !isHov;
+      const alpha = id === 0 ? 0.28 : isHi ? 0.96 : isHov ? 0.90 : isDim ? 0.18 : 0.78;
 
       ctx.beginPath();
       ctx.moveTo(xAt(0), s.y0[0]);
@@ -630,13 +923,38 @@ export class EvolutionHud {
       for (let i = colCount - 1; i >= 0; i--) ctx.lineTo(xAt(i), s.y1[i]);
       ctx.closePath();
 
-      ctx.fillStyle = hueToCss(meta.hue, 80, isHi ? 62 : 52, alpha);
+      ctx.fillStyle = hueToCss(meta.hue, 80, isHi || isHov ? 62 : 52, alpha);
       ctx.fill();
-      if (isHi) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        ctx.lineWidth = 1.2;
+      if (isHi || isHov) {
+        ctx.strokeStyle = isHi ? "rgba(255, 255, 255, 0.90)" : "rgba(255, 255, 255, 0.50)";
+        ctx.lineWidth = isHi ? 1.3 : 0.9;
         ctx.stroke();
       }
+    }
+
+    // Subtle horizontal 25 / 50 / 75% axis guides
+    ctx.save();
+    ctx.strokeStyle = "rgba(218, 234, 248, 0.10)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const gy = Math.round(h * frac) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Hover crosshair
+    if (this.mullerHover) {
+      const cx = Math.max(0.5, Math.min(w - 0.5, this.mullerHover.x));
+      ctx.strokeStyle = "rgba(238, 246, 252, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, h);
+      ctx.stroke();
     }
   }
 
@@ -650,8 +968,10 @@ export class EvolutionHud {
       this.lastColumnBands.length - 1,
       Math.max(0, Math.round((x / Math.max(rect.width, 1)) * (this.lastColumnBands.length - 1)))
     );
+    const scaleY = (this.canvasSizes.get(this.mullerCanvas)?.h || rect.height || 72) / Math.max(rect.height, 1);
+    const ly = y * scaleY;
     for (const b of this.lastColumnBands[idx].bands) {
-      if (y >= b.y0 && y <= b.y1) return b;
+      if (ly >= b.y0 && ly <= b.y1) return { ...b, x, y, idx };
     }
     return null;
   }
@@ -660,11 +980,13 @@ export class EvolutionHud {
     this.suppressDeathNotice = true;
   }
 
-  renderInspector(spec) {
+  renderInspector(spec, snaps = []) {
     if (!this.inspectorCard) return;
     const wasOpen = this.isInspectorOpen();
     if (!spec || !spec.alive) {
       this.inspectorCard.hidden = true;
+      this.hoveredBrainNode = null;
+      if (this.brainTooltip) this.brainTooltip.hidden = true;
       this.lastAnatomyId = -1;
       this.lastOrganSig = "";
       this.lastInspected = null;
@@ -688,6 +1010,11 @@ export class EvolutionHud {
         ? `Gen-0 Ancestor · Clade #${spec.clade_id}`
         : `Clade #${spec.clade_id} · Gen ${spec.generation}`;
     }
+    if (this.inspectIsolateBtn) {
+      const isolated = this.highlightedClade === spec.clade_id;
+      this.inspectIsolateBtn.setAttribute("aria-pressed", String(isolated));
+      this.inspectIsolateBtn.textContent = isolated ? "Isolated" : "Isolate";
+    }
     if (this.inspectRole) {
       this.inspectRole.textContent = spec.is_ancestor ? "Gen-0 Founder" : spec.role;
       this.inspectRole.className =
@@ -696,8 +1023,23 @@ export class EvolutionHud {
     }
     if (this.inspectMeta) {
       const share = Math.round(spec.clade_share * 100);
-      const branch = spec.parent_clade > 0 ? ` · from #${spec.parent_clade}` : "";
-      this.inspectMeta.textContent = `${spec.cell_count} cells · ${spec.clade_pop} alive (${share}%)${branch}`;
+      this.inspectMeta.textContent = `${spec.cell_count} cells · ${spec.clade_pop} alive (${share}%)`;
+    }
+    if (this.inspectParentBtn) {
+      if (spec.parent_clade > 0) {
+        const latest = snaps.length > 0 ? snaps[snaps.length - 1] : null;
+        const parentAlive = !latest || (latest.clades || []).some((c) => c.id === spec.parent_clade && c.count > 0);
+        this.inspectParentBtn.hidden = false;
+        this.inspectParentBtn.setAttribute("aria-disabled", String(!parentAlive));
+        this.inspectParentBtn.textContent = parentAlive
+          ? `from #${spec.parent_clade}`
+          : `from #${spec.parent_clade} (extinct)`;
+        this.inspectParentBtn.title = parentAlive
+          ? `Isolate parent Clade #${spec.parent_clade}`
+          : `Parent Clade #${spec.parent_clade} has no living members`;
+      } else {
+        this.inspectParentBtn.hidden = true;
+      }
     }
     if (this.inspectSynCount) {
       this.inspectSynCount.textContent = `${spec.brain?.active_synapses ?? 0} syn`;
@@ -712,8 +1054,9 @@ export class EvolutionHud {
       });
     }
     // Always update the live firing neural network diagram!
-    drawLiveBrain(this.brainCanvas, spec.brain, {
+    this.brainTargets = drawLiveBrain(this.brainCanvas, spec.brain, {
       size: this.canvasSizes.get(this.brainCanvas) || null,
+      hoveredNode: this.hoveredBrainNode,
     });
 
     if (this.inspectOrgans) {
@@ -736,12 +1079,24 @@ export class EvolutionHud {
       }
     }
 
+    const energyPct = Math.max(0, Math.min(100, Math.round((spec.energy / Math.max(1, spec.max_energy)) * 100)));
     if (this.inspectEnergy) {
-      this.inspectEnergy.textContent = `${Math.round((spec.energy / Math.max(1, spec.max_energy)) * 100)}%`;
+      this.inspectEnergy.textContent = `${energyPct}%`;
     }
+    if (this.inspectEnergyFill) {
+      this.inspectEnergyFill.style.width = `${energyPct}%`;
+      this.inspectEnergyFill.classList.toggle("is-starving", energyPct < 18);
+      this.inspectEnergyFill.classList.toggle("is-ready", energyPct >= 56);
+    }
+
+    const agePct = Math.max(0, Math.min(100, Math.round((spec.age / Math.max(1, spec.max_age)) * 100)));
     if (this.inspectAge) {
       this.inspectAge.textContent = `${spec.age}/${spec.max_age}`;
     }
+    if (this.inspectAgeFill) {
+      this.inspectAgeFill.style.width = `${agePct}%`;
+    }
+
     if (this.inspectOffspring) {
       this.inspectOffspring.textContent = `${spec.offspring_count}`;
     }

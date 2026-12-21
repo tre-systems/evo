@@ -1,22 +1,31 @@
 // Evo v2 Generative Aquatic Soundscape — built directly on the synthesis craft
 // of geno-2 & cymion (zero sample files, 100% Web Audio synthesis):
 //   - Master chain: fixed pre-FX bus → 34 Hz HP → 680 Hz (-3.2 dB) warmth
-//     mid-carve → breathing dynamic LP (1850–4000 Hz, 0.10 Hz breath LFO) →
+//     mid-carve → breathing dynamic LP (950–4400 Hz, 0.10 Hz breath LFO) →
 //     parallel tanh(2.1x) tape saturator (16% wet / 84% dry) → glue comp
-//     (-18 dB, 2.8:1) → soft-knee limiter (-2.5 dB, knee 6 dB, 20:1) →
-//     soft ceiling shaper (0.985 peak safety) → post-limiter user outputGain.
+//     (-18 dB, 2.8:1, ~1.09 makeup / -1 dB trimmed) → soft-knee limiter
+//     (-2.5 dB, knee 6 dB, 20:1) → 4x-oversampled C² cubic soft ceiling
+//     shaper (0.950 peak, slope 0 at ±1.0, odd length 2049) → post-limiter
+//     user outputGain.
+//   - Crystalline clarity bus: high-passed (1200 Hz) + +3 dB 3.2 kHz high-shelf
+//     bypass around masterLp/saturator feeding straight into comp so division
+//     plucks and armor deflection ticks sparkle cleanly even in dark habitats.
 //   - Space buses:
 //       1. 24 ms pre-delayed, 12-tap decorrelated early-reflection (2.7–4.7 ms
 //          balanced L/R jitter, 0.34 amp), 6.0 s -60 dB darkening stereo hall
-//          convolver (0.6 s cosine tail fade, 3.4 kHz post-LP)
-//       2. Asymmetric stereo ping-pong dub delay (0.535 s L / 0.357 s R,
-//          160 Hz HP, 1950/1650 Hz tone LPs, cross-coupled feedback panned ±0.70)
-//   - Evolutionary orchestration: the musical ensemble evolves with living body
-//     plans, ecological depth, solar irradiance, and mutagen pulses — dual-voiced
-//     D/G/A Lydian↔Dorian harmony (zero quarter-tone pitch bending), optional
-//     sunlit #4 shimmer whisper, organ-weighted voices, micro-cues for division,
-//     lysis, and armor deflection, natural phrase rests, and a subtle inspected
-//     organism pulse.
+//          convolver (0.6 s cosine tail fade, 3.4 kHz post-LP) with subtle
+//          0.07 Hz hydrophone swell on air and reverb wet return.
+//       2. Habitat-adaptive asymmetric stereo ping-pong dub delay
+//          (0.375/0.25 s Tidal, 0.535/0.357 s Abyssal, 0.66/0.44 s Pelagic,
+//          0.48/0.32 s Primordial; 160 Hz HP, 1950/1650 Hz tone LPs,
+//          cross-coupled feedback).
+//   - Evolutionary orchestration: per-habitat roots & timbres (setHabitat 0..3:
+//     TidalPool D/G, AbyssalGradient C/F, OpenPelagic D/A/G, PrimordialSoup
+//     F/C), steepened Lydian↔Dorian dual-voicing S-curve (0.38..0.62), smooth
+//     #4 gating (out by dorianWeight ≥ 0.40 and suppressed 4 s across root
+//     shifts), 3–4 note phraseMotif call-and-response echoes, sinusoidal phrase
+//     velocity arcs, strict register separation (pad LP ≤ 700 Hz), and a
+//     consonant root/5th/9th inspected-organism breath.
 
 const A4_HZ = 440.0;
 const LOOKAHEAD_SEC = 0.25;
@@ -29,6 +38,8 @@ const VOICE_STEAL_FADE_SEC = 0.022;
 const MAX_POLYPHONY = 14;
 const RESERVED_CUE_SLOTS = 3;
 const PRE_FX_NOMINAL_GAIN = 0.85;
+const SHARP4_ROOT_SHIFT_SUPPRESS_SEC = 4.0;
+const SOLAR_DIP_SEC = 2.6;
 
 // Lydian (sunlit, photosynthetic, thriving) ↔ Dorian (deep, predatory, tense)
 const LYDIAN_SCALE = [0, 2, 4, 6, 7, 9, 11];
@@ -37,15 +48,120 @@ const DORIAN_SCALE = [0, 2, 3, 5, 7, 9, 10];
 const PAD_INTERVALS_LYDIAN = [0, 7, 12, 16, 19, 23]; // root, 5th, root+8, M3, 5th+8, M7
 const PAD_INTERVALS_DORIAN = [0, 7, 12, 15, 19, 22]; // root, 5th, root+8, m3, 5th+8, m7
 const PAD_SHARP4_INTERVAL = 30; // #4 two octaves + tritone above root (G#4 over D2)
-const PAD_PAN = [-0.66, -0.38, -0.12, 0.12, 0.38, 0.66];
+const PAD_PAN_BASE = [-0.66, -0.38, -0.12, 0.12, 0.38, 0.66];
 const BASE_ROOT_MIDI = 38; // D2
 
-// Slow macro-harmonic root drift cycle over minutes (prevents tonal fatigue while keeping pedal coherent)
-const ROOT_CENTERS = [
-  { offset: 0, subMidi: 26 }, // D1 (36.7 Hz), pad D2..C#4
-  { offset: 5, subMidi: 31 }, // G1 (49.0 Hz), pad G2..F#4
-  { offset: 0, subMidi: 26 }, // D1
-  { offset: 7, subMidi: 33 }, // A1 (55.0 Hz), pad A2..G#4
+// Per-habitat sonic signatures (0=TidalPool, 1=AbyssalGradient, 2=OpenPelagic, 3=PrimordialSoup)
+const HABITATS = [
+  {
+    name: "TidalPool",
+    roots: [
+      { offset: 0, subMidi: 26 }, // D1 (36.7 Hz)
+      { offset: 5, subMidi: 31 }, // G1 (49.0 Hz)
+    ],
+    dorianBias: -0.14,
+    padCutMul: 1.18,
+    masterCutMul: 1.15,
+    padQ: 0.72,
+    masterQ: 0.50,
+    delayL: 0.375,
+    delayR: 0.25,
+    delayWetBase: 0.24,
+    delayFb: 0.40,
+    reverbWetBase: 0.34,
+    shimmerMul: 1.25,
+    airMul: 1.35,
+    benthicMul: 0.55,
+    panSpread: 0.68,
+    restMul: 0.95,
+    stepMul: 0.96,
+    bellOctaveBoost: 0,
+    fifthBias: 0.10,
+    bubbleChance: 0.0,
+    swellDepth: 0.34,
+  },
+  {
+    name: "AbyssalGradient",
+    roots: [
+      { offset: -2, subMidi: 24 }, // C1 (32.7 Hz)
+      { offset: 3, subMidi: 29 },  // F1 (43.65 Hz)
+    ],
+    dorianBias: 0.18,
+    padCutMul: 0.75,
+    masterCutMul: 0.75,
+    padQ: 0.88,
+    masterQ: 0.58,
+    delayL: 0.535,
+    delayR: 0.357,
+    delayWetBase: 0.22,
+    delayFb: 0.42,
+    reverbWetBase: 0.46,
+    shimmerMul: 0.65,
+    airMul: 0.75,
+    benthicMul: 2.15,
+    panSpread: 0.72,
+    restMul: 1.22,
+    stepMul: 1.18,
+    bellOctaveBoost: 12,
+    fifthBias: 0.20,
+    bubbleChance: 0.0,
+    swellDepth: 0.20,
+  },
+  {
+    name: "OpenPelagic",
+    roots: [
+      { offset: 0, subMidi: 26 }, // D1
+      { offset: 7, subMidi: 33 }, // A1
+      { offset: 5, subMidi: 31 }, // G1
+    ],
+    dorianBias: -0.02,
+    padCutMul: 1.04,
+    masterCutMul: 1.06,
+    padQ: 0.70,
+    masterQ: 0.52,
+    delayL: 0.66,
+    delayR: 0.44,
+    delayWetBase: 0.28,
+    delayFb: 0.44,
+    reverbWetBase: 0.40,
+    shimmerMul: 1.08,
+    airMul: 1.12,
+    benthicMul: 0.70,
+    panSpread: 0.88,
+    restMul: 1.40,
+    stepMul: 1.22,
+    bellOctaveBoost: 0,
+    fifthBias: 0.55,
+    bubbleChance: 0.0,
+    swellDepth: 0.28,
+  },
+  {
+    name: "PrimordialSoup",
+    roots: [
+      { offset: 3, subMidi: 29 },  // F1 (43.65 Hz)
+      { offset: -2, subMidi: 24 }, // C1 (32.7 Hz)
+    ],
+    dorianBias: -0.05,
+    padCutMul: 0.92,
+    masterCutMul: 0.90,
+    padQ: 0.48,
+    masterQ: 0.38,
+    delayL: 0.48,
+    delayR: 0.32,
+    delayWetBase: 0.21,
+    delayFb: 0.36,
+    reverbWetBase: 0.37,
+    shimmerMul: 0.88,
+    airMul: 1.05,
+    benthicMul: 1.25,
+    panSpread: 0.62,
+    restMul: 1.28,
+    stepMul: 1.32,
+    bellOctaveBoost: 0,
+    fifthBias: 0.25,
+    bubbleChance: 0.28,
+    swellDepth: 0.24,
+  },
 ];
 
 // Expressive geno-2 / cymion voice profiles
@@ -114,6 +230,12 @@ function clamp01(v) {
   return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
 }
 
+function smoothstep(edge0, edge1, x) {
+  if (edge1 === edge0) return x < edge0 ? 0 : 1;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
 function midiToHz(midi) {
   return A4_HZ * Math.pow(2, (midi - 69) / 12);
 }
@@ -156,7 +278,30 @@ function smoothSetTarget(param, target, now, tau) {
   } catch {}
 }
 
-function makeTanhCurve(drive = 2.1, len = 2048) {
+// Tracked-gain envelope estimate fallback for browsers without cancelAndHoldAtTime (e.g. Firefox)
+function estimateVoiceGain(voice, now) {
+  const peak = Math.max(0, Number.isFinite(voice.peakGain) ? voice.peakGain : 0);
+  if (peak <= 0 || !Number.isFinite(voice.t0) || now <= voice.t0) return 0;
+  const atkT = Number.isFinite(voice.atkT) ? voice.atkT : voice.t0 + 0.015;
+  const susT = Number.isFinite(voice.sustainT) ? voice.sustainT : atkT;
+  const relEndT = Number.isFinite(voice.releaseEndT) ? voice.releaseEndT : voice.end;
+  const susLevel = peak * clamp(Number.isFinite(voice.sustainFrac) ? voice.sustainFrac : 0.65, 0, 1);
+
+  if (now <= atkT) {
+    return peak * clamp01((now - voice.t0) / Math.max(1e-4, atkT - voice.t0));
+  }
+  if (now <= susT) {
+    const u = clamp01((now - atkT) / Math.max(1e-4, susT - atkT));
+    return peak + (susLevel - peak) * u;
+  }
+  if (now <= relEndT) {
+    const u = clamp01((now - susT) / Math.max(1e-4, relEndT - susT));
+    return susLevel * Math.exp(-5.0 * u);
+  }
+  return 0;
+}
+
+function makeTanhCurve(drive = 2.1, len = 2049) {
   const curve = new Float32Array(len);
   const norm = Math.tanh(drive);
   for (let i = 0; i < len; i++) {
@@ -166,29 +311,33 @@ function makeTanhCurve(drive = 2.1, len = 2048) {
   return curve;
 }
 
-// Transparent soft ceiling safety curve: unity up to 0.85, smooth tanh knee into ~0.985
-function makeCeilingCurve(len = 2048) {
+// Transparent C²-knee soft ceiling curve (odd length 2049 -> exact x = 0):
+//   - |x| <= 0.85: exact unity y = x (slope = 1, curvature = 0)
+//   - 0.85 < |x| <= 1.0: cubic soft knee g(u) = u - u³/3 matching slope 1 &
+//     curvature 0 at knee=0.85 and tapering cleanly to slope 0 at |x|=1.0
+//     (peak 0.950 / -0.45 dBFS, zero flat-top kink against WaveShaper clamp).
+function makeCeilingCurve(len = 2049) {
   const curve = new Float32Array(len);
   const knee = 0.85;
-  const headroom = 0.135; // 0.85 + 0.135 = 0.985 asymptotic ceiling
+  const span = 1 - knee; // 0.15; cubic headroom = span * 2/3 = 0.10 -> ceiling 0.950
   for (let i = 0; i < len; i++) {
     const x = -1 + (2 * i) / (len - 1);
     const a = Math.abs(x);
     if (a <= knee) {
       curve[i] = x;
     } else {
-      const over = (a - knee) / (1 - knee);
-      curve[i] = Math.sign(x) * (knee + headroom * Math.tanh(over * 1.15));
+      const u = clamp01((a - knee) / span);
+      curve[i] = Math.sign(x) * (knee + span * (u - (u * u * u) / 3));
     }
   }
   return curve;
 }
 
 // Wet-only Chebyshev T2 octave shimmer (2x^2 - 1 shifted +1 so silent input x=0 emits 0,
-// followed by a 500 Hz HPF to clear squaring DC & low intermodulation mud)
+// followed by a 520 Hz HPF to clear squaring DC & low intermodulation mud)
 function makeChebyshevOctave(ctx) {
   const shaper = ctx.createWaveShaper();
-  const len = 1024;
+  const len = 1025;
   const curve = new Float32Array(len);
   for (let i = 0; i < len; i++) {
     const x = -1 + (2 * i) / (len - 1);
@@ -314,6 +463,7 @@ export class AudioEngine {
     this.suspended = false;
     this.suspendSeq = 0;
 
+    this.habitatMode = 0;
     this.cameraX = 0;
     this.halfWorld = 400;
     this.zoom = 1.2;
@@ -321,10 +471,19 @@ export class AudioEngine {
     this.nextNoteTime = ctx.currentTime + 0.3;
     this.degreeWalk = 2;
     this.noteStep = 0;
+    this.phraseTotalNotes = 5;
     this.phraseNotesLeft = 5;
+    this.phraseMotif = [];
+    this.motifReplayQueue = [];
+    this.motifSide = 1;
     this.rootIndex = 0;
     this.nextRootShiftTime = ctx.currentTime + 110;
+    this.sharp4SuppressUntil = -10;
+    this.solarDipUntil = -10;
+    this.lastPadCut = 440;
+    this.lastMasterCut = 3400;
     this.currentScale = LYDIAN_SCALE;
+    this.inspectedActive = false;
 
     this.activeVoices = [];
     this.drainingVoices = [];
@@ -333,6 +492,7 @@ export class AudioEngine {
     this.lastDivisionCueTime = -10;
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
+    this.lastBubbleCueTime = -10;
 
     this.lastFeatures = {
       pop: 40,
@@ -362,6 +522,7 @@ export class AudioEngine {
 
     // Recover gracefully from iOS/Safari "interrupted" AudioContext state
     ctx.onstatechange = () => {
+      if (ctx.state === "closed") return;
       if (this.enabled && !this.suspended && (ctx.state === "interrupted" || ctx.state === "suspended")) {
         try {
           const p = ctx.resume();
@@ -381,19 +542,25 @@ export class AudioEngine {
 
     // Signature geno-2 warm mid-dip at 680 Hz (-3.2 dB) + breathing dynamic LP before saturation
     const masterMidDip = biquad(ctx, "peaking", 680, 0.80, -3.2);
-    this.masterLp = biquad(ctx, "lowpass", 3400, 0.55);
+    this.masterLp = biquad(ctx, "lowpass", 3400, 0.50);
 
     // Parallel warm tanh saturation (16% wet / 84% dry), post-LP so highs stay silky
     const satPre = ctx.createGain();
     satPre.gain.value = 0.62;
     const satShaper = ctx.createWaveShaper();
-    satShaper.curve = makeTanhCurve(2.1, 2048);
+    satShaper.curve = makeTanhCurve(2.1, 2049);
     satShaper.oversample = "4x";
     const satWet = ctx.createGain();
     satWet.gain.value = 0.16;
     const satDry = ctx.createGain();
     satDry.gain.value = 0.84;
     const satSum = ctx.createGain();
+
+    // Crystalline clarity bus: bypasses deep masterLp & saturator, enters comp -> limiter -> ceiling
+    this.clarityBus = ctx.createGain();
+    this.clarityBus.gain.value = 1.0;
+    const clarityHp = biquad(ctx, "highpass", 1200, 0.707);
+    const clarityShelf = biquad(ctx, "highshelf", 3200, 0.707, 3.0);
 
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18;
@@ -402,10 +569,11 @@ export class AudioEngine {
     comp.attack.value = 0.005;
     comp.release.value = 0.26;
 
+    // Trimmed ~1 dB from 1.22 -> 1.09 for cleaner headroom into limiter/ceiling
     const compMakeup = ctx.createGain();
-    compMakeup.gain.value = 1.22;
+    compMakeup.gain.value = 1.09;
 
-    // Clean soft-knee limiter + oversampled ceiling shaper
+    // Clean soft-knee limiter + 4x oversampled C² cubic ceiling shaper
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -2.5;
     limiter.knee.value = 6.0;
@@ -414,8 +582,9 @@ export class AudioEngine {
     limiter.release.value = 0.10;
 
     const ceiling = ctx.createWaveShaper();
-    ceiling.curve = makeCeilingCurve(2048);
-    ceiling.oversample = "2x";
+    ceiling.curve = makeCeilingCurve(2049);
+    ceiling.oversample = "4x";
+    this.ceiling = ceiling;
 
     // Post-limiter user output gain (volume slider never changes saturation or comp character)
     this.outputGain = ctx.createGain();
@@ -432,6 +601,9 @@ export class AudioEngine {
     satShaper.connect(satWet);
     satWet.connect(satSum);
     satSum.connect(comp);
+    this.clarityBus.connect(clarityHp);
+    clarityHp.connect(clarityShelf);
+    clarityShelf.connect(comp);
     comp.connect(compMakeup);
     compMakeup.connect(limiter);
     limiter.connect(ceiling);
@@ -446,54 +618,57 @@ export class AudioEngine {
     convolver.normalize = true;
     convolver.buffer = makeHallImpulse(ctx, 6.0);
     const reverbLp = biquad(ctx, "lowpass", 3400, 0.55);
+    const hydroRevMod = ctx.createGain();
+    hydroRevMod.gain.value = 1.0;
     this.reverbWet = ctx.createGain();
-    this.reverbWet.gain.value = 0.34;
+    this.reverbWet.gain.value = HABITATS[0].reverbWetBase;
 
     this.reverbIn.connect(preDelay);
     preDelay.connect(convolver);
     convolver.connect(reverbLp);
-    reverbLp.connect(this.reverbWet);
+    reverbLp.connect(hydroRevMod);
+    hydroRevMod.connect(this.reverbWet);
     this.reverbWet.connect(this.master);
 
-    // --- Space Bus 2: Asymmetric stereo ping-pong dub delay (geno-2) -------
+    // --- Space Bus 2: Habitat-adaptive asymmetric stereo ping-pong dub delay -
     this.delayIn = ctx.createGain();
     const delayHp = biquad(ctx, "highpass", 160, 0.70);
-    const delayL = ctx.createDelay(2.0);
-    delayL.delayTime.value = 0.535; // dotted eighth @ 84 BPM
-    const delayR = ctx.createDelay(2.0);
-    delayR.delayTime.value = 0.357; // eighth @ 84 BPM
+    this.delayL = ctx.createDelay(2.0);
+    this.delayL.delayTime.value = HABITATS[0].delayL;
+    this.delayR = ctx.createDelay(2.0);
+    this.delayR.delayTime.value = HABITATS[0].delayR;
     const toneL = biquad(ctx, "lowpass", 1950, 0.65);
     const toneR = biquad(ctx, "lowpass", 1650, 0.65);
-    const fbLR = ctx.createGain();
-    fbLR.gain.value = 0.38;
-    const fbRL = ctx.createGain();
-    fbRL.gain.value = 0.38;
-    const panL = ctx.createStereoPanner();
-    panL.pan.value = -0.70;
-    const panR = ctx.createStereoPanner();
-    panR.pan.value = 0.70;
+    this.fbLR = ctx.createGain();
+    this.fbLR.gain.value = HABITATS[0].delayFb;
+    this.fbRL = ctx.createGain();
+    this.fbRL.gain.value = HABITATS[0].delayFb;
+    this.panL = ctx.createStereoPanner();
+    this.panL.pan.value = -HABITATS[0].panSpread;
+    this.panR = ctx.createStereoPanner();
+    this.panR.pan.value = HABITATS[0].panSpread;
     this.delayWet = ctx.createGain();
-    this.delayWet.gain.value = 0.22;
+    this.delayWet.gain.value = HABITATS[0].delayWetBase;
 
     this.delayIn.connect(delayHp);
-    delayHp.connect(delayL);
-    delayL.connect(toneL);
-    toneL.connect(fbLR);
-    fbLR.connect(delayR);
-    delayR.connect(toneR);
-    toneR.connect(fbRL);
-    fbRL.connect(delayL);
-    toneL.connect(panL);
-    toneR.connect(panR);
-    panL.connect(this.delayWet);
-    panR.connect(this.delayWet);
+    delayHp.connect(this.delayL);
+    this.delayL.connect(toneL);
+    toneL.connect(this.fbLR);
+    this.fbLR.connect(this.delayR);
+    this.delayR.connect(toneR);
+    toneR.connect(this.fbRL);
+    this.fbRL.connect(this.delayL);
+    toneL.connect(this.panL);
+    toneR.connect(this.panR);
+    this.panL.connect(this.delayWet);
+    this.panR.connect(this.delayWet);
     this.delayWet.connect(this.master);
     this.delayWet.connect(this.reverbIn);
 
-    // --- Layer 1: Living 6-voice dual-modal lineage pad (no quarter-tone bending) ---
+    // --- Layer 1: Living 6-voice dual-modal lineage pad (LP ≤ 700 Hz) ------
     this.padBus = ctx.createGain();
     this.padBus.gain.value = 0.68;
-    this.padLp = biquad(ctx, "lowpass", 440, 0.85);
+    this.padLp = biquad(ctx, "lowpass", 440, HABITATS[0].padQ);
     const padMidDip = biquad(ctx, "peaking", 760, 0.75, -5.5);
     const padRevSend = ctx.createGain();
     padRevSend.gain.value = 0.42;
@@ -505,11 +680,13 @@ export class AudioEngine {
     padRevSend.connect(this.reverbIn);
 
     this.padVoices = [];
+    this.padPanners = [];
     this.padDriftDepths = [];
     for (let i = 0; i < 6; i++) {
       const pan = ctx.createStereoPanner();
-      pan.pan.value = PAD_PAN[i];
+      pan.pan.value = clamp(PAD_PAN_BASE[i] * (HABITATS[0].panSpread / 0.66), -0.9, 0.9);
       pan.connect(this.padBus);
+      this.padPanners.push(pan);
 
       const vg = ctx.createGain();
       vg.gain.value = 0.0;
@@ -597,7 +774,7 @@ export class AudioEngine {
       }
     }
 
-    // Subtle sunlit Lydian #4 whisper oscillator (G#4 over D2)
+    // Subtle sunlit Lydian #4 whisper oscillator (gated out when dorianWeight ≥ 0.40 or across root shifts)
     this.sharp4Osc = ctx.createOscillator();
     this.sharp4Osc.type = "sine";
     this.sharp4Osc.frequency.value = midiToHz(BASE_ROOT_MIDI + PAD_SHARP4_INTERVAL);
@@ -611,7 +788,7 @@ export class AudioEngine {
     sharp4Pan.connect(padRevSend);
     this.sharp4Osc.start();
 
-    // --- Layer 2: Wet-only Chebyshev T2 shimmer (post-padMidDip, 500 Hz HPF) ---
+    // --- Layer 2: Wet-only Chebyshev T2 shimmer (post-padMidDip, 520 Hz HPF) ---
     const shimmerPreHp = biquad(ctx, "highpass", 280, 0.707);
     const shimmerShaper = makeChebyshevOctave(ctx);
     const shimmerHp = biquad(ctx, "highpass", 520, 0.707);
@@ -625,10 +802,10 @@ export class AudioEngine {
     this.shimmerBp.connect(this.shimmerGain);
     this.shimmerGain.connect(this.reverbIn);
 
-    // --- Layer 3: Mono deep-water sub-bass foundation (D1 = 36.7 Hz) -------
+    // --- Layer 3: Mono deep-water sub-bass foundation (root - 24/-12) -------
     this.subOsc = ctx.createOscillator();
     this.subOsc.type = "sine";
-    this.subOsc.frequency.value = midiToHz(ROOT_CENTERS[0].subMidi);
+    this.subOsc.frequency.value = midiToHz(HABITATS[0].roots[0].subMidi);
     const subLp = biquad(ctx, "lowpass", 110, 0.55);
     this.subGain = ctx.createGain();
     this.subGain.gain.value = 0.0;
@@ -638,21 +815,24 @@ export class AudioEngine {
     this.subOsc.start();
 
     // --- Layer 4: Dark brown-weighted stereo aquatic air bed + benthic rumble ---
-    const brownBuf = makeBrownAirBuffer(ctx, 4.0);
+    this.brownBuf = makeBrownAirBuffer(ctx, 4.0);
     const airSrc = ctx.createBufferSource();
-    airSrc.buffer = brownBuf;
+    airSrc.buffer = this.brownBuf;
     airSrc.loop = true;
     const airLp = biquad(ctx, "lowpass", 300, 0.50);
     this.airGain = ctx.createGain();
     this.airGain.gain.value = 0.0;
+    const hydroAirMod = ctx.createGain();
+    hydroAirMod.gain.value = 1.0;
     airSrc.connect(airLp);
     airLp.connect(this.airGain);
-    this.airGain.connect(this.master);
+    this.airGain.connect(hydroAirMod);
+    hydroAirMod.connect(this.master);
     airSrc.start();
 
-    // Hydrothermal vent / benthic deep rumble scaled by avg_depth
+    // Hydrothermal vent / benthic deep rumble scaled by avg_depth and habitat
     const benthicSrc = ctx.createBufferSource();
-    benthicSrc.buffer = brownBuf;
+    benthicSrc.buffer = this.brownBuf;
     benthicSrc.loop = true;
     benthicSrc.playbackRate.value = 0.58;
     this.benthicLp = biquad(ctx, "lowpass", 105, 0.72);
@@ -663,7 +843,7 @@ export class AudioEngine {
     this.benthicGain.connect(this.master);
     benthicSrc.start();
 
-    // --- Layer 5: Subtle inspected-organism harmonic breath (geno-2 inspired) ---
+    // --- Layer 5: Subtle inspected-organism harmonic breath (root/5th/9th only) ---
     this.inspectedOsc = ctx.createOscillator();
     this.inspectedOsc.type = "sine";
     this.inspectedOsc.frequency.value = midiToHz(62);
@@ -671,21 +851,21 @@ export class AudioEngine {
     this.inspectedHarm.type = "triangle";
     this.inspectedHarm.frequency.value = midiToHz(74);
     const inspectedHarmGain = ctx.createGain();
-    inspectedHarmGain.gain.value = 0.16;
+    inspectedHarmGain.gain.value = 0.14;
     this.inspectedVibLfo = ctx.createOscillator();
     this.inspectedVibLfo.type = "sine";
     this.inspectedVibLfo.frequency.value = 1.6;
     this.inspectedVibDepth = ctx.createGain();
-    this.inspectedVibDepth.gain.value = 3.2;
-    this.inspectedFilter = biquad(ctx, "lowpass", 920, 1.35);
+    this.inspectedVibDepth.gain.value = 0.0;
+    this.inspectedFilter = biquad(ctx, "lowpass", 820, 1.25);
     this.inspectedGain = ctx.createGain();
     this.inspectedGain.gain.value = 0.0;
     this.inspectedPan = ctx.createStereoPanner();
     this.inspectedPan.pan.value = 0.0;
     const inspectedDelSend = ctx.createGain();
-    inspectedDelSend.gain.value = 0.22;
+    inspectedDelSend.gain.value = 0.20;
     const inspectedRevSend = ctx.createGain();
-    inspectedRevSend.gain.value = 0.38;
+    inspectedRevSend.gain.value = 0.36;
 
     this.inspectedVibLfo.connect(this.inspectedVibDepth);
     this.inspectedVibDepth.connect(this.inspectedOsc.detune);
@@ -717,10 +897,71 @@ export class AudioEngine {
     breathPadDepth.connect(this.padLp.frequency);
     breathMasterDepth.connect(this.masterLp.frequency);
     breathLfo.start();
+
+    // --- Slow 0.07 Hz hydrophone swell breathing on air & reverb wet return -
+    // Uses post-gain multiplicative modulators centered at 1.0 so silence stays exact 0.0.
+    const hydroLfo = ctx.createOscillator();
+    hydroLfo.type = "sine";
+    hydroLfo.frequency.value = 0.07;
+    this.hydroAirDepth = ctx.createGain();
+    this.hydroAirDepth.gain.value = HABITATS[0].swellDepth;
+    this.hydroRevDepth = ctx.createGain();
+    this.hydroRevDepth.gain.value = 0.10;
+    hydroLfo.connect(this.hydroAirDepth);
+    hydroLfo.connect(this.hydroRevDepth);
+    this.hydroAirDepth.connect(hydroAirMod.gain);
+    this.hydroRevDepth.connect(hydroRevMod.gain);
+    hydroLfo.start();
+  }
+
+  getHabitat() {
+    return HABITATS[this.habitatMode] || HABITATS[0];
+  }
+
+  getCurrentRootCenter() {
+    const roots = this.getHabitat().roots;
+    return roots[this.rootIndex % roots.length];
   }
 
   getRootOffset() {
-    return ROOT_CENTERS[this.rootIndex].offset;
+    return this.getCurrentRootCenter().offset;
+  }
+
+  setHabitat(mode) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const idx = clamp(Math.floor(Number(mode) || 0), 0, HABITATS.length - 1);
+    if (this.habitatMode === idx) return;
+
+    this.habitatMode = idx;
+    const h = HABITATS[idx];
+    const t = ctx.currentTime;
+
+    this.rootIndex = 0;
+    this.nextRootShiftTime = t + 95 + Math.random() * 45;
+    this.phraseMotif = [];
+    this.motifReplayQueue = [];
+    this.sharp4SuppressUntil = t + SHARP4_ROOT_SHIFT_SUPPRESS_SEC;
+
+    smoothSetTarget(this.sharp4Gain.gain, 0.0, t, 0.25);
+    smoothSetTarget(this.delayL.delayTime, h.delayL, t, 1.1);
+    smoothSetTarget(this.delayR.delayTime, h.delayR, t, 1.1);
+    smoothSetTarget(this.fbLR.gain, h.delayFb, t, 0.9);
+    smoothSetTarget(this.fbRL.gain, h.delayFb, t, 0.9);
+    smoothSetTarget(this.panL.pan, -clamp(h.panSpread, 0.5, 0.9), t, 0.9);
+    smoothSetTarget(this.panR.pan, clamp(h.panSpread, 0.5, 0.9), t, 0.9);
+    smoothSetTarget(this.padLp.Q, h.padQ, t, 0.85);
+    smoothSetTarget(this.masterLp.Q, h.masterQ, t, 0.85);
+    smoothSetTarget(this.hydroAirDepth.gain, h.swellDepth, t, 1.0);
+    smoothSetTarget(this.reverbWet.gain, h.reverbWetBase, t, 1.1);
+    smoothSetTarget(this.delayWet.gain, h.delayWetBase, t, 0.95);
+
+    const spreadScale = h.panSpread / 0.66;
+    for (let i = 0; i < this.padPanners.length; i++) {
+      smoothSetTarget(this.padPanners[i].pan, clamp(PAD_PAN_BASE[i] * spreadScale, -0.9, 0.9), t, 1.1);
+    }
+
+    this.applyRootFrequencies(t, 2.2);
   }
 
   worldToPan(wx) {
@@ -729,43 +970,66 @@ export class AudioEngine {
   }
 
   async setEnabled(on) {
-    this.enabled = !!on;
     const ctx = this.ctx;
-    if (this.enabled && !this.suspended && ctx.state !== "running") {
+    if (!ctx || ctx.state === "closed") return;
+    const wantEnabled = !!on;
+    this.enabled = wantEnabled;
+
+    if (!wantEnabled) {
+      // Invalidate any in-flight resume without cancelling a pending hardware suspend.
+      if (!this.suspended) this.suspendSeq++;
+      const t = ctx.currentTime;
+      smoothSetTarget(this.outputGain.gain, 0.0, t, 0.16);
+      smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.10);
+      smoothSetTarget(this.inspectedVibDepth.gain, 0.0, t, 0.10);
+      this.inspectedActive = false;
+      this.pruneVoices(t);
+      return;
+    }
+
+    if (this.suspended) return;
+
+    if (ctx.state !== "running") {
+      const seq = this.suspendSeq;
       try {
         await ctx.resume();
       } catch {}
+      if (this.suspendSeq !== seq || this.suspended || !this.enabled || ctx.state !== "running") {
+        return;
+      }
     }
+
     const t = ctx.currentTime;
-    const target = this.enabled && !this.suspended ? this.volume : 0.0;
-    smoothSetTarget(this.outputGain.gain, target, t, this.enabled ? 0.35 : 0.16);
-    if (this.enabled) {
+    if (!this.suspended && this.enabled && ctx.state === "running") {
+      smoothSetTarget(this.outputGain.gain, this.volume, t, 0.35);
       this.nextNoteTime = Math.max(t + 0.22, this.nextNoteTime);
-    } else {
-      smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.10);
-      this.pruneVoices(t);
     }
   }
 
   setVolume(level) {
+    const ctx = this.ctx;
     this.volume = clamp01(level);
+    if (!ctx || ctx.state === "closed") return;
     if (this.enabled && !this.suspended) {
-      const t = this.ctx.currentTime;
+      const t = ctx.currentTime;
       smoothSetTarget(this.outputGain.gain, this.volume, t, 0.08);
     }
   }
 
   async setSuspended(suspended) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
     const wantSuspend = !!suspended;
     if (this.suspended === wantSuspend) return;
     this.suspended = wantSuspend;
     const seq = ++this.suspendSeq;
-    const ctx = this.ctx;
     const t = ctx.currentTime;
 
     if (wantSuspend) {
       smoothSetTarget(this.outputGain.gain, 0.0, t, 0.06);
       smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.06);
+      smoothSetTarget(this.inspectedVibDepth.gain, 0.0, t, 0.06);
+      this.inspectedActive = false;
       this.pruneVoices(t);
       setTimeout(() => {
         if (this.suspendSeq === seq && this.suspended && ctx.state === "running") {
@@ -779,6 +1043,9 @@ export class AudioEngine {
       try {
         await ctx.resume();
       } catch {}
+      if (this.suspendSeq !== seq || this.suspended || !this.enabled || ctx.state !== "running") {
+        return;
+      }
       const rt = ctx.currentTime;
       this.nextNoteTime = rt + 0.18;
       this.pruneVoices(rt);
@@ -787,12 +1054,20 @@ export class AudioEngine {
   }
 
   reset() {
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     this.degreeWalk = 2;
     this.noteStep = 0;
+    this.phraseTotalNotes = 5;
     this.phraseNotesLeft = 5;
+    this.phraseMotif = [];
+    this.motifReplayQueue = [];
+    this.motifSide = 1;
     this.rootIndex = 0;
     this.nextRootShiftTime = t + 110;
+    this.sharp4SuppressUntil = t + SHARP4_ROOT_SHIFT_SUPPRESS_SEC;
+    this.solarDipUntil = -10;
     this.currentScale = LYDIAN_SCALE;
     this.nextNoteTime = t + 0.35;
 
@@ -801,6 +1076,7 @@ export class AudioEngine {
     this.lastDivisionCueTime = -10;
     this.lastLysisCueTime = -10;
     this.lastDeflectCueTime = -10;
+    this.lastBubbleCueTime = -10;
 
     // Fade out any ringing voices cleanly without cutting or leaking nodes
     const snapshot = this.activeVoices.slice();
@@ -808,12 +1084,15 @@ export class AudioEngine {
       this.stealVoice(snapshot[i], t);
     }
     this.pruneVoices(t);
+    smoothSetTarget(this.sharp4Gain.gain, 0.0, t, 0.18);
     smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.12);
+    smoothSetTarget(this.inspectedVibDepth.gain, 0.0, t, 0.12);
+    this.inspectedActive = false;
     this.applyRootFrequencies(t, 1.2);
   }
 
   applyRootFrequencies(now, tau = 2.6) {
-    const rc = ROOT_CENTERS[this.rootIndex];
+    const rc = this.getCurrentRootCenter();
     const rootMidi = BASE_ROOT_MIDI + rc.offset;
     for (let i = 0; i < this.padVoices.length; i++) {
       const pv = this.padVoices[i];
@@ -835,28 +1114,40 @@ export class AudioEngine {
   }
 
   /**
-   * Subtle quiet harmonic breath following the currently inspected organism's live CTRNN activity.
+   * Subtle quiet harmonic breath tucked at root / 5th / 9th of active scale (no #4),
+   * following the currently inspected organism's live CTRNN activity.
    */
   setInspectedPulse(active, { activity = 0, pan = 0, hue = 0 } = {}) {
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     if (!active || !this.enabled || this.suspended) {
-      smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.12);
+      if (this.inspectedActive) {
+        this.inspectedActive = false;
+      }
+      smoothSetTarget(this.inspectedGain.gain, 0.0, t, 0.14);
+      smoothSetTarget(this.inspectedVibDepth.gain, 0.0, t, 0.14);
       return;
     }
+    this.inspectedActive = true;
     const act = clamp01(activity);
     const scale = this.currentScale;
-    const deg = Math.floor((((hue % 1) + 1) % 1) * scale.length);
-    const midi = scaleMidi(scale, 62 + this.getRootOffset(), deg);
-    const hz = midiToHz(clamp(midi, 50, 81));
-    const calm = this.lastFeatures.paused ? 0.40 : 1.0;
+    // Root (deg 0), 5th (deg 4 -> +7 st), or 9th (deg 8 -> +14 st) in both Lydian & Dorian
+    const degChoices = [0, 4, 8];
+    const deg = degChoices[Math.floor((((hue % 1) + 1) % 1) * degChoices.length)];
+    let midi = scaleMidi(scale, 62 + this.getRootOffset(), deg);
+    while (midi > 81) midi -= 12;
+    while (midi < 50) midi += 12;
+    const hz = midiToHz(midi);
+    const calm = this.lastFeatures.paused ? 0.36 : 1.0;
 
     smoothSetTarget(this.inspectedOsc.frequency, hz, t, 0.16);
     smoothSetTarget(this.inspectedHarm.frequency, hz * 2.0, t, 0.16);
-    smoothSetTarget(this.inspectedVibLfo.frequency, 0.65 + act * 3.6, t, 0.22);
-    smoothSetTarget(this.inspectedVibDepth.gain, 1.8 + act * 4.5, t, 0.22);
-    smoothSetTarget(this.inspectedFilter.frequency, 620 + act * 1150, t, 0.18);
+    smoothSetTarget(this.inspectedVibLfo.frequency, 0.65 + act * 3.2, t, 0.22);
+    smoothSetTarget(this.inspectedVibDepth.gain, 1.5 + act * 3.8, t, 0.22);
+    smoothSetTarget(this.inspectedFilter.frequency, 520 + act * 860, t, 0.18);
     smoothSetTarget(this.inspectedPan.pan, clamp(pan, -0.9, 0.9), t, 0.14);
-    smoothSetTarget(this.inspectedGain.gain, calm * (0.008 + act * 0.026), t, 0.18);
+    smoothSetTarget(this.inspectedGain.gain, calm * (0.006 + act * 0.020), t, 0.18);
   }
 
   /**
@@ -864,7 +1155,9 @@ export class AudioEngine {
    * (26 floats preferred; backward-compatible with legacy 20-float vectors).
    */
   update(features, { zoom = 1.2, paused = false, rateScale = 1, cameraX = 0, halfWorld = 400 } = {}) {
-    const now = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const now = ctx.currentTime;
     // Prune active & draining voices consistently even while paused, disabled, or empty
     this.pruneVoices(now);
 
@@ -907,10 +1200,21 @@ export class AudioEngine {
     };
     this.lastFeatures = f;
 
+    const h = this.getHabitat();
+
     // Harmonic gravity: sunlit photosynthetic life leans luminous Lydian;
-    // jawed predators & bites crossfade smoothly toward contemplative Dorian.
-    const dorianWeight = clamp(f.jaw * 1.15 + f.bites * 0.65 - f.photo * 0.35 - (f.solar - 0.5) * 0.18, 0, 1);
-    this.currentScale = dorianWeight > 0.52 ? DORIAN_SCALE : LYDIAN_SCALE;
+    // jawed predators & bites crossfade sharply toward contemplative Dorian.
+    const dorianWeight = clamp(
+      f.jaw * 1.15 + f.bites * 0.65 - f.photo * 0.35 - (f.solar - 0.5) * 0.18 + h.dorianBias,
+      0,
+      1
+    );
+    // Gentle scale hysteresis around 0.50 prevents melodic chatter at crossover
+    if (this.currentScale === LYDIAN_SCALE && dorianWeight > 0.53) {
+      this.currentScale = DORIAN_SCALE;
+    } else if (this.currentScale === DORIAN_SCALE && dorianWeight < 0.47) {
+      this.currentScale = LYDIAN_SCALE;
+    }
 
     const specHue = features[19];
     if (this.enabled && !this.suspended && !paused && specHue >= 0.0) {
@@ -925,10 +1229,12 @@ export class AudioEngine {
     const burstSlow = Math.sqrt(effRate);
     const burstAtten = 1 / (1 + (effRate - 1) * 0.12);
 
-    // Equal-power dual-voicing crossfade factors (zero quarter-tone limbo)
-    const angle = dorianWeight * (Math.PI * 0.5);
-    const lydianMix = Math.cos(angle);
-    const dorianMix = Math.sin(angle);
+    // Steepened equal-power S-curve crossfade across [0.38..0.62] so dual
+    // thirds/sevenths never linger simultaneously at -3 dB.
+    const cross = smoothstep(0.38, 0.62, dorianWeight);
+    const angle = cross * (Math.PI * 0.5);
+    const lydianMix = cross >= 1 ? 0.0 : Math.cos(angle);
+    const dorianMix = cross <= 0 ? 0.0 : Math.sin(angle);
 
     // 1. Update 6 lineage pad voices + subtle drift restlessness under mutagen_level
     const driftCents = 3.8 + f.mutagen * 11.0;
@@ -941,40 +1247,58 @@ export class AudioEngine {
       const level = alive * calm * (0.042 + share * 0.175 + f.photo * 0.045) * (i < 2 ? 0.90 : 0.72);
       pv.gain.gain.setTargetAtTime(level, t, 0.9);
       if (pv.dual) {
-        pv.gainL.gain.setTargetAtTime(lydianMix, t, 0.65);
-        pv.gainD.gain.setTargetAtTime(dorianMix, t, 0.65);
+        pv.gainL.gain.setTargetAtTime(lydianMix, t, 0.45);
+        pv.gainD.gain.setTargetAtTime(dorianMix, t, 0.45);
       }
     }
 
-    // Optional sunlit Lydian #4 whisper (G# over D)
-    const sharp4Level = alive * calm * lydianMix * f.photo * f.solar * 0.028 * (0.45 + f.diversity * 0.55);
-    this.sharp4Gain.gain.setTargetAtTime(sharp4Level, t, 1.3);
+    // Sunlit Lydian #4 whisper: gated smoothly to 0 by dorianWeight >= 0.40
+    // AND suppressed for 4 s across root shifts so D#5 never rubs a D hall tail.
+    const sharp4DorianGate = 1 - smoothstep(0.18, 0.40, dorianWeight);
+    const sharp4ShiftGate = t < this.sharp4SuppressUntil
+      ? 0.0
+      : smoothstep(0.0, 1.5, t - this.sharp4SuppressUntil);
+    const sharp4Level = alive * calm * lydianMix * sharp4DorianGate * sharp4ShiftGate
+      * f.photo * f.solar * 0.028 * (0.45 + f.diversity * 0.55);
+    const sharp4Tau = (sharp4DorianGate === 0 || sharp4ShiftGate === 0) ? 0.22 : 1.3;
+    this.sharp4Gain.gain.setTargetAtTime(sharp4Level, t, sharp4Tau);
 
-    // Pad & master brightness respond to multicellular complexity, sunlight, depth & zoom
+    // Pad & master brightness respond to habitat, complexity, sunlight, depth, zoom & solar dip
     const depthDark = 1 - f.depth * 0.24;
     const solarScale = 0.58 + f.solar * 0.42;
-    const padCut = (230 + f.photo * 220 + f.complexity * 230 + f.zoom * 150 + f.solar * 140) * depthDark;
-    this.padLp.frequency.setTargetAtTime(clamp(padCut, 180, 1200), t, 0.8);
+    const dipRem = t < this.solarDipUntil ? clamp01((this.solarDipUntil - t) / SOLAR_DIP_SEC) : 0;
+    const dipCurve = dipRem > 0 ? smoothstep(0.0, 0.42, dipRem) : 0;
 
-    const masterCut = (1750 + f.complexity * 980 + f.eye * 600 + f.zoom * 420) * solarScale * (1 - f.depth * 0.14);
-    this.masterLp.frequency.setTargetAtTime(clamp(masterCut, 1200, 4000), t, 0.6);
+    // Pad LP strictly <= 700 Hz (clamp base <= 650 to leave headroom for ±48 Hz breath LFO)
+    const rawPadCut = (210 + f.photo * 120 + f.complexity * 120 + f.zoom * 80 + f.solar * 70)
+      * depthDark * h.padCutMul * (1 - 0.38 * dipCurve);
+    const padCut = clamp(rawPadCut, 160, 650);
+    this.lastPadCut = padCut;
+    this.padLp.frequency.setTargetAtTime(padCut, t, dipCurve > 0 ? 0.28 : 0.8);
+
+    const rawMasterCut = (1750 + f.complexity * 980 + f.eye * 600 + f.zoom * 420)
+      * solarScale * (1 - f.depth * 0.14) * h.masterCutMul * (1 - 0.44 * dipCurve);
+    const masterCut = clamp(rawMasterCut, 950, 4400);
+    this.lastMasterCut = masterCut;
+    this.masterLp.frequency.setTargetAtTime(masterCut, t, dipCurve > 0 ? 0.24 : 0.6);
 
     // 2. Chebyshev T2 octave shimmer blooms with sunlight, photosynthesis & complexity
     const shimmer = alive * calm * (0.012 + f.photo * 0.040 + f.complexity * 0.036 + f.mutagen * 0.025)
       * (0.35 + f.solar * 0.65)
-      * (1 - dorianWeight * 0.48);
+      * (1 - dorianWeight * 0.52)
+      * h.shimmerMul;
     this.shimmerGain.gain.setTargetAtTime(shimmer, t, 1.1);
     this.shimmerBp.frequency.setTargetAtTime(1680 + f.solar * 220 + f.mutagen * 420, t, 0.9);
 
-    // Space depth adapts gently to habitat depth & mutagen restlessness
-    this.reverbWet.gain.setTargetAtTime(0.32 + f.depth * 0.09, t, 1.0);
-    this.delayWet.gain.setTargetAtTime(0.20 + f.mutagen * 0.09, t, 0.8);
+    // Space depth adapts gently to habitat, depth & mutagen restlessness
+    this.reverbWet.gain.setTargetAtTime(clamp(h.reverbWetBase + f.depth * 0.06, 0.22, 0.54), t, 1.0);
+    this.delayWet.gain.setTargetAtTime(clamp(h.delayWetBase + f.mutagen * 0.08, 0.12, 0.38), t, 0.8);
 
-    // 3. Deep sub foundation, aquatic air & depth-scaled hydrothermal benthic rumble
+    // 3. Deep sub foundation, aquatic air & depth/habitat-scaled benthic rumble
     this.subGain.gain.setTargetAtTime(alive * calm * (0.13 + f.jaw * 0.055 + f.depth * 0.035), t, 0.9);
-    this.airGain.gain.setTargetAtTime(calm * (0.028 + f.activity * 0.022) * (1 - f.depth * 0.25), t, 0.8);
+    this.airGain.gain.setTargetAtTime(calm * (0.028 + f.activity * 0.022) * (1 - f.depth * 0.22) * h.airMul, t, 0.8);
     this.benthicLp.frequency.setTargetAtTime(86 + f.depth * 48, t, 1.2);
-    this.benthicGain.gain.setTargetAtTime(calm * (0.004 + f.depth * f.depth * 0.068), t, 1.2);
+    this.benthicGain.gain.setTargetAtTime(calm * (0.004 + f.depth * f.depth * 0.068) * h.benthicMul, t, 1.2);
 
     // 4. Rate-throttled ecological micro-cues
     if (!paused) {
@@ -998,9 +1322,17 @@ export class AudioEngine {
         this.lastDeflectCueTime = t;
         this.triggerDeflectTick(t + 0.008, f.deflect, f.pan, burstAtten);
       }
+
+      if (h.bubbleChance > 0 && alive > 0.15 && t - this.lastBubbleCueTime > 3.2 * burstSlow) {
+        if (Math.random() < h.bubbleChance) {
+          this.lastBubbleCueTime = t;
+          const bPan = (Math.random() * 2 - 1) * h.panSpread;
+          this.triggerBubblePluck(t + 0.02, bPan, burstAtten);
+        }
+      }
     }
 
-    // 5. Look-ahead melodic scheduler with stale-clock clamp, phrase rests & root drift
+    // 5. Look-ahead melodic scheduler with stale-clock clamp, motif echoes, phrase rests & root drift
     if (!paused && alive > 0.1) {
       if (this.nextNoteTime < t) {
         this.nextNoteTime = t + 0.02;
@@ -1008,30 +1340,49 @@ export class AudioEngine {
       const horizon = t + LOOKAHEAD_SEC;
       let guard = 0;
       while (this.nextNoteTime < horizon && guard++ < 5) {
-        // Occasionally breathe quietly inside or at the end of a phrase (15–25% rests)
+        // Breathe quietly at phrase boundaries and seed occasional motif call-and-response
         if (this.phraseNotesLeft <= 0) {
-          this.phraseNotesLeft = 4 + Math.floor(Math.random() * 4);
+          const nextTotal = 4 + Math.floor(Math.random() * 4);
+          this.phraseTotalNotes = nextTotal;
+          this.phraseNotesLeft = nextTotal;
+
           // Only drift macro root center during a natural quiet phrase boundary
           if (this.nextNoteTime >= this.nextRootShiftTime) {
-            this.rootIndex = (this.rootIndex + 1) % ROOT_CENTERS.length;
+            const roots = h.roots;
+            this.rootIndex = (this.rootIndex + 1) % roots.length;
             this.nextRootShiftTime = this.nextNoteTime + 95 + Math.random() * 45;
+            this.sharp4SuppressUntil = Math.max(t, this.nextNoteTime) + SHARP4_ROOT_SHIFT_SUPPRESS_SEC;
+            this.phraseMotif = [];
+            this.motifReplayQueue = [];
+            smoothSetTarget(this.sharp4Gain.gain, 0.0, t, 0.22);
             this.applyRootFrequencies(this.nextNoteTime, 3.0);
+          } else if (this.phraseMotif.length >= 3 && Math.random() < 0.42) {
+            // Build inverted or transposed call-and-response fragment across L/R delay
+            const anchor = this.phraseMotif[0];
+            const invert = Math.random() < 0.5;
+            const transpose = invert ? 0 : (Math.random() < 0.5 ? 2 : -2);
+            const fragLen = Math.min(this.phraseMotif.length, 3 + (Math.random() < 0.5 ? 1 : 0));
+            this.motifSide = -this.motifSide;
+            this.motifReplayQueue = this.phraseMotif.slice(0, fragLen).map((d) => ({
+              deg: clamp(invert ? anchor - (d - anchor) : d + transpose, -2, 8),
+              side: this.motifSide,
+            }));
           }
-          const restSec = 1.15 + Math.random() * 1.15 + (1 - f.activity) * 0.45;
+
+          const restSec = (1.15 + Math.random() * 1.15 + (1 - f.activity) * 0.45) * h.restMul;
           this.nextNoteTime += restSec;
           continue;
         }
 
-        if (Math.random() > 0.12) {
+        if (this.motifReplayQueue.length > 0 || Math.random() > 0.12) {
           this.scheduleEvolutionNote(this.nextNoteTime, f, dorianWeight, effRate);
         }
         this.phraseNotesLeft--;
 
-        // Primitive Gen 0 is spacious (~2.4 s); complex sighted reefs weave (~0.45–1.1 s),
-        // gently relaxed during high-rate bursts so 4×/+25 Gen stays lush.
+        // Primitive Gen 0 is spacious; complex sighted reefs weave faster; habitat scales pacing
         const baseStep = 1.95 - f.complexity * 0.85 - f.neural * 0.45 - f.activity * 0.28;
         const burstRelax = 1 + Math.min(0.45, (effRate - 1) * 0.14);
-        const stepSec = Math.max(0.40, baseStep) * burstRelax * (0.72 + Math.random() * 0.58);
+        const stepSec = Math.max(0.40, baseStep) * h.stepMul * burstRelax * (0.72 + Math.random() * 0.58);
         this.nextNoteTime += stepSec;
       }
     } else if (this.nextNoteTime < t) {
@@ -1040,18 +1391,45 @@ export class AudioEngine {
   }
 
   scheduleEvolutionNote(time, f, dorianWeight, rateScale = 1) {
-    const scale = dorianWeight > 0.52 ? DORIAN_SCALE : LYDIAN_SCALE;
+    const h = this.getHabitat();
+    const scale = this.currentScale;
 
-    // Gentle mean-reverting contour walk (wider leaps under mutagen restlessness)
-    const leapChance = 0.26 + f.mutagen * 0.22;
-    let stepDelta = Math.random() < leapChance
-      ? (Math.random() < 0.5 ? 2 : -2)
-      : (Math.random() < 0.5 ? 1 : -1);
-    if (f.mutagen > 0.35 && Math.random() < f.mutagen * 0.25) {
-      stepDelta = Math.random() < 0.5 ? 3 : -3;
+    let deg;
+    let pan;
+    if (this.motifReplayQueue.length > 0) {
+      const echoed = this.motifReplayQueue.shift();
+      deg = echoed.deg;
+      this.degreeWalk = deg;
+      pan = echoed.side * clamp(h.panSpread * (0.68 + Math.random() * 0.26), 0.30, 0.88);
+    } else {
+      // Gentle mean-reverting contour walk (wider leaps under mutagen, drifting fifths in Pelagic)
+      let stepDelta;
+      if (h.fifthBias > 0 && Math.random() < h.fifthBias * 0.45) {
+        stepDelta = Math.random() < 0.5 ? 4 : -4; // drifting fifths
+      } else {
+        const leapChance = 0.26 + f.mutagen * 0.22;
+        stepDelta = Math.random() < leapChance
+          ? (Math.random() < 0.5 ? 2 : -2)
+          : (Math.random() < 0.5 ? 1 : -1);
+        if (f.mutagen > 0.35 && Math.random() < f.mutagen * 0.25) {
+          stepDelta = Math.random() < 0.5 ? 3 : -3;
+        }
+      }
+      const centerPull = this.degreeWalk > 6 ? -1 : this.degreeWalk < 0 ? 1 : 0;
+      this.degreeWalk = clamp(this.degreeWalk + stepDelta + (Math.random() < 0.35 ? centerPull : 0), -2, 8);
+      deg = this.degreeWalk;
+      pan = (Math.random() * 2 - 1) * h.panSpread;
+
+      this.phraseMotif.push(deg);
+      if (this.phraseMotif.length > 4) this.phraseMotif.shift();
     }
-    const centerPull = this.degreeWalk > 6 ? -1 : this.degreeWalk < 0 ? 1 : 0;
-    this.degreeWalk = clamp(this.degreeWalk + stepDelta + (Math.random() < 0.35 ? centerPull : 0), -2, 8);
+
+    // Avoid melodic #4 during root-shift suppression window or Dorian crossover
+    if (scale === LYDIAN_SCALE && (((deg % 7) + 7) % 7) === 3) {
+      if (time < this.sharp4SuppressUntil || dorianWeight >= 0.40) {
+        deg = Math.random() < 0.5 ? deg + 1 : deg - 1;
+      }
+    }
     this.noteStep++;
 
     // Normalized organ timbre weights so no organ shadows another
@@ -1063,45 +1441,62 @@ export class AudioEngine {
 
     let profile = PROFILES.bell;
     let baseMidi = 62;
+    let minFold = 62;
+    let maxFold = 86;
     let delaySend = 0.34;
     let revSend = 0.48;
 
     if (r < wSaw) {
+      // Saw predator accent: kept cleanly below upper bell sparkle
       profile = PROFILES.saw;
-      baseMidi = 50; // D3 deeper predator register
+      baseMidi = 50;
+      minFold = 42;
+      maxFold = 66;
       delaySend = 0.16;
       revSend = 0.34;
     } else if (r < wSaw + wTri) {
+      // Tri/Lead register: +0 / +12 above root center
       profile = PROFILES.tri;
-      baseMidi = 62;
+      baseMidi = 50 + (Math.random() < 0.55 ? 12 : 0);
+      minFold = 50;
+      maxFold = 74;
       delaySend = 0.32;
       revSend = 0.38;
     } else {
+      // Bell/Eyes register: +12 / +24 (glassy high bell boost in Abyssal Gradient)
       profile = PROFILES.bell;
-      baseMidi = f.eye > 0.08 ? 74 : 62; // Eyes unlock shimmering upper bell harmonics
-      delaySend = 0.34;
-      revSend = 0.48;
+      baseMidi = (f.eye > 0.08 ? 74 : 62) + h.bellOctaveBoost;
+      minFold = h.bellOctaveBoost > 0 ? 74 : 62;
+      maxFold = h.bellOctaveBoost > 0 ? 93 : 86;
+      delaySend = 0.36;
+      revSend = h.reverbWetBase + 0.14;
     }
 
-    // Soft octave-fold instead of pegging flat at MIDI 86
-    let midi = scaleMidi(scale, baseMidi + this.getRootOffset(), this.degreeWalk);
-    while (midi > 81) midi -= 12;
-    while (midi < 40) midi += 12;
+    // Soft octave-fold within each voice's assigned register band
+    let midi = scaleMidi(scale, baseMidi + this.getRootOffset(), deg);
+    while (midi > maxFold) midi -= 12;
+    while (midi < minFold) midi += 12;
+
+    // Sinusoidal phrase arc peaking mid-phrase before tapering gently into rests
+    const totalN = Math.max(1, this.phraseTotalNotes);
+    const posIdx = clamp(totalN - this.phraseNotesLeft, 0, totalN - 1);
+    const phrasePhase = (posIdx + 0.5) / totalN;
+    const phraseArc = 0.62 + 0.52 * Math.sin(Math.PI * phrasePhase);
 
     const burstAtten = 1 / (1 + (Math.max(1, rateScale) - 1) * 0.12);
     const vel = (0.062 + f.complexity * 0.052 + f.neural * 0.036)
-      * (0.75 + Math.random() * 0.35)
+      * phraseArc
+      * (0.82 + Math.random() * 0.28)
       * burstAtten;
-    const dur = 0.65 + (1 - f.activity) * 0.95;
-    const pan = (Math.random() * 2 - 1) * 0.62;
+    const dur = (0.65 + (1 - f.activity) * 0.95) * (h.stepMul > 1.15 ? 1.15 : 1.0);
 
     this.triggerNote(time, midi, vel, dur, pan, profile, delaySend, revSend, false);
   }
 
   registerVoice(voice, isCue, now) {
     const cap = isCue ? MAX_POLYPHONY : MAX_POLYPHONY - RESERVED_CUE_SLOTS;
-    if (this.activeVoices.length >= cap) {
-      // Prefer stealing the oldest non-cue voice so cues and fresh notes remain intact
+    const total = this.activeVoices.length + this.drainingVoices.length;
+    if (total >= cap) {
       let victimIdx = -1;
       for (let i = 0; i < this.activeVoices.length; i++) {
         if (!this.activeVoices[i].isCue) {
@@ -1109,9 +1504,26 @@ export class AudioEngine {
           break;
         }
       }
-      if (victimIdx === -1 && isCue) victimIdx = 0;
-      if (victimIdx === -1) return false;
-      this.stealVoice(this.activeVoices[victimIdx], now);
+      if (victimIdx === -1 && isCue && this.activeVoices.length > 0) {
+        victimIdx = 0;
+      }
+      if (victimIdx !== -1) {
+        this.stealVoice(this.activeVoices[victimIdx], now);
+      } else if (this.drainingVoices.length > 0) {
+        this.cleanupVoice(this.drainingVoices[0]);
+      } else {
+        return false;
+      }
+      // Enforce strict ceiling counting draining voices against polyphony cap
+      while (
+        this.activeVoices.length + this.drainingVoices.length >= MAX_POLYPHONY
+        && this.drainingVoices.length > 0
+      ) {
+        this.cleanupVoice(this.drainingVoices[0]);
+      }
+      if (this.activeVoices.length + this.drainingVoices.length >= MAX_POLYPHONY) {
+        return false;
+      }
     }
     this.activeVoices.push(voice);
     return true;
@@ -1128,16 +1540,38 @@ export class AudioEngine {
       if (typeof g.cancelAndHoldAtTime === "function") {
         g.cancelAndHoldAtTime(now);
       } else {
+        // Firefox fallback: use tracked envelope gain instead of unreliable g.value
+        const holdGain = estimateVoiceGain(voice, now);
         g.cancelScheduledValues(now);
-        g.setValueAtTime(Math.max(0, g.value), now);
+        g.setValueAtTime(holdGain, now);
       }
       g.linearRampToValueAtTime(0.0, now + VOICE_STEAL_FADE_SEC);
     } catch {}
+
+    // Guarded timeout ensures draining voices never pile up when currentTime is frozen
+    if (voice.cleanupTimer === null || voice.cleanupTimer === undefined) {
+      voice.cleanupTimer = setTimeout(() => {
+        voice.cleanupTimer = null;
+        this.cleanupVoice(voice);
+      }, 60);
+      if (voice.cleanupTimer && typeof voice.cleanupTimer.unref === "function") {
+        voice.cleanupTimer.unref();
+      }
+    }
   }
 
   cleanupVoice(voice) {
     if (!voice || voice.cleaned) return;
     voice.cleaned = true;
+    if (voice.cleanupTimer !== null && voice.cleanupTimer !== undefined) {
+      clearTimeout(voice.cleanupTimer);
+      voice.cleanupTimer = null;
+    }
+    if (voice.mainOsc) {
+      try {
+        voice.mainOsc.onended = null;
+      } catch {}
+    }
     const nodes = voice.nodes;
     for (let i = 0; i < nodes.length; i++) {
       try {
@@ -1164,9 +1598,11 @@ export class AudioEngine {
     profile,
     delaySendGain = 0.26,
     revSendGain = 0.38,
-    isCue = false
+    isCue = false,
+    claritySendGain = 0.0
   ) {
     const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
     const now = ctx.currentTime;
     this.pruneVoices(now);
 
@@ -1220,6 +1656,15 @@ export class AudioEngine {
     pan.connect(rSend);
     rSend.connect(this.reverbIn);
 
+    const nodes = [filter, env, pan, dSend, rSend];
+    if (claritySendGain > 0) {
+      const cSend = ctx.createGain();
+      cSend.gain.value = claritySendGain;
+      pan.connect(cSend);
+      cSend.connect(this.clarityBus);
+      nodes.push(cSend);
+    }
+
     // Main oscillator with onset glide
     const o1 = ctx.createOscillator();
     o1.type = profile.wave;
@@ -1252,14 +1697,23 @@ export class AudioEngine {
     ov.connect(ovg);
     ovg.connect(filter);
 
+    nodes.push(o1, o2, o2g, ov, ovg);
+
     const voice = {
       env,
+      mainOsc: o1,
+      peakGain: vel,
+      atkT,
+      sustainT,
+      releaseEndT,
+      sustainFrac: profile.sustain,
       end: stopT,
       t0,
       isCue,
       stolen: false,
       cleaned: false,
-      nodes: [o1, o2, o2g, ov, ovg, filter, env, pan, dSend, rSend],
+      cleanupTimer: null,
+      nodes,
     };
 
     if (!this.registerVoice(voice, isCue, now)) {
@@ -1276,9 +1730,10 @@ export class AudioEngine {
     ov.stop(stopT);
   }
 
-  // Soft delicate bubble/pluck for cell division telemetry [20]
+  // Boosted clear bubble/pluck for cell division telemetry [20] (+4.6 dB + clarity bus)
   triggerDivisionPluck(time, intensity, panVal, atten = 1) {
     const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
     const now = ctx.currentTime;
     const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
     const scale = this.currentScale;
@@ -1293,9 +1748,10 @@ export class AudioEngine {
     osc.frequency.exponentialRampToValueAtTime(hz * 1.12, t0 + 0.085);
 
     const env = ctx.createGain();
-    const peak = (0.020 + intensity * 0.024) * atten;
+    const peak = (0.034 + intensity * 0.040) * atten;
+    const atkT = t0 + 0.008;
     env.gain.setValueAtTime(0.0, t0);
-    env.gain.linearRampToValueAtTime(peak, t0 + 0.009);
+    env.gain.linearRampToValueAtTime(peak, atkT);
     env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
     env.gain.linearRampToValueAtTime(0.0, end);
 
@@ -1304,11 +1760,15 @@ export class AudioEngine {
     const dSend = ctx.createGain();
     dSend.gain.value = 0.32;
     const rSend = ctx.createGain();
-    rSend.gain.value = 0.52;
+    rSend.gain.value = 0.50;
+    const cSend = ctx.createGain();
+    cSend.gain.value = 0.65;
 
     osc.connect(env);
     env.connect(pan);
     pan.connect(this.master);
+    pan.connect(cSend);
+    cSend.connect(this.clarityBus);
     pan.connect(dSend);
     dSend.connect(this.delayIn);
     pan.connect(rSend);
@@ -1316,12 +1776,19 @@ export class AudioEngine {
 
     const voice = {
       env,
+      mainOsc: osc,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end - 0.02,
+      sustainFrac: 1.0,
       end: stopT,
       t0,
       isCue: false,
       stolen: false,
       cleaned: false,
-      nodes: [osc, env, pan, dSend, rSend],
+      cleanupTimer: null,
+      nodes: [osc, env, pan, dSend, rSend, cSend],
     };
     if (!this.registerVoice(voice, false, now)) {
       this.cleanupVoice(voice);
@@ -1332,87 +1799,40 @@ export class AudioEngine {
     osc.stop(stopT);
   }
 
-  // Low warm organic swell for organism lysis telemetry [21]
-  triggerLysisSwell(time, intensity, panVal, atten = 1) {
+  // Subtle resonant bubble pluck for Primordial Soup ambiance
+  triggerBubblePluck(time, panVal, atten = 1) {
     const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
     const now = ctx.currentTime;
     const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
-    const midi = 38 + this.getRootOffset() + (Math.random() < 0.5 ? 0 : 7);
-    const hz = midiToHz(midi);
-    const end = t0 + 1.35;
-    const stopT = end + 0.06;
-
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(hz, t0);
-    osc.frequency.exponentialRampToValueAtTime(hz * 0.96, t0 + 1.1);
-
-    const lp = biquad(ctx, "lowpass", 310 + intensity * 120, 0.65);
-    const env = ctx.createGain();
-    const peak = (0.026 + intensity * 0.026) * atten;
-    env.gain.setValueAtTime(0.0, t0);
-    env.gain.linearRampToValueAtTime(peak, t0 + 0.22);
-    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
-    env.gain.linearRampToValueAtTime(0.0, end);
-
-    const pan = ctx.createStereoPanner();
-    pan.pan.value = clamp(panVal * 0.6, -0.8, 0.8);
-    const rSend = ctx.createGain();
-    rSend.gain.value = 0.58;
-
-    osc.connect(lp);
-    lp.connect(env);
-    env.connect(pan);
-    pan.connect(this.master);
-    pan.connect(rSend);
-    rSend.connect(this.reverbIn);
-
-    const voice = {
-      env,
-      end: stopT,
-      t0,
-      isCue: false,
-      stolen: false,
-      cleaned: false,
-      nodes: [osc, lp, env, pan, rSend],
-    };
-    if (!this.registerVoice(voice, false, now)) {
-      this.cleanupVoice(voice);
-      return;
-    }
-    osc.onended = () => this.cleanupVoice(voice);
-    osc.start(t0);
-    osc.stop(stopT);
-  }
-
-  // Subtle crystalline tick for armor deflection telemetry [22]
-  triggerDeflectTick(time, intensity, panVal, atten = 1) {
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
-    const deg = [4, 7, 11, 14][Math.floor(Math.random() * 4)];
-    const hz = midiToHz(clamp(scaleMidi(this.currentScale, 81 + this.getRootOffset(), deg % 7), 78, 98));
-    const end = t0 + 0.14;
-    const stopT = end + 0.04;
+    const deg = [0, 4, 7][Math.floor(Math.random() * 3)];
+    const hz = midiToHz(clamp(scaleMidi(this.currentScale, 62 + this.getRootOffset(), deg), 58, 79));
+    const end = t0 + 0.24;
+    const stopT = end + 0.05;
 
     const osc = ctx.createOscillator();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(hz, t0);
+    osc.frequency.setValueAtTime(hz * 0.72, t0);
+    osc.frequency.exponentialRampToValueAtTime(hz * 1.18, t0 + 0.09);
 
-    const bp = biquad(ctx, "bandpass", Math.min(3600, hz), 2.4);
+    const bp = biquad(ctx, "bandpass", hz, 5.2);
+    bp.frequency.setValueAtTime(hz * 0.80, t0);
+    bp.frequency.exponentialRampToValueAtTime(hz * 1.25, t0 + 0.11);
+
     const env = ctx.createGain();
-    const peak = (0.015 + intensity * 0.018) * atten;
+    const peak = 0.026 * atten;
+    const atkT = t0 + 0.008;
     env.gain.setValueAtTime(0.0, t0);
-    env.gain.linearRampToValueAtTime(peak, t0 + 0.004);
-    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.015);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
     env.gain.linearRampToValueAtTime(0.0, end);
 
     const pan = ctx.createStereoPanner();
     pan.pan.value = clamp(panVal, -0.88, 0.88);
     const dSend = ctx.createGain();
-    dSend.gain.value = 0.26;
+    dSend.gain.value = 0.28;
     const rSend = ctx.createGain();
-    rSend.gain.value = 0.42;
+    rSend.gain.value = 0.52;
 
     osc.connect(bp);
     bp.connect(env);
@@ -1425,12 +1845,166 @@ export class AudioEngine {
 
     const voice = {
       env,
+      mainOsc: osc,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end - 0.02,
+      sustainFrac: 1.0,
       end: stopT,
       t0,
       isCue: false,
       stolen: false,
       cleaned: false,
+      cleanupTimer: null,
       nodes: [osc, bp, env, pan, dSend, rSend],
+    };
+    if (!this.registerVoice(voice, false, now)) {
+      this.cleanupVoice(voice);
+      return;
+    }
+    osc.onended = () => this.cleanupVoice(voice);
+    osc.start(t0);
+    osc.stop(stopT);
+  }
+
+  // Low descending muffled breath for organism lysis telemetry [21]
+  triggerLysisSwell(time, intensity, panVal, atten = 1) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const now = ctx.currentTime;
+    const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
+    const midi = 38 + this.getRootOffset() + (Math.random() < 0.5 ? 0 : 7);
+    const hz = midiToHz(midi);
+    const end = t0 + 1.45;
+    const stopT = end + 0.06;
+
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(hz, t0);
+    osc.frequency.exponentialRampToValueAtTime(hz * 0.84, t0 + 1.25);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.value = 0.55;
+
+    const breath = ctx.createBufferSource();
+    breath.buffer = this.brownBuf;
+    const breathGain = ctx.createGain();
+    breathGain.gain.value = 0.85;
+
+    const lp = biquad(ctx, "lowpass", 440 + intensity * 120, 0.82);
+    lp.frequency.setValueAtTime(440 + intensity * 120, t0);
+    lp.frequency.exponentialRampToValueAtTime(140, end - 0.1);
+
+    const env = ctx.createGain();
+    const peak = (0.032 + intensity * 0.030) * atten;
+    const atkT = t0 + 0.18;
+    env.gain.setValueAtTime(0.0, t0);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
+    env.gain.linearRampToValueAtTime(0.0, end);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(panVal * 0.6, -0.8, 0.8);
+    const rSend = ctx.createGain();
+    rSend.gain.value = 0.62;
+
+    osc.connect(oscGain);
+    oscGain.connect(lp);
+    breath.connect(breathGain);
+    breathGain.connect(lp);
+    lp.connect(env);
+    env.connect(pan);
+    pan.connect(this.master);
+    pan.connect(rSend);
+    rSend.connect(this.reverbIn);
+
+    const voice = {
+      env,
+      mainOsc: osc,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end - 0.02,
+      sustainFrac: 1.0,
+      end: stopT,
+      t0,
+      isCue: false,
+      stolen: false,
+      cleaned: false,
+      cleanupTimer: null,
+      nodes: [osc, oscGain, breath, breathGain, lp, env, pan, rSend],
+    };
+    if (!this.registerVoice(voice, false, now)) {
+      this.cleanupVoice(voice);
+      return;
+    }
+    osc.onended = () => this.cleanupVoice(voice);
+    osc.start(t0);
+    breath.start(t0, Math.random() * 2.0);
+    osc.stop(stopT);
+    breath.stop(stopT);
+  }
+
+  // Boosted crystalline tick for armor deflection telemetry [22] (+5.4 dB + clarity bus)
+  triggerDeflectTick(time, intensity, panVal, atten = 1) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    const now = ctx.currentTime;
+    const t0 = Math.max(time, now + NOTE_MIN_LEAD_SEC);
+    const deg = [4, 7, 11, 14][Math.floor(Math.random() * 4)];
+    const hz = midiToHz(clamp(scaleMidi(this.currentScale, 81 + this.getRootOffset(), deg % 7), 78, 98));
+    const end = t0 + 0.14;
+    const stopT = end + 0.04;
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(hz, t0);
+
+    const bp = biquad(ctx, "bandpass", Math.min(4200, hz), 2.2);
+    const env = ctx.createGain();
+    const peak = (0.028 + intensity * 0.034) * atten;
+    const atkT = t0 + 0.003;
+    env.gain.setValueAtTime(0.0, t0);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, end - 0.015);
+    env.gain.linearRampToValueAtTime(0.0, end);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(panVal, -0.88, 0.88);
+    const dSend = ctx.createGain();
+    dSend.gain.value = 0.26;
+    const rSend = ctx.createGain();
+    rSend.gain.value = 0.42;
+    const cSend = ctx.createGain();
+    cSend.gain.value = 0.95;
+
+    osc.connect(bp);
+    bp.connect(env);
+    env.connect(pan);
+    pan.connect(this.master);
+    pan.connect(cSend);
+    cSend.connect(this.clarityBus);
+    pan.connect(dSend);
+    dSend.connect(this.delayIn);
+    pan.connect(rSend);
+    rSend.connect(this.reverbIn);
+
+    const voice = {
+      env,
+      mainOsc: osc,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end - 0.015,
+      sustainFrac: 1.0,
+      end: stopT,
+      t0,
+      isCue: false,
+      stolen: false,
+      cleaned: false,
+      cleanupTimer: null,
+      nodes: [osc, bp, env, pan, dSend, rSend, cSend],
     };
     if (!this.registerVoice(voice, false, now)) {
       this.cleanupVoice(voice);
@@ -1443,8 +2017,9 @@ export class AudioEngine {
 
   // Strictly diatonic speciation chime (never introduces non-scale clashes against pedal)
   speciationChime(hue, pan = 0, rateScale = 1) {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     const cooldown = 3.2 * Math.sqrt(Math.max(1, rateScale));
     if (t - this.lastSpeciationTime < cooldown) return;
     this.lastSpeciationTime = t;
@@ -1473,19 +2048,98 @@ export class AudioEngine {
     });
   }
 
-  // Interactive gesture chords
+  // Interactive gesture: randomized pentatonic water-droplet chime
   feedChime(pan = 0) {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     const off = this.getRootOffset();
-    [62, 69, 74].forEach((m, i) => {
-      this.triggerNote(t + i * 0.045, m + off, 0.08, 0.55, pan * 0.7, PROFILES.bell, 0.30, 0.44, true);
-    });
+    const pent = this.currentScale === DORIAN_SCALE
+      ? [0, 3, 5, 7, 10, 12]
+      : [0, 2, 4, 7, 9, 12];
+    const count = 2 + (Math.random() < 0.65 ? 1 : 0);
+    let offsetT = 0;
+
+    for (let i = 0; i < count; i++) {
+      const interval = pent[Math.floor(Math.random() * pent.length)];
+      const hz = midiToHz(clamp(62 + off + interval, 58, 86));
+      const t0 = t + offsetT + NOTE_MIN_LEAD_SEC;
+      offsetT += 0.048 + Math.random() * 0.045;
+      const end = t0 + 0.36;
+      const stopT = end + 0.05;
+
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(hz * 0.90, t0);
+      osc.frequency.exponentialRampToValueAtTime(hz * 1.14, t0 + 0.075);
+
+      const ov = ctx.createOscillator();
+      ov.type = "sine";
+      ov.frequency.setValueAtTime(hz * 2.0, t0);
+      const ovg = ctx.createGain();
+      ovg.gain.value = 0.20;
+
+      const env = ctx.createGain();
+      const peak = 0.078 - i * 0.010;
+      const atkT = t0 + 0.008;
+      env.gain.setValueAtTime(0.0, t0);
+      env.gain.linearRampToValueAtTime(peak, atkT);
+      env.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
+      env.gain.linearRampToValueAtTime(0.0, end);
+
+      const panNode = ctx.createStereoPanner();
+      panNode.pan.value = clamp(pan * 0.7 + (Math.random() * 2 - 1) * 0.24, -0.9, 0.9);
+      const dSend = ctx.createGain();
+      dSend.gain.value = 0.32;
+      const rSend = ctx.createGain();
+      rSend.gain.value = 0.48;
+      const cSend = ctx.createGain();
+      cSend.gain.value = 0.35;
+
+      osc.connect(env);
+      ov.connect(ovg);
+      ovg.connect(env);
+      env.connect(panNode);
+      panNode.connect(this.master);
+      panNode.connect(cSend);
+      cSend.connect(this.clarityBus);
+      panNode.connect(dSend);
+      dSend.connect(this.delayIn);
+      panNode.connect(rSend);
+      rSend.connect(this.reverbIn);
+
+      const voice = {
+        env,
+        mainOsc: osc,
+        peakGain: peak,
+        atkT,
+        sustainT: atkT,
+        releaseEndT: end - 0.02,
+        sustainFrac: 1.0,
+        end: stopT,
+        t0,
+        isCue: true,
+        stolen: false,
+        cleaned: false,
+        cleanupTimer: null,
+        nodes: [osc, ov, ovg, env, panNode, dSend, rSend, cSend],
+      };
+      if (!this.registerVoice(voice, true, t)) {
+        this.cleanupVoice(voice);
+        break;
+      }
+      osc.onended = () => this.cleanupVoice(voice);
+      osc.start(t0);
+      ov.start(t0);
+      osc.stop(stopT);
+      ov.stop(stopT);
+    }
   }
 
   bloomChime(pan = 0) {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     const off = this.getRootOffset();
     const third = this.currentScale === DORIAN_SCALE ? 65 : 66;
     [50, 57, 62, third, 69].forEach((m, i) => {
@@ -1494,49 +2148,225 @@ export class AudioEngine {
   }
 
   ancestorChime() {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     const off = this.getRootOffset();
     [38, 50, 57, 62].forEach((m, i) => {
       this.triggerNote(t + i * 0.075, m + off, 0.105, 1.35, (i - 1.5) * 0.28, PROFILES.tri, 0.28, 0.58, true);
     });
   }
 
+  // Rising bandpass sweep + shimmering chord swell (distinct from bloomChime arpeggio)
   burstChime() {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
+    const t0 = t + NOTE_MIN_LEAD_SEC;
     const off = this.getRootOffset();
-    const lowThird = this.currentScale === DORIAN_SCALE ? 53 : 54;
-    const highThird = this.currentScale === DORIAN_SCALE ? 65 : 66;
-    [50, lowThird, 57, 62, highThird, 74].forEach((m, i) => {
-      this.triggerNote(t + i * 0.042, m + off, 0.072, 0.72, (i - 2.5) * 0.22, PROFILES.bell, 0.38, 0.54, true);
+
+    // Filtered noise rising bandpass sweep
+    const sweepEnd = t0 + 1.05;
+    const stopT = sweepEnd + 0.08;
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownBuf;
+    const bp = biquad(ctx, "bandpass", 280, 1.85);
+    bp.frequency.setValueAtTime(280, t0);
+    bp.frequency.exponentialRampToValueAtTime(2600, t0 + 0.90);
+
+    const env = ctx.createGain();
+    const peak = 0.095;
+    const atkT = t0 + 0.34;
+    env.gain.setValueAtTime(0.0, t0);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, sweepEnd);
+    env.gain.linearRampToValueAtTime(0.0, sweepEnd + 0.02);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = 0.0;
+    const dSend = ctx.createGain();
+    dSend.gain.value = 0.36;
+    const rSend = ctx.createGain();
+    rSend.gain.value = 0.60;
+    const cSend = ctx.createGain();
+    cSend.gain.value = 0.28;
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(pan);
+    pan.connect(this.master);
+    pan.connect(cSend);
+    cSend.connect(this.clarityBus);
+    pan.connect(dSend);
+    dSend.connect(this.delayIn);
+    pan.connect(rSend);
+    rSend.connect(this.reverbIn);
+
+    const sweepVoice = {
+      env,
+      mainOsc: src,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: sweepEnd,
+      sustainFrac: 1.0,
+      end: stopT,
+      t0,
+      isCue: true,
+      stolen: false,
+      cleaned: false,
+      cleanupTimer: null,
+      nodes: [src, bp, env, pan, dSend, rSend, cSend],
+    };
+    if (this.registerVoice(sweepVoice, true, t)) {
+      src.onended = () => this.cleanupVoice(sweepVoice);
+      src.start(t0, Math.random() * 1.5);
+      src.stop(stopT);
+    } else {
+      this.cleanupVoice(sweepVoice);
+    }
+
+    // Soft shimmering open fifth + octave swell
+    [50, 57, 62, 69].forEach((m, i) => {
+      this.triggerNote(
+        t + 0.14 + i * 0.03,
+        m + off,
+        0.056,
+        1.05,
+        (i - 1.5) * 0.32,
+        PROFILES.bell,
+        0.38,
+        0.62,
+        true,
+        0.22
+      );
     });
   }
 
   shockCue(kind) {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
     const off = this.getRootOffset();
     if (kind === 0) {
-      // Solar dimming: deep cooling fifth
+      // Solar dimming: deep cooling fifth + brief masterLp/padLp cooling dip
+      this.solarDipUntil = t + SOLAR_DIP_SEC;
+      smoothSetTarget(this.masterLp.frequency, Math.max(850, this.lastMasterCut * 0.56), t, 0.22);
+      smoothSetTarget(this.padLp.frequency, Math.max(160, this.lastPadCut * 0.62), t, 0.22);
       this.triggerNote(t, 38 + off, 0.125, 1.6, -0.25, PROFILES.saw, 0.18, 0.55, true);
       this.triggerNote(t + 0.09, 45 + off, 0.095, 1.4, 0.25, PROFILES.tri, 0.22, 0.55, true);
     } else if (kind === 1) {
       this.ancestorChime();
     } else if (kind === 2) {
-      // Mutagen: sparkling Lydian #4 cluster (root-relative)
-      [66, 68, 73, 78].forEach((m, i) => {
-        this.triggerNote(t + i * 0.055, m + off, 0.082, 0.95, (i - 1.5) * 0.32, PROFILES.bell, 0.42, 0.58, true);
+      // Mutagen: scale-aware quartal/suspended [0, 5, 7, 14] transposed to active root
+      // (briefly ducks sunlit #4 whisper so P4 never rubs against #4 in Lydian).
+      this.sharp4SuppressUntil = Math.max(this.sharp4SuppressUntil, t + 3.0);
+      smoothSetTarget(this.sharp4Gain.gain, 0.0, t, 0.18);
+      const base = 62 + off;
+      [0, 5, 7, 14].forEach((interval, i) => {
+        this.triggerNote(
+          t + i * 0.055,
+          base + interval,
+          0.082,
+          0.95,
+          (i - 1.5) * 0.32,
+          PROFILES.bell,
+          0.42,
+          0.58,
+          true
+        );
       });
     } else {
       this.bloomChime(0);
     }
   }
 
+  // Downward sub-drop sweep + closing LP thud for population cull
   cullPulse() {
-    if (!this.enabled || this.suspended) return;
-    const t = this.ctx.currentTime;
-    this.triggerNote(t, 38 + this.getRootOffset(), 0.13, 1.1, 0, PROFILES.saw, 0.15, 0.45, true);
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspended || !ctx || ctx.state === "closed") return;
+    const t = ctx.currentTime;
+    const t0 = t + NOTE_MIN_LEAD_SEC;
+    const off = this.getRootOffset();
+    const startHz = midiToHz(50 + off);
+    const endHz = midiToHz(26 + off);
+    const end = t0 + 0.72;
+    const stopT = end + 0.08;
+
+    const sub = ctx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(startHz, t0);
+    sub.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.55);
+
+    const body = ctx.createOscillator();
+    body.type = "triangle";
+    body.frequency.setValueAtTime(startHz, t0);
+    body.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.55);
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.value = 0.42;
+
+    const thud = ctx.createBufferSource();
+    thud.buffer = this.brownBuf;
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.55, t0);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+    thudGain.gain.linearRampToValueAtTime(0.0, t0 + 0.26);
+
+    const lp = biquad(ctx, "lowpass", 920, 1.4);
+    lp.frequency.setValueAtTime(920, t0);
+    lp.frequency.exponentialRampToValueAtTime(95, t0 + 0.52);
+
+    const env = ctx.createGain();
+    const peak = 0.165;
+    const atkT = t0 + 0.012;
+    env.gain.setValueAtTime(0.0, t0);
+    env.gain.linearRampToValueAtTime(peak, atkT);
+    env.gain.exponentialRampToValueAtTime(0.0001, end);
+    env.gain.linearRampToValueAtTime(0.0, end + 0.02);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = 0.0;
+    const rSend = ctx.createGain();
+    rSend.gain.value = 0.38;
+
+    sub.connect(lp);
+    body.connect(bodyGain);
+    bodyGain.connect(lp);
+    thud.connect(thudGain);
+    thudGain.connect(lp);
+    lp.connect(env);
+    env.connect(pan);
+    pan.connect(this.master);
+    pan.connect(rSend);
+    rSend.connect(this.reverbIn);
+
+    const voice = {
+      env,
+      mainOsc: sub,
+      peakGain: peak,
+      atkT,
+      sustainT: atkT,
+      releaseEndT: end,
+      sustainFrac: 1.0,
+      end: stopT,
+      t0,
+      isCue: true,
+      stolen: false,
+      cleaned: false,
+      cleanupTimer: null,
+      nodes: [sub, body, bodyGain, thud, thudGain, lp, env, pan, rSend],
+    };
+    if (!this.registerVoice(voice, true, t)) {
+      this.cleanupVoice(voice);
+      return;
+    }
+    sub.onended = () => this.cleanupVoice(voice);
+    sub.start(t0);
+    body.start(t0);
+    thud.start(t0, 0.25);
+    sub.stop(stopT);
+    body.stop(stopT);
+    thud.stop(stopT);
   }
 
   pruneVoices(now) {
