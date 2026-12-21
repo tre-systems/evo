@@ -218,6 +218,10 @@ body.ui-idle .ui-chrome:focus-within {
   max-width: calc(100vw - 24px);
 }
 
+.dock[hidden] {
+  display: none;
+}
+
 body.ui-idle .dock {
   transform: translate(-50%, 10px);
 }

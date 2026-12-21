@@ -81,34 +81,49 @@ async function checkPrimaryBoot(browser) {
   assert.deepEqual(failedRequests, [], `failed same-origin requests: ${failedRequests.join("; ")}`);
 
   if (webgpuReady) {
-    assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join("; ")}`);
-    assert.equal(noticeHidden, true, "status notice must stay hidden when WebGPU is active");
+    try {
+      assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join("; ")}`);
+      assert.equal(noticeHidden, true, "status notice must stay hidden when WebGPU is active");
 
-    await page.waitForFunction(
-      () => {
-        const el = document.getElementById("loading");
-        return !el || el.hidden || el.classList.contains("done");
-      },
-      null,
-      { timeout: 5_000 },
-    );
+      await page.waitForFunction(
+        () => {
+          const el = document.getElementById("loading");
+          return !el || el.hidden || el.classList.contains("done");
+        },
+        null,
+        { timeout: 5_000 },
+      );
 
-    // Zero-chrome boot: UI starts completely hidden until mouse moves!
-    const idleAtBoot = await page.evaluate(() => document.body.classList.contains("ui-idle"));
-    assert.equal(idleAtBoot, true, "UI must start hidden (ui-idle) before mouse movement");
+      // Zero-chrome boot: UI starts completely hidden until mouse moves!
+      const idleAtBoot = await page.evaluate(() => document.body.classList.contains("ui-idle"));
+      assert.equal(idleAtBoot, true, "UI must start hidden (ui-idle) before mouse movement");
 
-    // Moving the mouse reveals the bottom command dock cleanly.
-    await page.mouse.move(640, 400);
-    const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
-    assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
+      // Moving the mouse reveals the bottom command dock cleanly.
+      await page.mouse.move(640, 400);
+      const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
+      assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
 
-    // Warp toolbar & Fossil drawer toggle cleanly.
-    await page.locator('#warp-toolbar button[data-warp="4"]').click();
-    const warpPressed = await page
-      .locator('#warp-toolbar button[data-warp="4"]')
-      .getAttribute("aria-pressed");
-    assert.equal(warpPressed, "true", "4x warp button must toggle aria-pressed");
-    await page.locator('#warp-toolbar button[data-warp="1"]').click();
+      // Warp toolbar & Fossil drawer toggle cleanly.
+      await page.locator('#warp-toolbar button[data-warp="4"]').click();
+      const warpPressed = await page
+        .locator('#warp-toolbar button[data-warp="4"]')
+        .getAttribute("aria-pressed");
+      assert.equal(warpPressed, "true", "4x warp button must toggle aria-pressed");
+      await page.locator('#warp-toolbar button[data-warp="1"]').click();
+    } catch (err) {
+      const diag = await page
+        .evaluate(() => ({
+          dockHidden: document.getElementById("dock")?.hidden,
+          dockInert: document.getElementById("dock")?.inert,
+          noticeHidden: document.getElementById("status-notice")?.hidden,
+          noticeTitle: document.getElementById("status-notice-title")?.textContent,
+          noticeBody: document.getElementById("status-notice-body")?.textContent,
+          noticeDetail: document.getElementById("status-notice-detail")?.textContent,
+        }))
+        .catch(() => ({}));
+      console.error("SMOKE_DIAG:", JSON.stringify({ pageErrors, consoleErrors, diag }));
+      throw err;
+    }
 
     await page.locator("#fossils-btn").click();
     const fossilsOpen = await page.locator("#fossil-drawer").evaluate((el) => !el.hidden);
