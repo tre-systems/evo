@@ -254,6 +254,8 @@ pub struct Organism {
     pub id: u32,
     pub clade_id: u32,
     pub parent_clade: u32,
+    /// Organism IDs of the parents (`0` = none): two after mating, one after division, none for founders.
+    pub parents: [u32; 2],
     pub generation: u32,
     pub x: f32,
     pub y: f32,
@@ -379,6 +381,7 @@ impl Organism {
             id,
             clade_id,
             parent_clade,
+            parents: [0; 2],
             generation,
             x,
             y,

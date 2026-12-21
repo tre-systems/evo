@@ -62,7 +62,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite (44 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, territorial displays, cross-species mutualism, organic transitions, and plume stability).
+- `cargo test` runs the full suite (51 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, territorial displays, cross-species mutualism, organic transitions, and plume stability).
 - `npm run test:web` runs the Node tests for the score, the naturalist and the leap ahead (`scripts/test-score.mjs`, `scripts/test-naturalist.mjs`, `scripts/test-jump.mjs`).
 - `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 

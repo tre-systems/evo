@@ -44,6 +44,8 @@ use sense_eval::{evaluate_organism, OrgSenseProxy, ParallelEval};
 pub use viewer::{CreatureLabel, VoiceRole, FLOATS_PER_BODY, FLOATS_PER_SINGER};
 
 const HISTORY_STRIDE: u32 = 24;
+/// Founders become fertile at different moments, so they never all divide at once.
+const FOUNDER_STAGGER_TICKS: u32 = 180;
 const EFFECT_CAP: usize = 360;
 const DEBRIS_CAP: usize = 260;
 const ANCESTOR_SALT: u64 = 0xA4CE_5704_0000_0001;
@@ -221,6 +223,7 @@ impl Simulation {
                 BIRTH_ANIM_TICKS as u32,
             );
             org.age = orng.random_range(0..180);
+            org.repro_cooldown += orng.random_range(0..FOUNDER_STAGGER_TICKS);
             organisms.push(org);
             next_org_id += 1;
         }

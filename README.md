@@ -21,7 +21,7 @@ Requires a WebGPU-capable browser (Chrome, Edge, Safari, or WebGPU-enabled Firef
 - **A score that evolves** ([`web/js/score.js`](web/js/score.js), [`web/js/instruments.js`](web/js/instruments.js), [`web/js/audio.js`](web/js/audio.js)): Each lineage owns a melody that mutates when it splits, so relatives sound related. Body type picks the instrument, position on screen sets the pan, the singing creature glows, and the harmony darkens as predation rises. The writing follows Multivibrator's ambient pieces: slow fields, tape-like voices and a dark hall. Everything is synthesized in Web Audio, and sound starts muted.
 - **Field notes** ([`web/js/naturalist.js`](web/js/naturalist.js)): Plain-language notes report measured changes as they happen, such as a mutation that gives the first creature eyes, whether eyes then spread or stay rare, new and extinct lineages, outbreaks, and partnerships.
 - **Leap ahead** ([`web/js/jump.js`](web/js/jump.js)): `+25 Gen` dims the tank, counts generations, then shows a founder beside its typical descendant, how many of the creatures alive at the start still have family, and the lineage's tune before and after.
-- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `51` Rust `#[test]` functions (`49` active under `cargo test`, including a `proptest` structural-invariant check, plus `2` `#[ignore]` soak tests), Node tests for the score, narration and leap ahead, `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright Vulkan/SwiftShader WebGPU smoke tests (`scripts/smoke-test.mjs`).
+- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `53` Rust `#[test]` functions (`51` active under `cargo test`, including a `proptest` structural-invariant check, plus `2` `#[ignore]` soak tests), Node tests for the score, narration and leap ahead, `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright Vulkan/SwiftShader WebGPU smoke tests (`scripts/smoke-test.mjs`).
 
 ## Controls
 
@@ -32,8 +32,8 @@ The dock starts hidden (`ui-idle`) and reveals on pointer or keyboard activity. 
 - **Left-Docked Tabbed Lab (`World` / `Optics` / `About`):** Switch habitats (**Tidal Pool**, **Abyssal Gradient**, **Open Pelagic**, **Primordial Soup**, or a **New random world** in the current one), run **Pause / Bottleneck / Lens** (`Anatomy`, `Lineage`, `Neural`, `Energy` with smooth crossfade), trigger **Selection Experiments** (**Solar Dim**, **Ancestors**, **Mutagen**, **Feed Plume**), tune **Habitat Physics** (`Sunlight`, `Nutrients`, `Mutation`, `Jaw Power`, `Currents`) and **Optics** (`Bioluminescence`, `Fluid Wakes`, `Magnification`, `Exposure`, `Keep screen awake`), **Share**, **Poster**, or open **Shortcuts**.
 
 Try reproducible seeds directly:
-- [`?habitat=abyss&seed=202607`](https://evo.tre.systems/?habitat=abyss&seed=202607) — Abyssal Gradient (single ancestor across a barrier ridge)
-- [`?habitat=soup&seed=202607`](https://evo.tre.systems/?habitat=soup&seed=202607) — Primordial Soup (2-cell single ancestor)
+- [`?habitat=abyss&seed=24`](https://evo.tre.systems/?habitat=abyss&seed=24) — Abyssal Gradient (single ancestor across a barrier ridge)
+- [`?habitat=soup&seed=29`](https://evo.tre.systems/?habitat=soup&seed=29) — Primordial Soup (2-cell single ancestor)
 
 ## Quick Start
 
@@ -66,7 +66,7 @@ npm run dev
 | `npm run diagrams` | Render `docs/diagrams/*.dot` to PNG via Graphviz `dot` |
 | `npm run check:diagrams` | Verify DOT diagrams render cleanly and committed PNGs exist |
 | `npm run deploy` | Build and deploy to Cloudflare Pages |
-| `cargo test` | Run Rust unit, property (`proptest`), and determinism tests (`44` active, `2` ignored soaks) |
+| `cargo test` | Run Rust unit, property (`proptest`), and determinism tests (`51` active, `2` ignored soaks) |
 | `cargo clippy --all-targets -- -D warnings` | Run strict Rust linter across lib, tests, examples, and benches |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` | Build API docs with zero warnings |
 | `cargo run --release --example headless -- [ticks] [seed] [habitat]` | Run fixed-seed native headless profiling/stats |

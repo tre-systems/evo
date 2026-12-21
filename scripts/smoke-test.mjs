@@ -497,7 +497,7 @@ async function stepLineages(page, done) {
 
 /** Load a known tank and pause it, once `beforePause` has finished with the running one. */
 async function openPausedTank(page, beforePause = () => page.waitForTimeout(1500)) {
-  await page.goto(new URL("/?habitat=tidal&seed=12345", origin).toString(), { waitUntil: "domcontentloaded" });
+  await page.goto(new URL("/?habitat=tidal&seed=21", origin).toString(), { waitUntil: "domcontentloaded" });
   const ready = await page
     .waitForFunction(() => document.body.dataset.evoReady === "1", null, { timeout: 15_000 })
     .catch(() => null);
@@ -553,7 +553,7 @@ async function checkSelection(browser) {
   }));
   assert.equal(world.habitat, "soup", "the link must keep the habitat after a new random world");
   assert.equal(world.select, "soup", "the habitat menu must show the real habitat");
-  assert.notEqual(world.seed, "42071", "a new random world must have a new seed");
+  assert.notEqual(world.seed, "29", "a new random world must have a new seed");
   assert.deepEqual(pageErrors, [], `selection page errors: ${pageErrors.join("; ")}`);
   await context.close();
   console.log("Selection check passed (inspect, switch lineage, random world link).");

@@ -670,9 +670,9 @@
             engineering priors to stay legible and keep lineages from collapsing silently:
           </p>
           <ul>
-            <li><strong>Selected, by measurement:</strong> In 24 test worlds (six seeds per habitat), creatures around generation 50 carried an average of <code>2.3</code> sunlight cells and an immunity of <code>0.67</code>. Lineages that only mutate, with nothing dying or competing, reach <code>0.9</code> and <code>0.26</code>. Both traits were above that baseline in every world. Part of the immunity gain may come from the built-in boost for young of two different parents.</li>
-            <li><strong>Usually selected against:</strong> Eyes. They cost energy, and creatures carried fewer than mutation alone would give them in 22 of the 24 worlds (<code>0.4</code> against <code>0.9</code> on average).</li>
-            <li><strong>Not shown:</strong> Bodies grow from their first two or three cells, but in these worlds they were not reliably bigger than mutation alone makes them. Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
+            <li><strong>Selected, by measurement:</strong> In 24 test worlds (six seeds per habitat), creatures around generation 50 carried an average of <code>2.4</code> sunlight cells and an immunity of <code>0.65</code>. Lineages that only mutate, with nothing dying or competing, reach <code>0.9</code> and <code>0.26</code>. Sunlight cells were above that baseline in 23 of the worlds and immunity in 22. Part of the immunity gain may come from the built-in boost for young of two different parents.</li>
+            <li><strong>Usually selected against:</strong> Eyes. They cost energy, and creatures carried fewer than mutation alone would give them in 23 of the 24 worlds (<code>0.5</code> against <code>0.9</code> on average).</li>
+            <li><strong>Not shown:</strong> Bodies grow from their first two or three cells, but not reliably beyond what mutation alone gives: they were bigger in 18 of these worlds and smaller in 6. Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
             <li><strong>Scaffolded priors:</strong> Newly budded organs have soft initial attachment-angle ranges (Eyes forward <code>0.12..1.30</code> rad, Jaws <code>0..1.05</code> rad, Flagella rear <code>1.65..&pi;</code> rad) before mutating freely across <code>[0, &pi;]</code>; <code>MIRROR_DEADZONE = 0.22</code> rad keeps near-midline organs single.</li>
             <li><strong>Single-tail turning assist:</strong> Midline-only flagella (<code>side == 0</code>) get a steering torque term proportional to <code>turn_cmd</code> so Gen-0 protocells can steer before evolving paired fins.</li>
             <li><strong>Baseline energy &amp; rescue inflow:</strong> Every cell receives tiny dissolved osmosis (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code> in reef/pelagic, capped to <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
@@ -695,10 +695,10 @@
 
         <p>Try jumping straight into reproducible seeds using URL parameters:</p>
         <div class="seed-links">
-          <a class="seed-link" href="/?habitat=abyss&amp;seed=202607">Abyssal Gradient <code>?habitat=abyss&amp;seed=202607</code></a>
-          <a class="seed-link" href="/?habitat=soup&amp;seed=202607">Primordial Soup <code>?habitat=soup&amp;seed=202607</code></a>
-          <a class="seed-link" href="/?habitat=tidal&amp;seed=12345">Tidal Pool <code>?habitat=tidal&amp;seed=12345</code></a>
-          <a class="seed-link" href="/?habitat=pelagic&amp;seed=7331">Open Pelagic <code>?habitat=pelagic&amp;seed=7331</code></a>
+          <a class="seed-link" href="/?habitat=abyss&amp;seed=24">Abyssal Gradient <code>?habitat=abyss&amp;seed=24</code></a>
+          <a class="seed-link" href="/?habitat=soup&amp;seed=29">Primordial Soup <code>?habitat=soup&amp;seed=29</code></a>
+          <a class="seed-link" href="/?habitat=tidal&amp;seed=21">Tidal Pool <code>?habitat=tidal&amp;seed=21</code></a>
+          <a class="seed-link" href="/?habitat=pelagic&amp;seed=4">Open Pelagic <code>?habitat=pelagic&amp;seed=4</code></a>
         </div>
       </section>
 

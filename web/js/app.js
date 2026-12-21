@@ -13,7 +13,7 @@ import { describeJump, Jump } from "./jump.js?v=dev";
 import { ThenNow } from "./then-now.js?v=dev";
 
 const WORLD_SIZE = 800.0;
-const DEFAULT_SEED = 12345;
+const DEFAULT_SEED = 21;
 const DEFAULT_VOLUME = 0.50;
 const DEFAULT_ZOOM = 1.25;
 const UI_IDLE_MS = 3000;
@@ -28,23 +28,23 @@ const HABITATS = {
   },
   abyss: {
     label: "Abyssal Gradient · Split Basin",
-    seed: 202607,
+    seed: 24,
     habitat: 1,
     params: { sunlight: 1.05, nutrients: 1.10, mutation: 1.10, predation: 1.05, currents: 0.80 },
     visual: { glow: 0.44, trails: 0.85, brightness: 0.98, size: 1.15 },
   },
   pelagic: {
     label: "Open Pelagic · Current Arena",
-    seed: 7331,
+    seed: 4,
     habitat: 2,
-    params: { sunlight: 1.0, nutrients: 1.15, mutation: 1.05, predation: 1.15, currents: 1.10 },
+    params: { sunlight: 1.0, nutrients: 1.15, mutation: 1.05, predation: 1.15, currents: 1.40 },
     visual: { glow: 0.42, trails: 0.87, brightness: 0.96, size: 1.15 },
   },
   soup: {
     label: "Primordial Soup · Single Ancestor",
-    seed: 42071,
+    seed: 29,
     habitat: 3,
-    params: { sunlight: 1.15, nutrients: 1.25, mutation: 1.25, predation: 0.95, currents: 0.55 },
+    params: { sunlight: 1.15, nutrients: 1.25, mutation: 1.25, predation: 0.95, currents: 1.10 },
     visual: { glow: 0.44, trails: 0.84, brightness: 0.96, size: 1.18 },
   },
 };

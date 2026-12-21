@@ -937,6 +937,59 @@ fn test_payload_counts_organ_carriers_and_rescues() {
 }
 
 #[test]
+fn test_founders_do_not_divide_in_step() {
+    let mut sim =
+        Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 12345);
+    let mut newest = sim.organisms().iter().map(|o| o.id).max().unwrap();
+    let mut births = 0;
+    for tick in 0..300 {
+        sim.update();
+        let born = sim.organisms().iter().filter(|o| o.id > newest).count();
+        assert!(born <= 8, "{born} creatures were born on tick {tick}");
+        births += born;
+        newest += born as u32;
+    }
+    assert!(births > 40, "only {births} births in the first 10 seconds");
+}
+
+#[test]
+fn test_every_creature_knows_its_parents() {
+    let mut sim =
+        Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 12345);
+    let mut generations: std::collections::BTreeMap<u32, u32> =
+        sim.organisms().iter().map(|o| (o.id, 0)).collect();
+    let (mut divided, mut mated) = (0, 0);
+    for _ in 0..3000 {
+        sim.update();
+        for o in sim.organisms() {
+            if generations.contains_key(&o.id) {
+                continue;
+            }
+            generations.insert(o.id, o.generation);
+            let known: Vec<u32> = (o.parents.iter().filter(|&&id| id != 0))
+                .map(|id| generations[id])
+                .collect();
+            match known.len() {
+                0 => assert_eq!(o.generation, 0, "only founders and spores have no parents"),
+                n => {
+                    assert_eq!(Some(o.generation - 1), known.iter().max().copied());
+                    if n == 1 {
+                        divided += 1;
+                    } else {
+                        mated += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(divided > 0 && mated > 0, "{divided} divided, {mated} mated");
+
+    let restored = Simulation::from_snapshot_json(&sim.export_snapshot_json().unwrap()).unwrap();
+    let parents = |s: &Simulation| s.organisms().iter().map(|o| o.parents).collect::<Vec<_>>();
+    assert_eq!(parents(&restored), parents(&sim));
+}
+
+#[test]
 fn test_history_reaches_back_to_the_start() {
     let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
     let sample = sim.evolution_payload().snapshots[0].clone();
