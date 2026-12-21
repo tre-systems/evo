@@ -143,7 +143,7 @@ fn optical_caustics(wp: vec2<f32>, phase_a: f32, phase_b: f32, t: f32) -> f32 {
 // Returns vec2(translucent_billows, shimmering_amber_wisps) rising from a live vent origin.
 fn thermal_plume(wx: f32, wy: f32, origin: vec2<f32>, t: f32, seed: f32) -> vec2<f32> {
     let rise = origin.y - wy; // positive upward above vent mouth
-    if (rise < -0.05 || rise > 0.88) {
+    if (rise < -0.05 || rise > 0.88 || abs(wx - origin.x) > 0.45) {
         return vec2<f32>(0.0);
     }
     let rise_t = clamp(rise / 0.88, 0.0, 1.0);

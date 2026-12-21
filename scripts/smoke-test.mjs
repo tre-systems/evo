@@ -121,7 +121,7 @@ async function checkPrimaryBoot(browser) {
           noticeDetail: document.getElementById("status-notice-detail")?.textContent,
         }))
         .catch(() => ({}));
-      console.error("SMOKE_DIAG:", JSON.stringify({ pageErrors, consoleErrors, diag }));
+      console.error("SMOKE_DIAG:", JSON.stringify({ pageErrors, consoleErrors, consoleLogs, diag }));
       throw err;
     }
 
