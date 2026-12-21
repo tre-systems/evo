@@ -127,6 +127,22 @@ async function checkPrimaryBoot(browser) {
       const activeAfterMove = await page.evaluate(() => !document.body.classList.contains("ui-idle"));
       assert.equal(activeAfterMove, true, "moving mouse must reveal the dock UI");
 
+      // Keep pointer over the revealed dock (avoiding 3s ui-idle re-hide during slow SwiftShader frames).
+      await page.waitForFunction(
+        () => {
+          const dock = document.getElementById("dock");
+          if (!dock) return false;
+          const st = getComputedStyle(dock);
+          return st.pointerEvents !== "none" && Number.parseFloat(st.opacity) > 0.95;
+        },
+        null,
+        { timeout: 10_000 },
+      );
+      const dockBox = await page.locator("#dock").boundingBox();
+      if (dockBox) {
+        await page.mouse.move(dockBox.x + dockBox.width / 2, dockBox.y + dockBox.height / 2);
+      }
+
       // Warp toolbar & Fossil drawer toggle cleanly.
       await page.locator('#warp-toolbar button[data-warp="4"]').click();
       const warpPressed = await page

@@ -60,6 +60,38 @@ pub struct NutrientParticle {
     pub age: u32,
     pub max_age: u32,
     pub phase: f32,
+    /// `0` = live & edible; `1..=ABSORB_TICKS` = smoothly curving into eater / dissolving.
+    pub fade_ticks: u8,
+    pub eater_id: u32,
+    pub eater_cell: u8,
+    pub absorb_x: f32,
+    pub absorb_y: f32,
+}
+
+pub const SPAWN_FADE_TICKS: u32 = 28;
+pub const EXPIRE_FADE_TICKS: u32 = 44;
+pub const ABSORB_TICKS: u8 = 12;
+
+#[inline]
+fn smoothstep01(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+impl NutrientParticle {
+    /// Smooth `[0, 1]` spawn/expiry/absorption lifecycle envelope so droplets never pop in or out.
+    #[inline]
+    pub fn visual_envelope(&self) -> f32 {
+        let spawn = smoothstep01(self.age as f32 / SPAWN_FADE_TICKS as f32);
+        let remain = self.max_age.saturating_sub(self.age) as f32;
+        let expire = smoothstep01(remain / EXPIRE_FADE_TICKS as f32);
+        let absorb = if self.fade_ticks > 0 {
+            smoothstep01(1.0 - self.fade_ticks as f32 / ABSORB_TICKS as f32)
+        } else {
+            1.0
+        };
+        (spawn * expire * absorb).clamp(0.0, 1.0)
+    }
 }
 
 /// Resolution of the square Eulerian chemical plume diffusion grid (`PLUME_N × PLUME_N`).
@@ -224,9 +256,14 @@ impl Habitat {
         };
         habitat.rebuild_rock_mask();
 
-        // Pre-seed initial drifting plankton & mineral particles so the dish looks alive on tick 0.
+        // Pre-seed initial drifting plankton & mineral particles so the dish looks alive on tick 0
+        // (start past the spawn fade-in window so they don't all pulse in simultaneously).
         for _ in 0..200 {
             habitat.spawn_ambient_nutrient(1.0, 1.0, 1.0, rng);
+            if let Some(n) = habitat.nutrients.last_mut() {
+                let offset = ((n.phase / std::f32::consts::TAU) * 180.0) as u32;
+                n.age = (SPAWN_FADE_TICKS + offset).min(n.max_age / 2);
+            }
         }
 
         habitat
@@ -522,6 +559,19 @@ impl Habitat {
         let mut i = 0;
         while i < self.nutrients.len() {
             let n = &mut self.nutrients[i];
+            if n.fade_ticks > 0 {
+                n.fade_ticks = n.fade_ticks.saturating_add(1);
+                if n.fade_ticks >= ABSORB_TICKS {
+                    self.nutrients.swap_remove(i);
+                    continue;
+                }
+                // Pull absorbed droplet smoothly into the eating cell membrane as it shrinks.
+                n.x += (n.absorb_x - n.x) * 0.28;
+                n.y += (n.absorb_y - n.y) * 0.28;
+                n.age = n.age.saturating_add(1);
+                i += 1;
+                continue;
+            }
             n.age += 1;
             if n.age >= n.max_age || n.energy <= 0.5 {
                 self.nutrients.swap_remove(i);
@@ -609,6 +659,9 @@ impl Habitat {
         // Alarm plume is reserved strictly for bite wounds and kill lysis!
         for idx in 0..self.nutrients.len() {
             let n = self.nutrients[idx];
+            if n.fade_ticks > 0 {
+                continue;
+            }
             match n.kind {
                 NutrientKind::Carrion => self.deposit_food_plume(n.x, n.y, 0.14),
                 NutrientKind::Mineral => self.deposit_food_plume(n.x, n.y, 0.06),
@@ -716,6 +769,11 @@ impl Habitat {
                     age: 0,
                     max_age: rng.random_range(420..760),
                     phase: rng.random_range(0.0..std::f32::consts::TAU),
+                    fade_ticks: 0,
+                    eater_id: 0,
+                    eater_cell: 0,
+                    absorb_x: x,
+                    absorb_y: y,
                 });
             }
         } else {
@@ -744,6 +802,11 @@ impl Habitat {
                 age: 0,
                 max_age: rng.random_range(460..820),
                 phase: rng.random_range(0.0..std::f32::consts::TAU),
+                fade_ticks: 0,
+                eater_id: 0,
+                eater_cell: 0,
+                absorb_x: x,
+                absorb_y: y,
             });
         }
     }
@@ -779,6 +842,11 @@ impl Habitat {
                 age: 0,
                 max_age: rng.random_range(320..560),
                 phase: rng.random_range(0.0..std::f32::consts::TAU),
+                fade_ticks: 0,
+                eater_id: 0,
+                eater_cell: 0,
+                absorb_x: px,
+                absorb_y: py,
             });
         }
     }
@@ -789,7 +857,22 @@ impl Habitat {
         self.deposit_food_plume(x, y, 1.4);
         for _ in 0..count {
             if self.nutrients.len() >= 380 {
-                self.nutrients.swap_remove(0);
+                // Prefer evicting an already-absorbing or oldest expiring droplet rather than popping a fresh one.
+                let victim = self
+                    .nutrients
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| p.fade_ticks > 0)
+                    .map(|(i, _)| i)
+                    .or_else(|| {
+                        self.nutrients
+                            .iter()
+                            .enumerate()
+                            .max_by_key(|(_, p)| p.age)
+                            .map(|(i, _)| i)
+                    })
+                    .unwrap_or(0);
+                self.nutrients.swap_remove(victim);
             }
             let ang = rng.random_range(0.0..std::f32::consts::TAU);
             let dist = rng.random_range(2.0..28.0);
@@ -809,6 +892,11 @@ impl Habitat {
                 age: 0,
                 max_age: 620,
                 phase: rng.random_range(0.0..std::f32::consts::TAU),
+                fade_ticks: 0,
+                eater_id: 0,
+                eater_cell: 0,
+                absorb_x: px,
+                absorb_y: py,
             });
         }
     }

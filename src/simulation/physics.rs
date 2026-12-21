@@ -280,10 +280,17 @@ impl Simulation {
             org.photo_energy_gained += eval.photo_gain;
             org.energy = (org.energy + eval.energy_delta - senescence).min(org.body.max_energy);
 
-            // Survivors slowly heal cracked cells and regrow severed peripheral organs when well-fed.
-            for hp in &mut org.cell_hp {
+            // Survivors slowly heal cracked cells and smoothly bud severed peripheral organs when well-fed.
+            for (ci, hp) in org.cell_hp.iter_mut().enumerate() {
                 if *hp > 0.0 && *hp < 1.0 {
                     *hp = (*hp + 0.0045).min(1.0);
+                }
+                if *hp > 0.0 {
+                    if let Some(bud) = org.cell_bud.get_mut(ci) {
+                        if *bud < 1.0 {
+                            *bud = (*bud + 0.036).min(1.0);
+                        }
+                    }
                 }
             }
             if org.energy > org.body.max_energy * 0.66 && org.age.is_multiple_of(40) {
@@ -293,6 +300,9 @@ impl Simulation {
                             org.body.cells.get(ci).map(|c| c.parent_cell).unwrap_or(0) as usize;
                         if org.is_cell_alive(parent) {
                             org.cell_hp[ci] = 0.40;
+                            if let Some(bud) = org.cell_bud.get_mut(ci) {
+                                *bud = 0.0;
+                            }
                             org.energy -= 6.0;
                             break;
                         }
@@ -303,6 +313,8 @@ impl Simulation {
     }
 
     /// Step 4: Discrete organic nutrient ingestion specialized by organ & nutrient kind.
+    /// Absorbed droplets grant energy immediately (preserving exact determinism) while smoothly
+    /// gliding into and dissolving inside the eating cell over `ABSORB_TICKS`.
     pub(crate) fn consume_nutrients(&mut self) {
         let nut_len = self.habitat.nutrients.len();
         self.consumed_buf.clear();
@@ -312,10 +324,11 @@ impl Simulation {
             if org.energy <= 0.0 {
                 continue;
             }
-            for (ni, nut) in self.habitat.nutrients.iter().enumerate() {
-                if self.consumed_buf[ni] {
+            for ni in 0..nut_len {
+                if self.consumed_buf[ni] || self.habitat.nutrients[ni].fade_ticks > 0 {
                     continue;
                 }
+                let nut = self.habitat.nutrients[ni];
                 let dx_o = nut.x - org.x;
                 let dy_o = nut.y - org.y;
                 let broad = org.body.bounding_radius + nut.radius + 3.0;
@@ -338,15 +351,16 @@ impl Simulation {
                         let gained = nut.energy * eff;
                         org.energy = (org.energy + gained).min(org.body.max_energy);
                         org.forage_energy_gained += gained;
+                        let target = &mut self.habitat.nutrients[ni];
+                        target.fade_ticks = 1;
+                        target.eater_id = org.id;
+                        target.eater_cell = ci as u8;
+                        target.absorb_x = cx;
+                        target.absorb_y = cy;
                         self.consumed_buf[ni] = true;
                         break;
                     }
                 }
-            }
-        }
-        for ni in (0..nut_len).rev() {
-            if self.consumed_buf[ni] {
-                self.habitat.nutrients.swap_remove(ni);
             }
         }
     }

@@ -38,7 +38,7 @@ use sense_eval::{evaluate_organism, OrgSenseProxy, ParallelEval};
 
 const HISTORY_STRIDE: u32 = 24;
 const EFFECT_CAP: usize = 360;
-const DEBRIS_CAP: usize = 180;
+const DEBRIS_CAP: usize = 260;
 const ANCESTOR_SALT: u64 = 0xA4CE_5704_0000_0001;
 const MUTAGEN_DURATION_TICKS: f32 = 360.0;
 
@@ -404,16 +404,101 @@ impl Simulation {
         // 9. Age transient effects & tumbling cell debris, refresh tracked endpoints, and record telemetry.
         self.update_debris(flow_phase, half);
         self.update_effects();
+        self.update_nutrient_absorption_targets();
         if self.step.is_multiple_of(HISTORY_STRIDE) {
             self.record_telemetry();
         }
     }
 
+    pub(crate) fn dissolve_organism_into_debris(
+        &mut self,
+        dead: &Organism,
+        rng: &mut FastRng,
+        max_age_lo: u16,
+        max_age_hi: u16,
+        speed_lo: f32,
+        speed_hi: f32,
+    ) {
+        let [r, g, b] = dead.genome.lineage_linear_rgb();
+        for ci in 0..dead.cell_hp.len() {
+            if dead.cell_hp[ci] > 0.0 {
+                let (wx, wy, rad, wa) = dead.world_cells[ci];
+                let rx = wx - dead.x;
+                let ry = wy - dead.y;
+                let rd = (rx * rx + ry * ry).sqrt();
+                let (dx, dy) = if rd > 0.5 {
+                    (rx / rd, ry / rd)
+                } else {
+                    let a = rng.random_range(0.0..TAU);
+                    (a.cos(), a.sin())
+                };
+                let speed = rng.random_range(speed_lo..speed_hi);
+                let bud = dead
+                    .cell_bud
+                    .get(ci)
+                    .copied()
+                    .unwrap_or(1.0)
+                    .clamp(0.18, 1.0);
+                self.add_debris(DebrisCell {
+                    prev_x: wx,
+                    prev_y: wy,
+                    x: wx,
+                    y: wy,
+                    vx: dead.vx * 0.4 + dx * speed,
+                    vy: dead.vy * 0.4 + dy * speed,
+                    radius: rad * (0.25 + 0.75 * bud),
+                    angle: wa,
+                    omega: (if rng.random_bool(0.5) { 1.0 } else { -1.0 })
+                        * rng.random_range(0.05..0.14),
+                    r,
+                    g,
+                    b,
+                    cell_type: dead.body.cells[ci].cell_type.as_f32(),
+                    seed: org_seed(dead.id.wrapping_mul(31).wrapping_add(ci as u32)),
+                    age: 0,
+                    max_age: rng.random_range(max_age_lo..max_age_hi),
+                });
+            }
+        }
+    }
+
     pub(crate) fn add_debris(&mut self, cell: DebrisCell) {
         if self.debris.len() >= DEBRIS_CAP {
-            self.debris.pop_front();
+            // Gently accelerate fade-out on the oldest fragments instead of popping bright pieces off screen.
+            for d in self.debris.iter_mut().take(16) {
+                let floor = d.max_age.saturating_sub(14);
+                if d.age < floor {
+                    d.age = floor;
+                }
+            }
+            if self.debris.len() >= DEBRIS_CAP + 48 {
+                self.debris.pop_front();
+            }
         }
         self.debris.push_back(cell);
+    }
+
+    fn update_nutrient_absorption_targets(&mut self) {
+        let index_map = &self.org_index_buf;
+        let organisms = &self.organisms;
+        for n in &mut self.habitat.nutrients {
+            if n.fade_ticks > 0 && n.eater_id != 0 {
+                if let Ok(pos) = index_map.binary_search_by_key(&n.eater_id, |&(oid, _)| oid) {
+                    if let Some(org) = organisms.get(index_map[pos].1) {
+                        if org.energy > 0.0 && org.is_cell_alive(n.eater_cell as usize) {
+                            if let Some(&(cx, cy, _, _)) =
+                                org.world_cells.get(n.eater_cell as usize)
+                            {
+                                n.absorb_x = cx;
+                                n.absorb_y = cy;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                n.eater_id = 0;
+            }
+        }
     }
 
     fn update_debris(&mut self, flow_phase: f32, half: f32) {

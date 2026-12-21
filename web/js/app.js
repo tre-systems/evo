@@ -175,6 +175,9 @@ class EvoApp {
     this.habitatKey = "tidal";
     this.habitatMode = 0;
     this.seed = DEFAULT_SEED;
+    this.shockDimVisual = 0;
+    this.shockMutagenVisual = 0;
+    this.transitionSeq = 0;
 
     this.volume = DEFAULT_VOLUME;
     this.soundOn = false;
@@ -611,7 +614,7 @@ class EvoApp {
 
     document.getElementById("new-seed")?.addEventListener("click", () => this.newRandomSeed());
     document.getElementById("reset")?.addEventListener("click", () => {
-      this.resetWorld();
+      this.transitionResetWorld(() => this.resetWorld());
       this.showToast("Restarted habitat");
     });
 
@@ -759,7 +762,7 @@ class EvoApp {
       } else if (e.key === "n" || e.key === "N") {
         this.newRandomSeed();
       } else if (e.key === "r" || e.key === "R") {
-        this.resetWorld();
+        this.transitionResetWorld(() => this.resetWorld());
         this.showToast("Restarted habitat");
       } else if (e.key === "m" || e.key === "M") {
         this.toggleSound();
@@ -928,6 +931,7 @@ class EvoApp {
       if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
         cancelPendingFeed();
         suppressDblClickUntil = Date.now() + 450;
+        this.renderer?.trigger_focus_fade?.();
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
         if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false, { restoreFocus: false });
         this.refreshHud(true);
@@ -1023,6 +1027,25 @@ class EvoApp {
     this.showToast(this.warp === 1 ? "Real-time 1×" : `Evolution warp ${this.warp}×`);
   }
 
+  transitionResetWorld(applyFn) {
+    const veil = document.getElementById("transition-veil");
+    const reduced = this.reducedMotionQuery?.matches;
+    if (!veil || reduced) {
+      applyFn();
+      return;
+    }
+    const seq = ++this.transitionSeq;
+    veil.classList.add("is-active");
+    setTimeout(() => {
+      if (seq !== this.transitionSeq) return;
+      applyFn();
+      requestAnimationFrame(() => {
+        if (seq !== this.transitionSeq) return;
+        veil.classList.remove("is-active");
+      });
+    }, 210);
+  }
+
   switchHabitat(key) {
     const spec = HABITATS[key] || HABITATS.tidal;
     this.habitatKey = key;
@@ -1031,7 +1054,7 @@ class EvoApp {
       ? Math.floor(Math.random() * 1_000_000_000) + 1
       : spec.seed;
     this.syncUrlParams();
-    this.resetWorld();
+    this.transitionResetWorld(() => this.resetWorld());
     this.showToast(spec.label);
   }
 
@@ -1041,7 +1064,7 @@ class EvoApp {
     if (select) select.value = "random";
     this.habitatKey = "random";
     this.syncUrlParams();
-    this.resetWorld();
+    this.transitionResetWorld(() => this.resetWorld());
     this.showToast(`New seed · ${this.seed}`);
   }
 
@@ -1069,6 +1092,8 @@ class EvoApp {
     this.renderer?.reset_trails();
     this.camera = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
     this.cameraTarget = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
+    this.shockDimVisual = 0;
+    this.shockMutagenVisual = 0;
     this.refreshHud(true);
   }
 
@@ -1129,6 +1154,7 @@ class EvoApp {
   selectClade(cid) {
     if (!this.simulation) return;
     this.simulation.set_highlighted_clade(cid);
+    this.renderer?.trigger_focus_fade?.();
     this.refreshHud(true);
   }
 
@@ -1136,6 +1162,7 @@ class EvoApp {
     if (!this.simulation) return;
     this.hud?.suppressNextDeathNotice?.();
     this.simulation.clear_inspection();
+    this.renderer?.trigger_focus_fade?.();
     this.setFollowInspected(false);
     this.pointerOverChrome = false;
     this.audio?.setInspectedPulse?.(false);
@@ -1303,13 +1330,17 @@ class EvoApp {
   // -------------------------------------------------------------------------
   // Main Render & Simulation Loop
   // -------------------------------------------------------------------------
-  renderCurrentFrame(now, interp = 1.0) {
+  renderCurrentFrame(now, interp = 1.0, dt = 0.016) {
     if (!this.simulation || !this.renderer) return;
     const shocks = this.simulation.get_shock_state();
-    this.renderer.set_shock_visuals(
-      shocks[0] > 0 ? Math.min(1, shocks[0] / 40) : 0,
-      shocks[1] > 0 ? Math.min(1, shocks[1] / 40) : 0
-    );
+    const targetDim = shocks[0] > 0 ? Math.min(1, shocks[0] / 40) : 0;
+    const targetMutagen = shocks[1] > 0 ? Math.min(1, shocks[1] / 40) : 0;
+    const damp = 1 - Math.exp(-Math.max(0.001, dt) * 2.4);
+    this.shockDimVisual += (targetDim - this.shockDimVisual) * damp;
+    this.shockMutagenVisual += (targetMutagen - this.shockMutagenVisual) * damp;
+    if (Math.abs(this.shockDimVisual) < 0.001 && targetDim === 0) this.shockDimVisual = 0;
+    if (Math.abs(this.shockMutagenVisual) < 0.001 && targetMutagen === 0) this.shockMutagenVisual = 0;
+    this.renderer.set_shock_visuals(this.shockDimVisual, this.shockMutagenVisual);
     this.simulation.sync_render_buffers();
     const elapsed = (now - this.startTime) / 1000;
     this.renderer.render(
@@ -1386,7 +1417,7 @@ class EvoApp {
         this.updateCamera(now);
 
         const interp = this.paused || this.burstActive ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
-        const shocks = this.renderCurrentFrame(now, interp);
+        const shocks = this.renderCurrentFrame(now, interp, dt);
 
         const controls = document.getElementById("controls");
         if (controls && !controls.classList.contains("collapsed") && now - this.lastShockUiUpdate >= 140) {

@@ -723,6 +723,15 @@ body.ui-idle .fossil-drawer {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 1;
+  transition: display 0.18s, opacity 0.16s ease;
+  transition-behavior: allow-discrete;
+}
+
+@starting-style {
+  .canvas-tooltip {
+    opacity: 0;
+  }
 }
 
 .canvas-tooltip.brain-tooltip {
@@ -732,6 +741,30 @@ body.ui-idle .fossil-drawer {
 
 .canvas-tooltip[hidden] {
   display: none;
+  opacity: 0;
+}
+
+/* Abyssal crossfade veil for organic habitat/seed transitions */
+.transition-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(6, 18, 32, 0.94) 0%, rgba(2, 6, 14, 0.98) 78%);
+  transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.transition-veil.is-active {
+  opacity: 0.94;
+  transition: opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transition-veil,
+  .transition-veil.is-active {
+    transition: none;
+  }
 }
 
 /* -------------------------------------------------------------------------

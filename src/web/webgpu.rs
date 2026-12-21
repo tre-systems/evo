@@ -105,12 +105,19 @@ struct SimulationUniforms {
     shock_dim: f32,            // offset 40
     shock_mutagen: f32,        // offset 44
     vents: [[f32; 4]; 4],      // offset 48..112: (world_x, world_y, strength, phase)
+    prev_color_mode: f32,      // offset 112
+    color_blend: f32, // offset 116 (0..1 smooth crossfade from prev_color_mode -> color_mode)
+    focus_fade: f32,  // offset 120 (0..1 smooth reticle & clade dimming fade-in)
+    _pad_u: f32,      // offset 124
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<SimulationUniforms>() == 112);
+    assert!(std::mem::size_of::<SimulationUniforms>() == 128);
     assert!(std::mem::align_of::<SimulationUniforms>() <= 16);
     assert!(std::mem::offset_of!(SimulationUniforms, vents) == 48);
+    assert!(std::mem::offset_of!(SimulationUniforms, prev_color_mode) == 112);
+    assert!(std::mem::offset_of!(SimulationUniforms, color_blend) == 116);
+    assert!(std::mem::offset_of!(SimulationUniforms, focus_fade) == 120);
 };
 
 #[wasm_bindgen]
@@ -144,6 +151,10 @@ pub struct WebGpuRenderer {
     postprocess: PostProcess,
     creature_scale: f32,
     color_mode: f32,
+    prev_color_mode: f32,
+    color_blend: f32,
+    focus_fade: f32,
+    last_render_time: f32,
     habitat_mode: f32,
     shock_dim: f32,
     shock_mutagen: f32,
@@ -259,6 +270,10 @@ impl WebGpuRenderer {
             shock_dim: 0.0,
             shock_mutagen: 0.0,
             vents: [[0.0; 4]; 4],
+            prev_color_mode: 0.0,
+            color_blend: 1.0,
+            focus_fade: 1.0,
+            _pad_u: 0.0,
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -581,6 +596,10 @@ impl WebGpuRenderer {
             postprocess,
             creature_scale: 1.0,
             color_mode: 0.0,
+            prev_color_mode: 0.0,
+            color_blend: 1.0,
+            focus_fade: 1.0,
+            last_render_time: -1.0,
             habitat_mode: 0.0,
             shock_dim: 0.0,
             shock_mutagen: 0.0,
@@ -641,7 +660,17 @@ impl WebGpuRenderer {
     }
 
     pub fn set_color_mode(&mut self, mode: u32) {
-        self.color_mode = mode as f32;
+        let next = mode as f32;
+        if (next - self.color_mode).abs() > 0.01 {
+            self.prev_color_mode = self.color_mode;
+            self.color_mode = next;
+            self.color_blend = 0.0;
+        }
+    }
+
+    /// Gently restart the optical reticle & clade-dimming fade-in on selection changes.
+    pub fn trigger_focus_fade(&mut self) {
+        self.focus_fade = 0.0;
     }
 
     pub fn set_habitat_mode(&mut self, habitat: u32) {
@@ -693,6 +722,19 @@ impl WebGpuRenderer {
             return;
         }
 
+        let dt = if self.last_render_time >= 0.0 {
+            (time - self.last_render_time).clamp(0.0, 0.1)
+        } else {
+            0.016
+        };
+        self.last_render_time = time;
+        if self.color_blend < 1.0 {
+            self.color_blend = (self.color_blend + dt / 0.48).min(1.0);
+        }
+        if self.focus_fade < 1.0 {
+            self.focus_fade = (self.focus_fade + dt / 0.30).min(1.0);
+        }
+
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         self.postprocess.set_frame_state(
             &self.queue,
@@ -717,6 +759,10 @@ impl WebGpuRenderer {
             shock_dim: self.shock_dim,
             shock_mutagen: self.shock_mutagen,
             vents: self.vents,
+            prev_color_mode: self.prev_color_mode,
+            color_blend: self.color_blend,
+            focus_fade: self.focus_fade,
+            _pad_u: 0.0,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));

@@ -177,7 +177,8 @@ impl Simulation {
             };
 
             let spawn_angle = org.heading + PI + orng.random_range(-0.65..0.65);
-            let dist = org.body.bounding_radius * 1.75 + 6.0;
+            // Spawn daughter tucked close behind parent so cytokinesis visibly pinches off and drifts clear.
+            let dist = org.body.bounding_radius * 1.05 + 2.0;
             let cx = (org.x + spawn_angle.cos() * dist).clamp(-wall_limit, wall_limit);
             let cy = (org.y + spawn_angle.sin() * dist).clamp(-wall_limit, wall_limit);
             let (fx, fy) = if self.habitat.inside_rock(cx, cy, 8.0) {
@@ -206,11 +207,11 @@ impl Simulation {
                 orng.random_range(0.0..TAU),
                 0,
             );
-            child.vx = org.vx * 0.5 + spawn_angle.cos() * 0.7;
-            child.vy = org.vy * 0.5 + spawn_angle.sin() * 0.7;
+            child.vx = org.vx * 0.5 + spawn_angle.cos() * 0.85;
+            child.vy = org.vy * 0.5 + spawn_angle.sin() * 0.85;
 
             self.new_effects_buf
-                .push((px, py, fx, fy, 20, 4.0, child_hue, parent_id, child_id));
+                .push((px, py, fx, fy, 32, 4.0, child_hue, parent_id, child_id));
             if speciated {
                 self.new_effects_buf
                     .push((fx, fy, 42.0, 0.0, 32, 3.0, child_hue, 0, 0));
@@ -242,43 +243,16 @@ impl Simulation {
         while i < self.organisms.len() {
             if self.organisms[i].energy <= 0.0 {
                 let dead = self.organisms.swap_remove(i);
-                let [r, g, b] = dead.genome.lineage_linear_rgb();
-                for ci in 0..dead.cell_hp.len() {
-                    if dead.cell_hp[ci] > 0.0 {
-                        let (wx, wy, rad, wa) = dead.world_cells[ci];
-                        let rx = wx - dead.x;
-                        let ry = wy - dead.y;
-                        let rd = (rx * rx + ry * ry).sqrt();
-                        let (dx, dy) = if rd > 0.5 {
-                            (rx / rd, ry / rd)
-                        } else {
-                            let a = tick_rng.random_range(0.0..std::f32::consts::TAU);
-                            (a.cos(), a.sin())
-                        };
-                        let speed = tick_rng.random_range(0.35..0.95);
-                        self.add_debris(crate::simulation::DebrisCell {
-                            prev_x: wx,
-                            prev_y: wy,
-                            x: wx,
-                            y: wy,
-                            vx: dead.vx * 0.4 + dx * speed,
-                            vy: dead.vy * 0.4 + dy * speed,
-                            radius: rad,
-                            angle: wa,
-                            omega: (if tick_rng.random_bool(0.5) { 1.0 } else { -1.0 })
-                                * tick_rng.random_range(0.05..0.14),
-                            r,
-                            g,
-                            b,
-                            cell_type: dead.body.cells[ci].cell_type.as_f32(),
-                            seed: crate::simulation::org_seed(
-                                dead.id.wrapping_mul(31).wrapping_add(ci as u32),
-                            ),
-                            age: 0,
-                            max_age: tick_rng.random_range(42..80),
-                        });
-                    }
-                }
+                self.dissolve_organism_into_debris(&dead, tick_rng, 44, 82, 0.32, 0.92);
+                self.add_effect(
+                    dead.x,
+                    dead.y,
+                    dead.body.bounding_radius * 2.1,
+                    tick_rng.random_range(0.0..TAU),
+                    28,
+                    7.0,
+                    dead.genome.hue,
+                );
                 let biomass =
                     (dead.body.repro_cost * 0.52 + dead.energy.max(0.0) * 0.52).clamp(12.0, 120.0);
                 self.habitat
@@ -347,6 +321,7 @@ impl Simulation {
                 .habitat
                 .sample_open_point(min_x, max_x, min_y, max_y, 16.0, &mut rrng);
             let id = next_non_zero_id(&mut self.next_org_id);
+            let hue = genome.hue;
             self.organisms.push(Organism::spawn(
                 id,
                 cid,
@@ -360,6 +335,7 @@ impl Simulation {
                 rrng.random_range(0.0..TAU),
                 0,
             ));
+            self.add_effect(x, y, 28.0, 0.0, 30, 3.0, hue);
         }
     }
 
@@ -548,6 +524,16 @@ impl Simulation {
         while i < self.organisms.len() && self.organisms.len() > floor {
             if rng.random::<f32>() > keep_prob {
                 let dead = self.organisms.swap_remove(i);
+                self.dissolve_organism_into_debris(&dead, &mut rng, 50, 92, 0.28, 0.88);
+                self.add_effect(
+                    dead.x,
+                    dead.y,
+                    dead.body.bounding_radius * 2.4,
+                    rng.random_range(0.0..TAU),
+                    30,
+                    7.0,
+                    dead.genome.hue,
+                );
                 let biomass = (dead.body.repro_cost * 0.52).clamp(12.0, 96.0);
                 self.habitat
                     .spawn_carrion(dead.x, dead.y, biomass, &mut rng);

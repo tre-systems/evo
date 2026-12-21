@@ -42,15 +42,25 @@ impl Simulation {
             let drive =
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
 
+            let birth_s = {
+                let t = (birth_progress / 0.85).clamp(0.0, 1.0);
+                0.18 + 0.82 * (t * t * (3.0 - 2.0 * t))
+            };
             for &(p_idx, c_idx) in &org.body.bonds {
                 if !org.is_cell_alive(p_idx as usize) || !org.is_cell_alive(c_idx as usize) {
+                    continue;
+                }
+                let p_bud = org.cell_bud.get(p_idx as usize).copied().unwrap_or(1.0);
+                let c_bud = org.cell_bud.get(c_idx as usize).copied().unwrap_or(1.0);
+                let bond_grow = birth_s.min(p_bud).min(c_bud).clamp(0.0, 1.0);
+                if bond_grow < 0.04 {
                     continue;
                 }
                 let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
                 let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
                 let (px, py, pr, _) = org.world_cells[p_idx as usize];
                 let (cx, cy, cr, _) = org.world_cells[c_idx as usize];
-                let width = pr.min(cr) * 0.62;
+                let width = pr.min(cr) * 0.62 * bond_grow;
                 let encoded = width
                     + if highlight < -0.2 {
                         -100.0
@@ -67,6 +77,8 @@ impl Simulation {
                 if !org.is_cell_alive(ci) {
                     continue;
                 }
+                let bud = org.cell_bud.get(ci).copied().unwrap_or(1.0).clamp(0.0, 1.0);
+                let cell_birth = birth_progress.min(bud);
                 let damage = (1.0 - org.cell_hp.get(ci).copied().unwrap_or(1.0)).clamp(0.0, 1.0);
                 let (wx, wy, rad, wa) = org.world_cells[ci];
                 let (px, py) = org.prev_world_cells[ci];
@@ -99,7 +111,7 @@ impl Simulation {
                     cell_health,
                     neural_act,
                     phase_drive,
-                    birth_progress,
+                    cell_birth,
                     cell_highlight,
                     ancestor_flag,
                     age_frac,
@@ -150,8 +162,13 @@ impl Simulation {
         out.clear();
         out.reserve(self.habitat.nutrients.len() * FLOATS_PER_NUTRIENT);
         for n in &self.habitat.nutrients {
-            let intensity = (n.energy / 32.0).clamp(0.15, 0.96);
-            out.extend_from_slice(&[n.x, n.y, n.radius, n.kind.as_f32() + intensity]);
+            let env = n.visual_envelope();
+            if env <= 0.008 {
+                continue;
+            }
+            let intensity = ((n.energy / 32.0).clamp(0.22, 0.96) * env).clamp(0.01, 0.96);
+            let r_vis = n.radius * (0.22 + 0.78 * env.sqrt());
+            out.extend_from_slice(&[n.x, n.y, r_vis, n.kind.as_f32() + intensity]);
         }
     }
 
@@ -202,15 +219,25 @@ impl Simulation {
             let drive =
                 (org.brain.outputs[0] * (1.0 + org.brain.outputs[2] * 0.65)).clamp(0.0, 1.6);
 
+            let birth_s = {
+                let t = (birth_progress / 0.85).clamp(0.0, 1.0);
+                0.18 + 0.82 * (t * t * (3.0 - 2.0 * t))
+            };
             for &(p_idx, c_idx) in &org.body.bonds {
                 if !org.is_cell_alive(p_idx as usize) || !org.is_cell_alive(c_idx as usize) {
+                    continue;
+                }
+                let p_bud = org.cell_bud.get(p_idx as usize).copied().unwrap_or(1.0);
+                let c_bud = org.cell_bud.get(c_idx as usize).copied().unwrap_or(1.0);
+                let bond_grow = birth_s.min(p_bud).min(c_bud).clamp(0.0, 1.0);
+                if bond_grow < 0.04 {
                     continue;
                 }
                 let (p_px, p_py) = org.prev_world_cells[p_idx as usize];
                 let (c_px, c_py) = org.prev_world_cells[c_idx as usize];
                 let (px, py, pr, _) = org.world_cells[p_idx as usize];
                 let (cx, cy, cr, _) = org.world_cells[c_idx as usize];
-                let width = pr.min(cr) * 0.62;
+                let width = pr.min(cr) * 0.62 * bond_grow;
                 let encoded = width
                     + if highlight < -0.2 {
                         -100.0
@@ -257,6 +284,8 @@ impl Simulation {
                 } else {
                     highlight
                 };
+                let bud = org.cell_bud.get(ci).copied().unwrap_or(1.0).clamp(0.0, 1.0);
+                let cell_birth = birth_progress.min(bud);
                 cells.push(RenderCell {
                     prev_x: px,
                     prev_y: py,
@@ -271,7 +300,7 @@ impl Simulation {
                     health: cell_health,
                     neural_activity: neural_act,
                     phase_drive,
-                    birth_progress,
+                    birth_progress: cell_birth,
                     highlight: cell_highlight,
                     ancestor_flag,
                     age_frac,
@@ -328,14 +357,19 @@ impl Simulation {
         self.habitat
             .nutrients
             .iter()
-            .map(|n| {
-                let intensity = (n.energy / 32.0).clamp(0.15, 0.96);
-                RenderNutrient {
+            .filter_map(|n| {
+                let env = n.visual_envelope();
+                if env <= 0.008 {
+                    return None;
+                }
+                let intensity = ((n.energy / 32.0).clamp(0.22, 0.96) * env).clamp(0.01, 0.96);
+                let r_vis = n.radius * (0.22 + 0.78 * env.sqrt());
+                Some(RenderNutrient {
                     x: n.x,
                     y: n.y,
-                    radius: n.radius,
+                    radius: r_vis,
                     kind_energy: n.kind.as_f32() + intensity,
-                }
+                })
             })
             .collect()
     }

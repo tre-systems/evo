@@ -245,6 +245,8 @@ pub struct Organism {
     pub jaw_cooldowns: Vec<u8>,
     /// Per-cell structural integrity (`1.0` = intact, `0.0` = torn off / dismembered).
     pub cell_hp: Vec<f32>,
+    /// Per-cell budding/regrowth envelope (`0.0` = newly regrowing bud, `1.0` = full organ).
+    pub cell_bud: Vec<f32>,
     /// Active mandible grapple lock while tearing apart a prey cell.
     pub grapple: Option<GrappleState>,
     /// Optional gestating upward-growth mutation awaiting sufficient surplus energy.
@@ -341,6 +343,7 @@ impl Organism {
             brain: BrainState::new_with_phase(phase),
             jaw_cooldowns: vec![0; cell_count],
             cell_hp: vec![1.0; cell_count],
+            cell_bud: vec![1.0; cell_count],
             grapple: None,
             pending_child: None,
             world_cells: Vec::with_capacity(cell_count),
@@ -405,6 +408,9 @@ impl Organism {
         }
         let mut severed = vec![root_idx];
         self.cell_hp[root_idx] = 0.0;
+        if let Some(b) = self.cell_bud.get_mut(root_idx) {
+            *b = 0.0;
+        }
         let mut cursor = 0;
         while cursor < severed.len() {
             let parent = severed[cursor] as u8;
@@ -414,6 +420,9 @@ impl Organism {
                     let ci = c as usize;
                     if ci != 0 && self.is_cell_alive(ci) {
                         self.cell_hp[ci] = 0.0;
+                        if let Some(b) = self.cell_bud.get_mut(ci) {
+                            *b = 0.0;
+                        }
                         severed.push(ci);
                     }
                 }

@@ -982,3 +982,100 @@ fn test_gestation_defers_growth_without_breaking_conservation() {
     let sum = sim.organisms[0].energy + sim.organisms[1].energy + sim.organisms[1].body.repro_cost;
     assert!((sum - before).abs() < 1e-3);
 }
+
+#[test]
+fn test_organic_transitions_nutrients_cull_and_regrowth() {
+    use crate::habitat::{NutrientKind, NutrientParticle, ABSORB_TICKS, SPAWN_FADE_TICKS};
+
+    // 1. Nutrient lifecycle fade-in & expiry fade-out envelope (never pops at 1.0 on tick 0 or expiry).
+    let fresh = NutrientParticle {
+        x: 0.0,
+        y: 0.0,
+        vx: 0.0,
+        vy: 0.0,
+        energy: 24.0,
+        radius: 4.0,
+        kind: NutrientKind::Plankton,
+        age: 0,
+        max_age: 200,
+        phase: 0.0,
+        fade_ticks: 0,
+        eater_id: 0,
+        eater_cell: 0,
+        absorb_x: 0.0,
+        absorb_y: 0.0,
+    };
+    assert_eq!(fresh.visual_envelope(), 0.0);
+    let mut mid = fresh;
+    mid.age = SPAWN_FADE_TICKS + 10;
+    assert!((mid.visual_envelope() - 1.0).abs() < 1e-4);
+    let mut expiring = fresh;
+    expiring.age = 195;
+    assert!(expiring.visual_envelope() > 0.0 && expiring.visual_envelope() < 0.15);
+
+    // 2. Consumed nutrient enters smooth absorption pull rather than blinking out instantaneously.
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 99);
+    let (ox, oy) = (sim.organisms[0].x, sim.organisms[0].y);
+    let oid = sim.organisms[0].id;
+    sim.habitat.nutrients.clear();
+    sim.habitat.nutrients.push(NutrientParticle {
+        x: ox + 2.0,
+        y: oy,
+        age: SPAWN_FADE_TICKS + 10,
+        absorb_x: ox + 2.0,
+        absorb_y: oy,
+        ..fresh
+    });
+    sim.organisms[0].energy = sim.organisms[0].body.max_energy * 0.4;
+    sim.consume_nutrients();
+    assert_eq!(sim.habitat.nutrients.len(), 1);
+    assert_eq!(sim.habitat.nutrients[0].fade_ticks, 1);
+    assert_eq!(sim.habitat.nutrients[0].eater_id, oid);
+    for _ in 0..ABSORB_TICKS {
+        sim.habitat
+            .update(0.0, 1.0, 0.0, 0.0, 1.0, &mut FastRng::seed_from_u64(1));
+    }
+    assert!(
+        sim.habitat.nutrients.iter().all(|n| n.eater_id != oid),
+        "absorbed nutrient should dissolve cleanly after ABSORB_TICKS"
+    );
+
+    // 3. Cull dissolves removed organisms into tumbling debris + lysis bursts instead of vanishing.
+    let pop_before = sim.organism_count();
+    let debris_before = sim.debris.len();
+    let effects_before = sim.effects.len();
+    sim.cull(0.5);
+    assert!(sim.organism_count() < pop_before);
+    assert!(
+        sim.debris.len() > debris_before,
+        "cull must emit tumbling DebrisCell fragments"
+    );
+    assert!(
+        sim.effects.len() > effects_before
+            && sim.effects.iter().any(|e| (e.kind - 7.0).abs() < 0.01),
+        "cull must emit lysis rupture effects"
+    );
+
+    // 4. Regrowing a severed peripheral cell resets cell_bud to 0.0 and smoothly grows back toward 1.0.
+    let org = sim
+        .organisms
+        .iter_mut()
+        .find(|o| o.body.cells.len() > 1)
+        .expect("expected multi-cell organism");
+    let severed = org.sever_cell_subtree(1);
+    assert!(!severed.is_empty());
+    assert_eq!(org.cell_bud[1], 0.0);
+    org.energy = org.body.max_energy * 0.9;
+    org.age = 40;
+    let id = org.id;
+    sim.update();
+    if let Some(o) = sim.organisms.iter().find(|o| o.id == id) {
+        if o.is_cell_alive(1) {
+            assert!(
+                o.cell_bud[1] < 0.25,
+                "regrown cell must bud from near 0, got {}",
+                o.cell_bud[1]
+            );
+        }
+    }
+}
