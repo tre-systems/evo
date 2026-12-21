@@ -163,11 +163,11 @@
               <rect x="222" y="180" width="18" height="8" rx="4" fill="none" stroke="#ffc97a" stroke-dasharray="3 2" /><text x="247" y="188" fill="#9aa6c8" font-size="12">note lost</text>
             </svg>
           </div>
-          <figcaption>One tune passing through two speciations, produced by the code in <a href="https://github.com/tre-systems/evo/blob/main/web/js/score.js" target="_blank" rel="noopener noreferrer"><code>web/js/score.js</code></a>. Height is pitch and each column is an eighth note.</figcaption>
+          <figcaption>One tune passing through two speciations, produced by the code in <a href="https://github.com/tre-systems/evo/blob/main/web/js/score.js" target="_blank" rel="noopener noreferrer"><code>web/js/score.js</code></a>. Height is pitch and each column is one step of the tune.</figcaption>
         </figure>
         <p>
-          Motifs are stored as steps on a ladder of chord notes, not as fixed pitches. When the chord changes, every
-          lineage moves with it, so any combination of species stays in harmony.
+          Motifs are stored as steps on a ladder of notes from the current harmony, not as fixed pitches. When the harmony
+          changes, every lineage moves with it, so any combination of species stays in tune.
         </p>
       </section>
 
@@ -182,19 +182,20 @@
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="role-table">
           <table class="spec">
             <caption id="role-table" class="sr-only">Lineage body types and their instruments</caption>
-            <thead><tr><th>Body type</th><th>Instrument</th></tr></thead>
+            <thead><tr><th>Body type</th><th>Instrument</th><th>How it plays</th></tr></thead>
             <tbody>
-              <tr><td class="idx">Grazer</td><td>Glass bells</td></tr>
-              <tr><td class="idx">Sunlight feeder</td><td>Kalimba</td></tr>
-              <tr><td class="idx">Swimmer</td><td>Flute</td></tr>
-              <tr><td class="idx">Sighted forager</td><td>Celesta</td></tr>
-              <tr><td class="idx">Hunter</td><td>Cello</td></tr>
-              <tr><td class="idx">Armored</td><td>Marimba</td></tr>
+              <tr><td class="idx">Grazer</td><td>Tape flute</td><td>Slow phrases with breath at the front of each note</td></tr>
+              <tr><td class="idx">Sunlight feeder</td><td>Tape choir</td><td>Held voices, one note to a bar</td></tr>
+              <tr><td class="idx">Swimmer</td><td>Sequencer</td><td>The only running part, in eighth notes</td></tr>
+              <tr><td class="idx">Sighted forager</td><td>Vibraphone</td><td>Single notes left to ring</td></tr>
+              <tr><td class="idx">Hunter</td><td>Tape cello</td><td>Long, low and slow to speak</td></tr>
+              <tr><td class="idx">Armored</td><td>Resonator</td><td>Soft struck tones with a dark body</td></tr>
             </tbody>
           </table>
         </div>
         <ul>
           <li><strong>Watch who is singing.</strong> Each note belongs to one living creature, whose body glows as it sounds. You hear it from where it sits on screen.</li>
+          <li><strong>The same tune runs at different speeds.</strong> A swimmer's sequence and a sunlight feeder's choir may be the same melody, one eight times slower than the other.</li>
           <li><strong>Size lowers the voice.</strong> Lineages that average more than seven cells sing an octave lower.</li>
           <li><strong>Click a creature for a solo.</strong> Its lineage takes the lead, the others drop back, and that creature sings the part.</li>
           <li><strong>Extinction is audible.</strong> When a lineage dies out, its tune stops for good.</li>
@@ -204,20 +205,25 @@
       <section>
         <h2><span class="num">03</span>Harmony follows the ecosystem</h2>
         <p>
-          Each habitat has its own key, tempo and two sets of chords. The bright set plays while the water is sunlit and
-          peaceful. As jaws spread, bites increase, the light fails or mutagen is released, tension rises and the music
-          moves to the darker set at the next chord change.
+          The writing follows the ambient pieces released as <a href="https://www.youtube.com/channel/UC2mHVNVs-fsM4MbNP4iMDtA" target="_blank" rel="noopener noreferrer">Multivibrator</a>: long fields of harmony, close upper voices over a low
+          foundation, and a dark, slow space around them. Each habitat takes its harmony and pace from one or two of those
+          pieces.
+        </p>
+        <p>
+          Every habitat has two sets of harmony. The first plays while the water is sunlit and peaceful. As jaws spread,
+          bites increase, the light fails or mutagen is released, tension rises and the music moves to the second set at
+          the next phrase. A phrase lasts four bars, and in every fourth one the low foundation drops out.
         </p>
         <p class="swipe-hint" aria-hidden="true">Swipe table &rarr;</p>
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="habitat-table">
           <table class="spec">
-            <caption id="habitat-table" class="sr-only">Key, tempo and character of each habitat</caption>
-            <thead><tr><th>Habitat</th><th>Key and tempo</th><th>Character</th></tr></thead>
+            <caption id="habitat-table" class="sr-only">Tempo, source pieces and harmony of each habitat</caption>
+            <thead><tr><th>Habitat</th><th>Tempo</th><th>After</th><th>At peace</th><th>Under tension</th></tr></thead>
             <tbody>
-              <tr><td class="idx">Tidal Pool</td><td>D, 66 bpm</td><td>Bright pad, light water</td></tr>
-              <tr><td class="idx">Abyssal Gradient</td><td>C, 54 bpm</td><td>Dark pad, deep water, the most reverberation</td></tr>
-              <tr><td class="idx">Open Pelagic</td><td>A, 60 bpm</td><td>Open and spacious, with the most echo</td></tr>
-              <tr><td class="idx">Primordial Soup</td><td>F, 72 bpm</td><td>Warm, close and full of bubbles</td></tr>
+              <tr><td class="idx">Tidal Pool</td><td>72 bpm</td><td><em>The Lost Signal</em></td><td>D minor moving through G minor, F and C</td><td>A minor with half-diminished and suspended colors</td></tr>
+              <tr><td class="idx">Abyssal Gradient</td><td>60 bpm</td><td><em>Occlusion</em>, <em>Membrane</em></td><td>Open fifths on D and E</td><td>A semitone and a fifth, close together</td></tr>
+              <tr><td class="idx">Open Pelagic</td><td>54 bpm</td><td><em>Ship in Transit</em></td><td>Wide chords on D, B flat and E</td><td>Darker chords on G, B flat and E</td></tr>
+              <tr><td class="idx">Primordial Soup</td><td>60 bpm</td><td><em>Concentric Vibrations</em>, <em>Valley</em></td><td>Ninth chords on D, F, B flat and G</td><td>E minor with a Phrygian F</td></tr>
             </tbody>
           </table>
         </div>
@@ -231,18 +237,18 @@
             <caption id="cue-table" class="sr-only">Ecosystem events and their sounds</caption>
             <thead><tr><th>Event</th><th>Sound</th></tr></thead>
             <tbody>
-              <tr><td class="idx">Birth</td><td>Two quick kalimba notes</td></tr>
-              <tr><td class="idx">New lineage</td><td>A rising run of six celesta notes</td></tr>
-              <tr><td class="idx">Courtship</td><td>Two celestas moving together, a chord step apart</td></tr>
+              <tr><td class="idx">Birth</td><td>One quiet vibraphone note</td></tr>
+              <tr><td class="idx">New lineage</td><td>A slow three-note flute call</td></tr>
+              <tr><td class="idx">Courtship</td><td>Two choir voices moving together</td></tr>
               <tr><td class="idx">Death</td><td>A low, soft collapse</td></tr>
-              <tr><td class="idx">Armor turns a bite</td><td>A hard clack</td></tr>
-              <tr><td class="idx">Venom</td><td>A glassy sting</td></tr>
-              <tr><td class="idx">Spores released</td><td>A burst of small bubbles</td></tr>
+              <tr><td class="idx">Armor turns a bite</td><td>A muted knock</td></tr>
+              <tr><td class="idx">Venom</td><td>A sour, wavering tone</td></tr>
+              <tr><td class="idx">Spores released</td><td>A burst of low bubbles</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          Melodic cues wait for the next beat and use notes from the current chord, so events join the music. Each kind of
+          Melodic cues wait for the next beat and use notes from the current harmony, so events join the music. Each kind of
           event has a minimum gap, which keeps a crowded tank from turning into noise.
         </p>
       </section>
@@ -265,13 +271,13 @@
               <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#79d6ff" /></marker></defs>
               <rect x="4" y="4" width="752" height="254" rx="10" fill="#0b1224" stroke="#8da2ff" stroke-opacity="0.22" />
               <rect x="24" y="24" width="160" height="46" rx="7" fill="#132240" stroke="#4de3a7" stroke-width="1.3" /><text x="104" y="44" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Instruments and cues</text><text x="104" y="60" text-anchor="middle" fill="#9aa6c8" font-size="11">panned by position</text>
-              <rect x="24" y="104" width="160" height="46" rx="7" fill="#132240" stroke="#4de3a7" stroke-width="1.3" /><text x="104" y="124" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Chord pad</text><text x="104" y="140" text-anchor="middle" fill="#9aa6c8" font-size="11">four bars per chord</text>
-              <rect x="24" y="184" width="160" height="46" rx="7" fill="#132240" stroke="#8ec6cf" stroke-width="1.3" /><text x="104" y="204" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Water and bass</text><text x="104" y="220" text-anchor="middle" fill="#9aa6c8" font-size="11">always present</text>
+              <rect x="24" y="104" width="160" height="46" rx="7" fill="#132240" stroke="#4de3a7" stroke-width="1.3" /><text x="104" y="124" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Chord pad</text><text x="104" y="140" text-anchor="middle" fill="#9aa6c8" font-size="11">one breath per phrase</text>
+              <rect x="24" y="184" width="160" height="46" rx="7" fill="#132240" stroke="#8ec6cf" stroke-width="1.3" /><text x="104" y="204" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Water and bass</text><text x="104" y="220" text-anchor="middle" fill="#9aa6c8" font-size="11">underneath everything</text>
               <rect x="264" y="24" width="150" height="46" rx="7" fill="#132240" stroke="#b794ff" stroke-width="1.3" /><text x="339" y="44" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Echo</text><text x="339" y="60" text-anchor="middle" fill="#9aa6c8" font-size="11">in time with the beat</text>
-              <rect x="264" y="104" width="150" height="46" rx="7" fill="#132240" stroke="#b794ff" stroke-width="1.3" /><text x="339" y="124" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Hall</text><text x="339" y="140" text-anchor="middle" fill="#9aa6c8" font-size="11">4.2 s tail</text>
+              <rect x="264" y="104" width="150" height="46" rx="7" fill="#132240" stroke="#b794ff" stroke-width="1.3" /><text x="339" y="124" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Hall</text><text x="339" y="140" text-anchor="middle" fill="#9aa6c8" font-size="11">7.5 s tail, dark</text>
               <rect x="264" y="184" width="150" height="46" rx="7" fill="#132240" stroke="#ffc97a" stroke-width="1.3" /><text x="339" y="204" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Mix</text><text x="339" y="220" text-anchor="middle" fill="#9aa6c8" font-size="11">everything meets here</text>
-              <rect x="576" y="24" width="160" height="46" rx="7" fill="#132240" stroke="#ffc97a" stroke-width="1.3" /><text x="656" y="44" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Tone</text><text x="656" y="60" text-anchor="middle" fill="#9aa6c8" font-size="11">low cut, air lift</text>
-              <rect x="576" y="84" width="160" height="46" rx="7" fill="#132240" stroke="#ffc97a" stroke-width="1.3" /><text x="656" y="104" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Glue compressor</text><text x="656" y="120" text-anchor="middle" fill="#9aa6c8" font-size="11">2.4:1</text>
+              <rect x="576" y="24" width="160" height="46" rx="7" fill="#132240" stroke="#ffc97a" stroke-width="1.3" /><text x="656" y="44" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Tone</text><text x="656" y="60" text-anchor="middle" fill="#9aa6c8" font-size="11">tape warmth, soft top</text>
+              <rect x="576" y="84" width="160" height="46" rx="7" fill="#132240" stroke="#ffc97a" stroke-width="1.3" /><text x="656" y="104" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Glue compressor</text><text x="656" y="120" text-anchor="middle" fill="#9aa6c8" font-size="11">1.8:1</text>
               <rect x="576" y="144" width="160" height="46" rx="7" fill="#132240" stroke="#ff6870" stroke-width="1.3" /><text x="656" y="164" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Limiter and ceiling</text><text x="656" y="180" text-anchor="middle" fill="#9aa6c8" font-size="11">peak 0.95</text>
               <rect x="576" y="204" width="160" height="46" rx="7" fill="#132240" stroke="#4de3a7" stroke-width="1.3" /><text x="656" y="224" text-anchor="middle" fill="#f3f6ff" font-size="12.5" font-weight="700">Volume</text><text x="656" y="240" text-anchor="middle" fill="#9aa6c8" font-size="11">to your speakers</text>
               <g fill="none" stroke="#79d6ff" stroke-opacity="0.75" stroke-width="1.4" marker-end="url(#arr)">
@@ -284,6 +290,11 @@
           </div>
           <figcaption>The volume control sits after the limiter, so the balance of the mix is the same at any listening level.</figcaption>
         </figure>
+        <p>
+          The held voices drift in pitch like old tape, by a few hundredths of a semitone. The pad is built from pairs of
+          almost identical tones that beat slowly against each other, and a filter on the whole mix opens and closes about
+          six times a minute.
+        </p>
         <p>
           Sound starts muted. The audio engine is created only when you turn it on, with the speaker button or the
           <code>M</code> key.

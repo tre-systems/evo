@@ -51,143 +51,189 @@ function noiseBurst(ctx, noise, out, time, type, hz, q, attack, peak, decay) {
   return stop;
 }
 
-/** Thumb piano: warm fundamental, bright detuned tine, a touch of thumb noise. */
-function kalimba({ ctx, noise }, out, time, midi, vel) {
-  const hz = midiToHz(midi);
-  const end = partial(ctx, out, "sine", hz, time, 0.004, vel * 0.5, 1.9);
-  partial(ctx, out, "sine", hz * 2.0, time, 0.003, vel * 0.11, 0.7);
-  partial(ctx, out, "sine", hz * 5.42, time, 0.002, vel * 0.05, 0.16);
-  noiseBurst(ctx, noise, out, time, "bandpass", 1800, 1.2, 0.002, vel * 0.05, 0.03);
-  return end;
+/** The unsteady speed of a tape transport: slow wow, light flutter. Returns a cents signal. */
+function tapeDrift(ctx, time, stop) {
+  const drift = ctx.createGain();
+  for (const [hz, cents] of [[0.55 + Math.random() * 0.3, 5], [6.1, 1.4]]) {
+    const depth = ctx.createGain();
+    depth.gain.value = cents;
+    osc(ctx, "sine", hz, time, stop).connect(depth).connect(drift);
+  }
+  return drift;
 }
 
-/** Struck glass: two-operator FM whose brightness fades faster than its body. */
-function glass({ ctx }, out, time, midi, vel) {
+/** Attack, gentle fade and release for held voices. A tape runs out after seven seconds. */
+function heldEnvelope(ctx, time, seconds, attack, peak, release) {
+  const hold = Math.min(Math.max(seconds * 0.92, attack + 0.3), 7);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, time);
+  env.gain.linearRampToValueAtTime(peak, time + attack);
+  env.gain.linearRampToValueAtTime(peak * 0.72, time + hold);
+  env.gain.setTargetAtTime(0, time + hold, release / 4);
+  return { env, stop: time + hold + release * 1.6 };
+}
+
+/** Filtered sequence voice: short soft gates under a low-resonance filter that never sits still. */
+function sequencer({ ctx }, out, time, midi, vel) {
   const hz = midiToHz(midi);
-  const stop = time + 2.8;
-  const carrier = osc(ctx, "sine", hz, time, stop);
-  const modulator = osc(ctx, "sine", hz * 3.0, time, stop, 3);
-  const index = ctx.createGain();
-  index.gain.setValueAtTime(hz * (0.5 + vel * 1.0), time);
-  index.gain.exponentialRampToValueAtTime(hz * 0.02, time + 0.9);
-  modulator.connect(index).connect(carrier.frequency);
-  carrier.connect(envelope(ctx, time, 0.006, vel * 0.36, 2.7)).connect(out);
+  const gate = 0.17 + vel * 0.08;
+  const stop = time + gate + 0.5;
+  const cutoff = 520 * (1 + 0.32 * Math.sin(time / 9.3) + 0.12 * Math.sin(time / 3.7)) + vel * 260;
+  const body = filter(ctx, "lowpass", cutoff, 0.8);
+  body.frequency.setValueAtTime(cutoff * 1.7, time);
+  body.frequency.setTargetAtTime(cutoff * 0.8, time + 0.02, 0.09);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, time);
+  env.gain.linearRampToValueAtTime(vel * 0.42, time + 0.018);
+  env.gain.setTargetAtTime(0, time + gate, 0.07);
+  osc(ctx, "triangle", hz, time, stop).connect(body);
+  const edge = ctx.createGain();
+  edge.gain.value = 0.2;
+  osc(ctx, "sawtooth", hz, time, stop, 4).connect(edge).connect(body);
+  body.connect(env).connect(out);
   return stop;
 }
 
-/** Breath through a tube: soft attack, late vibrato, a halo of air. */
+/** Tape choir: detuned voices through two vowel resonances. */
+function choir({ ctx }, out, time, midi, vel, seconds) {
+  const hz = midiToHz(midi);
+  const { env, stop } = heldEnvelope(ctx, time, seconds, 0.7, vel * 0.5, 1.6);
+  const drift = tapeDrift(ctx, time, stop);
+  const mouth = ctx.createGain();
+  for (const [formant, q, level] of [[430, 1.6, 1], [860, 3, 0.34]]) {
+    const vowel = filter(ctx, "bandpass", formant, q);
+    const amount = ctx.createGain();
+    amount.gain.value = level;
+    mouth.connect(vowel).connect(amount).connect(env);
+  }
+  for (const cents of [-9, 1, 8]) {
+    const voice = osc(ctx, "sawtooth", hz, time, stop, cents);
+    drift.connect(voice.detune);
+    const level = ctx.createGain();
+    level.gain.value = 0.3;
+    voice.connect(level).connect(mouth);
+  }
+  env.connect(filter(ctx, "lowpass", 1500, 0.5)).connect(out);
+  return stop;
+}
+
+/** Tape flute: hollow and close, with breath at the front of the note. */
 function flute({ ctx, noise }, out, time, midi, vel, seconds) {
   const hz = midiToHz(midi);
-  const hold = Math.min(Math.max(seconds, 0.5), 2.4);
-  const stop = time + hold + 0.75;
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0, time);
-  env.gain.linearRampToValueAtTime(vel * 0.34, time + 0.09);
-  env.gain.linearRampToValueAtTime(vel * 0.27, time + hold);
-  env.gain.setTargetAtTime(0, time + hold, 0.14);
-  const tone = osc(ctx, "triangle", hz, time, stop);
-  const vibrato = osc(ctx, "sine", 4.6 + Math.random() * 0.8, time, stop);
-  const depth = ctx.createGain();
-  depth.gain.setValueAtTime(0, time);
-  depth.gain.linearRampToValueAtTime(hz * 0.0055, time + 0.6);
-  vibrato.connect(depth).connect(tone.frequency);
-  tone.connect(filter(ctx, "lowpass", hz * 3.2 + 500)).connect(env);
-  env.connect(out);
-  noiseBurst(ctx, noise, out, time, "bandpass", hz * 2.0, 5, 0.05, vel * 0.09, hold * 0.8);
+  const { env, stop } = heldEnvelope(ctx, time, seconds, 0.16, vel * 0.3, 0.7);
+  const drift = tapeDrift(ctx, time, stop);
+  const body = filter(ctx, "lowpass", hz * 1.8 + 380, 0.5);
+  for (const [type, ratio, level] of [["triangle", 1, 1], ["sine", 2, 0.16]]) {
+    const voice = osc(ctx, type, hz * ratio, time, stop);
+    drift.connect(voice.detune);
+    const amount = ctx.createGain();
+    amount.gain.value = level;
+    voice.connect(amount).connect(body);
+  }
+  body.connect(env).connect(out);
+  noiseBurst(ctx, noise, out, time, "bandpass", hz * 1.5, 3, 0.07, vel * 0.035, 0.5);
   return stop;
 }
 
-/** Celesta: pure high partials that sparkle and vanish. */
-function celesta({ ctx }, out, time, midi, vel) {
+/** Vibraphone: soft mallet, long bar, slow motor. */
+function vibraphone({ ctx }, out, time, midi, vel) {
   const hz = midiToHz(midi);
-  const end = partial(ctx, out, "sine", hz, time, 0.003, vel * 0.32, 2.2);
-  partial(ctx, out, "sine", hz * 2.005, time, 0.003, vel * 0.13, 1.2);
-  partial(ctx, out, "sine", hz * 4.02, time, 0.002, vel * 0.07, 0.35);
-  return end;
+  const stop = time + 4.2;
+  const motor = ctx.createGain();
+  motor.gain.value = 0.84;
+  const depth = ctx.createGain();
+  depth.gain.value = 0.16;
+  osc(ctx, "sine", 3.6, time, stop).connect(depth).connect(motor.gain);
+  partial(ctx, motor, "sine", hz, time, 0.009, vel * 0.3, 4);
+  partial(ctx, motor, "sine", hz * 4, time, 0.006, vel * 0.03, 0.6);
+  motor.connect(out);
+  return stop;
 }
 
-/** Bowed low string: the hunter's voice. */
+/** Tape cello: two dark strings, slow to speak. */
 function cello({ ctx }, out, time, midi, vel, seconds) {
   const hz = midiToHz(midi);
-  const hold = Math.min(Math.max(seconds, 0.7), 2.8);
-  const stop = time + hold + 1.0;
-  const body = filter(ctx, "lowpass", 420 + vel * 900, 0.9);
-  body.frequency.setValueAtTime(300, time);
-  body.frequency.linearRampToValueAtTime(520 + vel * 1100, time + 0.28);
-  body.frequency.linearRampToValueAtTime(380, time + hold + 0.5);
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0, time);
-  env.gain.linearRampToValueAtTime(vel * 0.2, time + 0.16);
-  env.gain.setTargetAtTime(0, time + hold, 0.2);
-  const vibrato = osc(ctx, "sine", 5.1, time, stop);
-  const depth = ctx.createGain();
-  depth.gain.setValueAtTime(0, time);
-  depth.gain.linearRampToValueAtTime(7, time + 0.7);
-  vibrato.connect(depth);
+  const { env, stop } = heldEnvelope(ctx, time, seconds, 0.42, vel * 0.24, 1.3);
+  const drift = tapeDrift(ctx, time, stop);
+  const body = filter(ctx, "lowpass", 300 + vel * 260, 0.6);
   for (const cents of [-6, 5]) {
-    const o = osc(ctx, "sawtooth", hz, time, stop, cents);
-    depth.connect(o.detune);
-    o.connect(body);
+    const string = osc(ctx, "sawtooth", hz, time, stop, cents);
+    drift.connect(string.detune);
+    string.connect(body);
   }
   body.connect(env).connect(out);
   return stop;
 }
 
-/** Hollow wooden bar with a deep resonator. */
-function marimba({ ctx, noise }, out, time, midi, vel) {
+/** Struck resonator: a few damped modes, the upper ones gone almost at once. */
+function resonator({ ctx, noise }, out, time, midi, vel) {
   const hz = midiToHz(midi);
-  const end = partial(ctx, out, "sine", hz, time, 0.003, vel * 0.56, 0.95);
-  partial(ctx, out, "sine", hz * 3.93, time, 0.002, vel * 0.13, 0.2);
-  partial(ctx, out, "sine", hz * 9.2, time, 0.001, vel * 0.035, 0.06);
-  noiseBurst(ctx, noise, out, time, "lowpass", 700, 0.7, 0.002, vel * 0.1, 0.04);
+  const end = partial(ctx, out, "sine", hz, time, 0.012, vel * 0.36, 3.2);
+  partial(ctx, out, "sine", hz * 2.01, time, 0.01, vel * 0.1, 1.5);
+  partial(ctx, out, "sine", hz * 3.03, time, 0.008, vel * 0.035, 0.7);
+  noiseBurst(ctx, noise, out, time, "lowpass", 420, 0.6, 0.008, vel * 0.07, 0.08);
   return end;
 }
 
 /** Instrument for each singer role, in `ROLE_NAMES` order, with its reverb share. */
 export const INSTRUMENTS = [
-  { name: "glass bells", play: glass, space: 0.5 },
-  { name: "kalimba", play: kalimba, space: 0.34 },
-  { name: "flute", play: flute, space: 0.46 },
-  { name: "celesta", play: celesta, space: 0.55 },
-  { name: "cello", play: cello, space: 0.36 },
-  { name: "marimba", play: marimba, space: 0.3 },
+  { name: "tape flute", play: flute, space: 0.7 },
+  { name: "tape choir", play: choir, space: 0.8 },
+  { name: "sequencer", play: sequencer, space: 0.34 },
+  { name: "vibraphone", play: vibraphone, space: 0.7 },
+  { name: "tape cello", play: cello, space: 0.55 },
+  { name: "resonator", play: resonator, space: 0.7 },
 ];
 
-/** Sustained chord: soft detuned pairs opening and closing like slow light. */
-export function pad({ ctx }, out, time, midis, seconds, brightness) {
-  const attack = Math.min(4, seconds * 0.35);
-  const release = 5;
-  const stop = time + seconds + release;
-  const body = filter(ctx, "lowpass", 380, 0.5);
-  body.frequency.setValueAtTime(320 + brightness * 260, time);
-  body.frequency.linearRampToValueAtTime(620 + brightness * 1500, time + seconds * 0.55);
-  body.frequency.linearRampToValueAtTime(360 + brightness * 420, stop);
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0, time);
-  env.gain.linearRampToValueAtTime(1, time + attack);
-  env.gain.setValueAtTime(1, time + seconds);
-  env.gain.linearRampToValueAtTime(0, stop);
-  body.connect(env).connect(out);
+const PAD_PLACES = [-0.42, 0.36, -0.16, 0.5];
+
+/** One breath of the pad: nearly pure voices that arrive in turn, each beating against its twin. */
+export function pad({ ctx }, out, time, midis, seconds, brightness, level) {
+  const peak = (0.13 * level) / Math.sqrt(midis.length);
+  const attack = seconds * 0.24;
+  const release = seconds * 0.42;
+  const stop = time + seconds + release + 1;
+  const body = filter(ctx, "lowpass", 480 + brightness * 700, 0.4);
+  body.connect(out);
   midis.forEach((midi, i) => {
-    const place = ctx.createStereoPanner();
-    place.pan.value = midis.length > 1 ? (i / (midis.length - 1) - 0.5) * 1.3 : 0;
-    const level = ctx.createGain();
-    level.gain.value = 0.15 / Math.sqrt(midis.length);
-    for (const [type, cents] of [["triangle", -5], ["sawtooth", 6]]) {
-      const trim = ctx.createGain();
-      trim.gain.value = type === "sawtooth" ? 0.42 : 1;
-      osc(ctx, type, midiToHz(midi), time, stop, cents + (i - 1.5) * 0.8).connect(trim).connect(level);
+    const start = time + i * 0.35;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, time);
+    env.gain.setValueAtTime(0, start);
+    env.gain.linearRampToValueAtTime(peak, start + attack);
+    env.gain.setValueAtTime(peak, start + seconds * 0.72);
+    env.gain.linearRampToValueAtTime(0, start + seconds * 0.72 + release);
+    const hz = midiToHz(midi);
+    for (const [ratio, share] of [[1, 1], [2, 0.18], [3, 0.1], [6, 0.02]]) {
+      for (const cents of [0, 3 + i * 1.3]) {
+        const amount = ctx.createGain();
+        amount.gain.value = share;
+        osc(ctx, "sine", hz * ratio, time, stop, cents).connect(amount).connect(env);
+      }
     }
-    level.connect(place).connect(body);
+    const place = ctx.createStereoPanner();
+    place.pan.value = PAD_PLACES[i % PAD_PLACES.length];
+    env.connect(place).connect(body);
   });
   return stop;
 }
 
-/** Round low root under each half-phrase, with a second harmonic for small speakers. */
-export function bass({ ctx }, out, time, midi, vel) {
+/** The foundation: one centred low tone per phrase, with a trace of octave for small speakers. */
+export function bass({ ctx }, out, time, midi, seconds, level) {
   const hz = midiToHz(midi);
-  partial(ctx, out, "triangle", hz * 2, time, 0.05, vel * 0.1, 2.8);
-  return partial(ctx, out, "sine", hz, time, 0.06, vel * 0.42, 4.6);
+  const stop = time + seconds + 3;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, time);
+  env.gain.linearRampToValueAtTime(level, time + 1.6);
+  env.gain.setValueAtTime(level, time + seconds * 0.74);
+  env.gain.linearRampToValueAtTime(0, time + seconds + 2.5);
+  for (const [ratio, amount] of [[1, 1], [2, 0.16], [3, 0.04]]) {
+    const trim = ctx.createGain();
+    trim.gain.value = amount;
+    osc(ctx, "sine", hz * ratio, time, stop).connect(trim).connect(env);
+  }
+  env.connect(out);
+  return stop;
 }
 
 /** Rising bubble. */
@@ -208,20 +254,20 @@ export function collapse({ ctx, noise }, out, time, vel) {
   return time + 0.95;
 }
 
-/** Dry shell click: a bite glancing off armor. */
+/** Muted knock: a bite glancing off armor. */
 export function clack({ ctx, noise }, out, time, vel) {
-  partial(ctx, out, "sine", 1480 + Math.random() * 300, time, 0.001, vel * 0.09, 0.07);
-  return noiseBurst(ctx, noise, out, time, "bandpass", 3300, 4, 0.001, vel * 0.16, 0.05);
+  partial(ctx, out, "sine", 420 + Math.random() * 90, time, 0.002, vel * 0.14, 0.12);
+  return noiseBurst(ctx, noise, out, time, "bandpass", 900, 2, 0.002, vel * 0.16, 0.07);
 }
 
-/** Sour wavering glass: venom in the water. */
+/** Sour wavering tone: venom in the water. */
 export function sting({ ctx }, out, time, midi, vel) {
   const hz = midiToHz(midi);
   const stop = time + 1.1;
   const carrier = osc(ctx, "sine", hz, time, stop);
   const modulator = osc(ctx, "sine", hz * 1.41, time, stop);
   const index = ctx.createGain();
-  index.gain.setValueAtTime(hz * 1.8, time);
+  index.gain.setValueAtTime(hz * 0.9, time);
   index.gain.exponentialRampToValueAtTime(hz * 0.05, time + 0.8);
   modulator.connect(index).connect(carrier.frequency);
   carrier.connect(envelope(ctx, time, 0.01, vel * 0.12, 1.0)).connect(out);

@@ -9,7 +9,6 @@ import {
   Score,
   seededRandom,
   SINGER_STRIDE,
-  voiceLead,
 } from "../web/js/score.js";
 
 const singer = (id, clade, parent, role = 0, cells = 4) => [id, clade, parent, id, 0, 0.4, role, cells, 0.5];
@@ -51,7 +50,7 @@ test("a daughter that outnumbers its parent still inherits when sound starts lat
   assert.deepEqual(score.motifs.get(9), mutateMotif(createMotif(7), 9));
 });
 
-test("every note is chord-safe and belongs to a living singer", () => {
+test("every note belongs to the current field and belongs to a living singer", () => {
   HABITAT_MUSIC.forEach((music, habitat) => {
     for (const tension of [0, 1]) {
       const score = new Score(seededRandom(habitat + 3));
@@ -64,35 +63,48 @@ test("every note is chord-safe and belongs to a living singer", () => {
         for (const e of score.advance()) {
           if (e.type !== "note") continue;
           notes++;
-          const allowed = score.chord.slice(1).map((o) => (music.tonic + o) % 12);
-          assert.ok(allowed.includes(e.midi % 12), `${music.name}: ${e.midi} outside chord`);
-          assert.ok(e.midi >= 36 && e.midi <= 108, `${music.name}: ${e.midi} out of range`);
+          const allowed = score.field[2].map((p) => p % 12);
+          assert.ok(allowed.includes(e.midi % 12), `${music.name}: ${e.midi} outside field`);
+          assert.ok(e.midi >= 34 && e.midi <= 88, `${music.name}: ${e.midi} out of range`);
           assert.ok(e.velocity > 0 && e.velocity <= 1);
           assert.ok(e.singerId >= 1 && e.singerId <= 30);
         }
       }
       const perSecond = notes / (512 * score.stepSec);
-      assert.ok(perSecond > 0.8 && perSecond < 6, `${music.name}: ${perSecond.toFixed(2)} notes/s`);
+      assert.ok(perSecond > 0.25 && perSecond < 2.2, `${music.name}: ${perSecond.toFixed(2)} notes/s`);
       assert.equal(score.mode, tension ? "tense" : "bright");
     }
   });
 });
 
-test("pads move by small steps between chords", () => {
-  for (const { tonic, bright, tense } of HABITAT_MUSIC) {
-    for (const chords of [bright, tense]) {
-      let previous = null;
-      for (const chord of [...chords, chords[0]]) {
-        const voicing = voiceLead(previous, chord.slice(1).map((o) => (tonic + o) % 12));
-        assert.equal(voicing.length, chord.length - 1);
-        if (previous) {
-          const mean = voicing.reduce((a, m, i) => a + Math.abs(m - previous[i]), 0) / voicing.length;
-          assert.ok(mean <= 7, `mean leap ${mean}`);
-        }
-        previous = voicing;
-      }
+test("pads stay in a close middle register and move gently", () => {
+  for (const { name, bright, tense } of HABITAT_MUSIC) {
+    for (const fields of [bright, tense]) {
+      fields.forEach(([bass, pad], i) => {
+        assert.ok(bass >= 34 && bass <= 47, `${name}: bass ${bass}`);
+        assert.ok(pad.every((p) => p >= 49 && p <= 69 && p > bass), `${name}: pad ${pad}`);
+        const next = fields[(i + 1) % fields.length][1];
+        const mean = pad.reduce((sum, p, v) => sum + Math.abs(p - next[v]), 0) / pad.length;
+        assert.ok(mean <= 5, `${name}: mean move ${mean}`);
+      });
     }
   }
+});
+
+test("harmony answers a change of mood at the next phrase", () => {
+  const score = new Score(seededRandom(4));
+  score.listen(chorusOf(singer(1, 1, 1)), 0);
+  for (let i = 0; i < 40; i++) score.advance();
+  for (let i = 0; i < 90; i++) score.listen(chorusOf(singer(1, 1, 1)), 1);
+  for (let i = 0; i < 32; i++) score.advance();
+  assert.equal(score.field, HABITAT_MUSIC[0].tense[0]);
+});
+
+test("at most one lineage runs as a sequence", () => {
+  const score = new Score(seededRandom(6));
+  const crowd = Array.from({ length: 40 }, (_, i) => singer(i + 1, (i % 4) + 1, 1, 2));
+  score.listen(chorusOf(...crowd), 0);
+  assert.equal(score.ensemble().filter((p) => p.instrument === 2).length, 1);
 });
 
 test("inspecting a creature gives it the solo", () => {
@@ -101,7 +113,7 @@ test("inspecting a creature gives it the solo", () => {
   score.listen(chorusOf(...crowd, singer(99, 42, 1, 3)), 0, { cladeId: 42, singerId: 99 });
   assert.equal(score.parts[0].id, 42);
   const solo = [];
-  for (let i = 0; i < 64; i++) solo.push(...score.advance().filter((e) => e.type === "note" && e.cladeId === 42));
+  for (let i = 0; i < 256; i++) solo.push(...score.advance().filter((e) => e.type === "note" && e.cladeId === 42));
   assert.ok(solo.length > 8);
   assert.ok(solo.every((e) => e.singerId === 99));
 });
@@ -124,5 +136,5 @@ test("an empty or malformed chorus is silent, not fatal", () => {
     assert.deepEqual(gatherLineages(chorus), []);
     assert.equal(score.advance().filter((e) => e.type === "note").length, 0);
   }
-  assert.equal(ladderNote([0, 0, 4, 7], 48, 60, -1), 55);
+  assert.equal(ladderNote([48, 52, 55], 60, -1), 55);
 });

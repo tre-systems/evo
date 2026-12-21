@@ -2,55 +2,106 @@
 //
 // Every lineage (clade) owns a short looping motif. A daughter lineage inherits its
 // parent's motif with one or two mutations, so related creatures sing related tunes.
-// Motifs are stored as steps on a ladder of chord-safe notes, which keeps any number of
-// lineages consonant with each other whatever chord is sounding.
+// Motifs are stored as steps on a ladder of notes from the current harmonic field, so every
+// lineage follows the harmony together.
+//
+// The writing follows Multivibrator's ambient pieces: long fields with close upper voices over
+// a slow foundation, one running sequence at most, and everything else in augmentation.
 
 export const SINGER_STRIDE = 9;
 export const ROLE_NAMES = ["grazer", "producer", "swimmer", "sighted", "hunter", "armored"];
 const MAX_PARTS = 4;
 const STEPS_PER_BAR = 8;
-const BARS_PER_CHORD = 4;
+const BARS_PER_PHRASE = 4;
+const PHRASES_PER_FIELD = 2;
+// The foundation drops out and the pad recedes in one phrase of every four.
+const PHRASES_PER_BREATH = 4;
 
-// Chords are semitone offsets above the habitat tonic: [bass, ...voicing pitch classes].
-// `bright` is heard while the ecosystem photosynthesizes in peace, `tense` while hunters
-// are common or the light fails.
+// A harmonic field is [bass, pad voices, notes the lineages may sing], all in MIDI. `bright` is
+// heard while the ecosystem photosynthesizes in peace, `tense` while hunters are common or the
+// light fails. Each habitat takes its harmony and pace from one or two released pieces.
 export const HABITAT_MUSIC = [
   {
-    name: "Tidal Pool",
-    bpm: 66,
-    tonic: 50, // D
-    bright: [[0, 4, 7, 11, 2], [9, 0, 4, 7, 11], [5, 9, 0, 4, 7], [7, 0, 2, 7, 9]],
-    tense: [[0, 3, 7, 10, 2], [8, 0, 3, 7, 10], [5, 8, 0, 3, 7], [10, 2, 5, 8, 0]],
-  },
-  {
-    name: "Abyssal Gradient",
-    bpm: 54,
-    tonic: 48, // C
-    bright: [[0, 3, 7, 10, 2], [8, 0, 3, 7, 10], [3, 7, 10, 2, 5], [10, 2, 5, 0, 3]],
-    tense: [[0, 3, 7, 8, 0], [1, 5, 8, 0, 3], [5, 8, 0, 3, 7], [8, 0, 3, 5, 10]],
-  },
-  {
-    name: "Open Pelagic",
-    bpm: 60,
-    tonic: 45, // A
-    bright: [[0, 4, 7, 11, 2], [5, 9, 0, 4, 7], [9, 0, 4, 7, 2], [7, 0, 2, 7, 11]],
-    tense: [[0, 3, 7, 10, 2], [8, 0, 3, 7, 2], [5, 8, 0, 3, 7], [3, 7, 10, 2, 5]],
-  },
-  {
-    name: "Primordial Soup",
+    name: "Tidal Pool", // The Lost Signal
     bpm: 72,
-    tonic: 53, // F
-    bright: [[0, 4, 7, 9, 2], [2, 5, 9, 0, 4], [10, 2, 5, 9, 0], [5, 9, 0, 4, 7]],
-    tense: [[0, 3, 7, 10, 2], [1, 5, 8, 0, 3], [8, 0, 3, 7, 10], [10, 1, 5, 8, 0]],
+    bright: [
+      [38, [57, 62, 65], [50, 57, 60, 62, 65]],
+      [38, [58, 62, 65], [50, 53, 58, 62, 65]],
+      [43, [58, 62, 67], [50, 55, 58, 62, 65]],
+      [41, [57, 60, 65], [48, 53, 57, 60, 65]],
+      [36, [55, 60, 64], [48, 55, 57, 60, 64]],
+      [38, [57, 62, 64], [50, 57, 60, 62, 64]],
+    ],
+    tense: [
+      [45, [57, 60, 64], [52, 57, 60, 64, 67]],
+      [40, [55, 58, 62], [50, 52, 55, 58, 62]],
+      [45, [58, 62, 64], [52, 57, 58, 62, 64]],
+      [38, [58, 62, 65], [50, 53, 58, 62, 65]],
+    ],
+  },
+  {
+    name: "Abyssal Gradient", // Occlusion's open D, then Membrane's semitone and fifth
+    bpm: 60,
+    bright: [
+      [38, [50, 57, 64], [50, 57, 62, 64]],
+      [40, [52, 59, 62], [50, 52, 59, 62]],
+      [38, [50, 57, 61], [50, 57, 61, 64]],
+    ],
+    tense: [
+      [42, [54, 55, 61], [54, 55, 61]],
+      [38, [50, 55, 61], [50, 55, 61]],
+      [37, [49, 50, 56], [49, 50, 56]],
+      [40, [52, 53, 59], [52, 53, 59]],
+    ],
+  },
+  {
+    name: "Open Pelagic", // Ship in Transit
+    bpm: 54,
+    bright: [
+      [38, [50, 57, 64], [50, 52, 57, 62, 64]],
+      [34, [50, 57, 65], [50, 53, 57, 62, 65]],
+      [40, [55, 59, 66], [52, 55, 59, 62, 66]],
+    ],
+    tense: [
+      [43, [58, 62, 69], [50, 55, 58, 62, 69]],
+      [34, [57, 62, 65], [50, 53, 57, 62, 65]],
+      [40, [55, 58, 62], [50, 52, 55, 58, 62]],
+    ],
+  },
+  {
+    name: "Primordial Soup", // Concentric Vibrations, then Valley's Phrygian shadow
+    bpm: 60,
+    bright: [
+      [38, [53, 57, 60, 64], [50, 53, 57, 60, 64]],
+      [41, [55, 57, 60, 64], [48, 53, 55, 57, 60]],
+      [34, [53, 57, 60, 65], [50, 53, 57, 60, 65]],
+      [43, [53, 57, 58, 62], [50, 55, 57, 58, 62]],
+    ],
+    tense: [
+      [40, [52, 55, 59], [52, 55, 57, 59]],
+      [41, [53, 57, 60], [52, 53, 57, 60]],
+      [45, [52, 55, 59], [52, 55, 57, 59]],
+      [47, [54, 57, 60], [52, 54, 57, 60]],
+    ],
   },
 ];
 
-// What each role plays when its own instrument is already taken, so lineages that live alike
-// still sound apart. Numbers are instrument indices, in `ROLE_NAMES` order.
-const UNDERSTUDIES = [[3, 5, 1], [5, 0, 3], [0, 3, 1], [0, 1, 2], [2, 5, 1], [1, 0, 2]];
+// How each instrument carries a tune, in the order of `INSTRUMENTS`: `stride` stretches the motif
+// to that many eighth notes per step, `base` is its register, and `rest` is how often it falls
+// silent, as one phrase in every `rest`.
+const MANNERS = [
+  { stride: 4, base: 57, rest: 2 }, // tape flute
+  { stride: 8, base: 53, rest: 3 }, // tape choir
+  { stride: 1, base: 48, rest: 4 }, // sequencer
+  { stride: 3, base: 60, rest: 3 }, // vibraphone
+  { stride: 8, base: 43, rest: 3 }, // tape cello
+  { stride: 4, base: 52, rest: 2 }, // resonator
+];
 
-// Octave centre of each instrument relative to the tonic register.
-const ROLE_REGISTER = [24, 12, 24, 36, 0, 12];
+// What each role plays when its own instrument is already taken, so lineages that live alike
+// still sound apart. Numbers are instrument indices, in `ROLE_NAMES` order. Nobody stands in for
+// the sequencer, so at most one sequence runs at a time.
+const UNDERSTUDIES = [[3, 5, 1], [0, 3, 4], [1, 3, 5], [5, 0, 1], [5, 1, 0], [3, 4, 1]];
 
 export function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -109,29 +160,9 @@ export function mutateMotif(parent, seed) {
   return steps;
 }
 
-/** Move each chord tone to the octave nearest the previous voicing, so pads glide. */
-export function voiceLead(previous, pitchClasses, low = 52, high = 74) {
-  const used = new Set();
-  return pitchClasses
-    .map((pc, i) => {
-      const target = previous?.[i] ?? low + 4 + i * 4;
-      let best = null;
-      for (let midi = low; midi <= high; midi++) {
-        if ((midi - pc) % 12 !== 0 || used.has(midi)) continue;
-        if (best === null || Math.abs(midi - target) < Math.abs(best - target)) best = midi;
-      }
-      const chosen = best ?? low + ((((pc - low) % 12) + 12) % 12);
-      used.add(chosen);
-      return chosen;
-    })
-    .sort((a, b) => a - b);
-}
-
-/** Note `step` rungs up a ladder of chord tones starting at `baseMidi`. */
-export function ladderNote(chord, tonic, baseMidi, step) {
-  const pcs = [...new Set(chord.slice(1).map((o) => (tonic + o) % 12))]
-    .map((pc) => (((pc - baseMidi) % 12) + 12) % 12)
-    .sort((a, b) => a - b);
+/** Note `step` rungs up a ladder built from `pitches`, starting near `baseMidi`. */
+export function ladderNote(pitches, baseMidi, step) {
+  const pcs = [...new Set(pitches.map((p) => (((p - baseMidi) % 12) + 12) % 12))].sort((a, b) => a - b);
   const n = pcs.length;
   return baseMidi + pcs[((step % n) + n) % n] + Math.floor(step / n) * 12;
 }
@@ -183,9 +214,9 @@ export class Score {
 
   restart() {
     this.step = 0;
-    this.chordIndex = 0;
-    this.voicing = null;
-    this.chord = this.habitat[this.mode][0];
+    this.phrase = 0;
+    this.phrasesInMode = 0;
+    this.field = this.habitat[this.mode][0];
   }
 
   /** Forget every lineage, as when a new world is seeded. */
@@ -270,72 +301,62 @@ export class Score {
   /** Advance one eighth-note and return the musical events that fall on it. */
   advance() {
     const events = [];
-    const bar = Math.floor(this.step / STEPS_PER_BAR);
-    const beat = this.step % STEPS_PER_BAR;
-    if (beat === 0 && bar % BARS_PER_CHORD === 0) events.push(this.nextChord(bar));
-    if (beat === 0 && bar % 2 === 0) events.push({ type: "bass", midi: this.bassMidi() });
+    const stepsPerPhrase = STEPS_PER_BAR * BARS_PER_PHRASE;
+    if (this.step % stepsPerPhrase === 0) events.push(...this.nextPhrase(this.step / stepsPerPhrase));
     for (const part of this.parts) {
-      const note = this.partNote(part, bar);
+      const note = this.partNote(part);
       if (note) events.push(note);
     }
     this.step += 1;
     return events;
   }
 
-  nextChord(bar) {
+  /** Breathe the pad and foundation again, moving to a new field when one is due. */
+  nextPhrase(phrase) {
+    this.phrase = phrase;
+    const before = this.mode;
     if (this.tension > 0.52) this.mode = "tense";
     else if (this.tension < 0.38) this.mode = "bright";
-    const chords = this.habitat[this.mode];
-    this.chordIndex = Math.floor(bar / BARS_PER_CHORD) % chords.length;
-    this.chord = chords[this.chordIndex];
-    this.voicing = voiceLead(
-      this.voicing,
-      this.chord.slice(1).map((o) => (this.habitat.tonic + o) % 12)
-    );
-    return {
-      type: "chord",
-      midis: this.voicing,
-      mode: this.mode,
-      seconds: this.stepSec * STEPS_PER_BAR * BARS_PER_CHORD,
-    };
+    this.phrasesInMode = this.mode === before && phrase > 0 ? this.phrasesInMode + 1 : 0;
+    const fields = this.habitat[this.mode];
+    this.field = fields[Math.floor(this.phrasesInMode / PHRASES_PER_FIELD) % fields.length];
+    const seconds = this.stepSec * STEPS_PER_BAR * BARS_PER_PHRASE;
+    const exposed = phrase % PHRASES_PER_BREATH === PHRASES_PER_BREATH - 1;
+    const events = [{ type: "pad", midis: this.field[1], mode: this.mode, seconds, level: exposed ? 0.4 : 1 }];
+    if (!exposed) events.push({ type: "bass", midi: this.field[0], seconds });
+    return events;
   }
 
-  bassMidi() {
-    let midi = this.habitat.tonic + this.chord[0] - 12;
-    while (midi > 43) midi -= 12;
-    while (midi < 31) midi += 12;
-    return midi;
-  }
-
-  partNote(part, bar) {
+  partNote(part) {
     const solo = part.id === this.featured?.cladeId;
-    // Lineages take turns: four bars singing, then a rest that lets others through.
-    const phrase = Math.floor(bar / 2) + part.seat * 2;
-    if (!solo && part.seat > 0 && phrase % 4 === 3) return null;
-    if (!solo && part.seat > 1 && phrase % 2 === 1) return null;
+    const { stride, base, rest } = MANNERS[part.instrument];
+    // Each lineage withdraws for a phrase now and then, at a different time from the others.
+    if (!solo && (this.phrase + part.seat + 1) % (rest + 1) === 0) return null;
+    // Seats enter on different eighths, so slow voices overlap instead of striking together.
+    const at = this.step - part.seat;
+    if (at < 0 || at % stride !== 0) return null;
 
     const motif = this.motifs.get(part.id);
-    const index = (this.step + part.seat * 3) % motif.length;
+    const index = (at / stride) % motif.length;
     const degree = motif[index];
     if (degree === null || degree === undefined) return null;
-    if (!solo && index !== 0 && this.random() < 0.12) return null;
+    if (!solo && index !== 0 && this.random() < 0.1) return null;
 
     const singer = this.chooseSinger(part, solo);
     // Bigger bodies sing lower, as in nature.
-    const bodyShift = part.meanCells > 7 ? -12 : 0;
-    const base = Math.max(38, this.habitat.tonic + ROLE_REGISTER[part.role] + bodyShift);
+    const register = Math.max(41, base + (part.meanCells > 7 ? -12 : 0));
     const presence = solo ? 1 : 0.5 + 0.5 * Math.min(1, part.share * 2.2);
     const duck = this.featured && !solo ? 0.45 : 1;
-    const accent = index === 0 ? 1 : 0.72 + 0.16 * this.random();
+    const accent = index === 0 ? 1 : 0.76 + 0.12 * this.random();
     return {
       type: "note",
       cladeId: part.id,
       singerId: singer.id,
       x: singer.x,
       instrument: part.instrument,
-      midi: ladderNote(this.chord, this.habitat.tonic, base, degree),
-      velocity: Math.min(1, presence * accent * duck * (1 - part.seat * 0.09)),
-      beats: this.gapAfter(motif, index) / 2,
+      midi: ladderNote(this.field[2], register, degree),
+      velocity: Math.min(1, presence * accent * duck * (1 - part.seat * 0.07)),
+      seconds: this.gapAfter(motif, index) * stride * this.stepSec,
     };
   }
 
@@ -354,8 +375,8 @@ export class Score {
     return motif.length;
   }
 
-  /** A chord-safe note for a cue, `step` rungs above the melody register. */
-  cueMidi(step, octave = 24) {
-    return ladderNote(this.chord, this.habitat.tonic, this.habitat.tonic + octave, step);
+  /** A note of the current field for a cue, `step` rungs above `base`. */
+  cueMidi(step, base = 60) {
+    return ladderNote(this.field[2], base, step);
   }
 }

@@ -16,14 +16,14 @@ const LOOKAHEAD_SEC = 0.4;
 const START_DELAY_SEC = 0.12;
 const MAX_VOICES = 26;
 const CUE_HEADROOM = 6;
-const HALL_SEC = 4.2;
+const HALL_SEC = 7.5;
 
 // Colour of the water in each habitat: bed level, pad brightness, hall wetness, echo share.
 const WATER = [
-  { bed: 0.9, light: 1.0, hall: 0.8, echo: 0.24, bubbles: 0.8 },
-  { bed: 1.25, light: 0.42, hall: 1.15, echo: 0.3, bubbles: 0.35 },
-  { bed: 0.75, light: 0.8, hall: 1.05, echo: 0.34, bubbles: 0.4 },
-  { bed: 1.05, light: 0.62, hall: 0.7, echo: 0.22, bubbles: 1.8 },
+  { bed: 0.8, light: 1.0, hall: 0.8, echo: 0.34, bubbles: 0.3 },
+  { bed: 1.2, light: 0.35, hall: 1.1, echo: 0.26, bubbles: 0.12 },
+  { bed: 0.7, light: 0.75, hall: 1.0, echo: 0.34, bubbles: 0.16 },
+  { bed: 1.0, light: 0.6, hall: 0.85, echo: 0.24, bubbles: 0.7 },
 ];
 
 // Positions in the 35-float vector from `WebSimulation::audio_features()`.
@@ -94,6 +94,12 @@ function ceilingCurve() {
   return curve;
 }
 
+/** Gentle tape-style rounding, near unity for quiet signals. */
+function tapeCurve() {
+  const drive = 1.5;
+  return Float32Array.from({ length: 2049 }, (_, i) => Math.tanh(drive * (i / 1024 - 1)) / drive);
+}
+
 export class AudioEngine {
   constructor() {
     this.score = new Score();
@@ -132,7 +138,7 @@ export class AudioEngine {
       return f;
     };
 
-    this.mix = gain(1.0);
+    this.mix = gain(0.8);
     this.padBus = gain(1.0);
     this.hallSend = gain(0.9);
     this.echoSend = gain(0.25);
@@ -141,17 +147,17 @@ export class AudioEngine {
     hall.buffer = hallImpulse(ctx);
     const preDelay = ctx.createDelay(0.1);
     preDelay.delayTime.value = 0.028;
-    this.hallSend.connect(preDelay).connect(biquad("highpass", 180, 0.6)).connect(hall).connect(this.mix);
+    this.hallSend.connect(preDelay).connect(biquad("highpass", 140, 0.6)).connect(hall).connect(biquad("lowpass", 1900, 0.5)).connect(this.mix);
 
     // Two cross-fed delays bounce each note across the stereo field on the beat.
     this.echoL = ctx.createDelay(2);
     this.echoR = ctx.createDelay(2);
     const merger = ctx.createChannelMerger(2);
-    const toneL = biquad("lowpass", 2400, 0.4);
-    const toneR = biquad("lowpass", 1900, 0.4);
+    const toneL = biquad("lowpass", 1600, 0.4);
+    const toneR = biquad("lowpass", 1350, 0.4);
     this.echoSend.connect(biquad("highpass", 260, 0.5)).connect(this.echoL);
-    this.echoL.connect(toneL).connect(gain(0.46)).connect(this.echoR);
-    this.echoR.connect(toneR).connect(gain(0.42)).connect(this.echoL);
+    this.echoL.connect(toneL).connect(gain(0.42)).connect(this.echoR);
+    this.echoR.connect(toneR).connect(gain(0.36)).connect(this.echoL);
     toneL.connect(merger, 0, 0);
     toneR.connect(merger, 0, 1);
     merger.connect(this.mix);
@@ -161,10 +167,19 @@ export class AudioEngine {
     this.padBus.connect(gain(0.55)).connect(this.hallSend);
     this.buildWater(gain, biquad);
 
+    const tape = ctx.createWaveShaper();
+    tape.curve = tapeCurve();
+    tape.oversample = "2x";
+    // The whole mix opens and closes about six times a minute.
+    const tone = biquad("lowpass", 2600, 0.4);
+    const breath = ctx.createOscillator();
+    breath.frequency.value = 0.1;
+    breath.connect(gain(220)).connect(tone.frequency);
+    breath.start();
     const glue = ctx.createDynamicsCompressor();
     glue.threshold.value = -20;
     glue.knee.value = 14;
-    glue.ratio.value = 2.4;
+    glue.ratio.value = 1.8;
     glue.attack.value = 0.03;
     glue.release.value = 0.35;
     const limiter = ctx.createDynamicsCompressor();
@@ -178,8 +193,9 @@ export class AudioEngine {
     this.output = gain(0);
     this.mix
       .connect(biquad("highpass", 28, 0.6))
-      .connect(biquad("peaking", 320, 0.8, -2))
-      .connect(biquad("highshelf", 5200, 0.6, 2.5))
+      .connect(tape)
+      .connect(biquad("peaking", 950, 0.85, -3))
+      .connect(tone)
       .connect(glue)
       .connect(limiter)
       .connect(ceiling)
@@ -197,7 +213,7 @@ export class AudioEngine {
     this.bedLevel = gain(0.05);
     const swell = ctx.createOscillator();
     swell.frequency.value = 0.07;
-    const swellDepth = gain(120);
+    const swellDepth = gain(60);
     swell.connect(swellDepth).connect(this.bedTone.frequency);
     source.connect(this.bedTone).connect(this.bedLevel).connect(this.mix);
     source.start();
@@ -247,7 +263,7 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const eighth = this.score.stepSec;
     this.echoL.delayTime.setTargetAtTime(eighth * 1.5, now, 0.05);
-    this.echoR.delayTime.setTargetAtTime(eighth, now, 0.05);
+    this.echoR.delayTime.setTargetAtTime(eighth * 1.5, now, 0.05);
     glide(this.hallSend.gain, this.water.hall, now, 0.6);
     glide(this.echoSend.gain, this.water.echo, now, 0.6);
   }
@@ -286,7 +302,7 @@ export class AudioEngine {
     this.light = this.water.light * (0.45 + 0.55 * f(F.solar)) * (1 - 0.35 * f(F.depth));
 
     glide(this.bedLevel.gain, 0.052 * this.water.bed, now, 1.2);
-    glide(this.bedTone.frequency, 260 + 420 * this.light + 380 * f(F.speed), now, 1.2);
+    glide(this.bedTone.frequency, 170 + 260 * this.light + 220 * f(F.speed), now, 1.2);
 
     this.voiceEnds = this.voiceEnds.filter((end) => end > now);
     if (!paused) this.answerEvents(f, now);
@@ -308,16 +324,15 @@ export class AudioEngine {
   }
 
   perform(event, time, paused) {
-    if (event.type === "chord") {
-      pad(this.kit(), this.padBus, time, event.midis, event.seconds, this.light ?? 0.6);
+    if (event.type === "pad") {
+      pad(this.kit(), this.padBus, time, event.midis, event.seconds, this.light ?? 0.6, event.level);
     } else if (event.type === "bass") {
-      bass(this.kit(), this.mix, time, event.midi, 0.5);
+      bass(this.kit(), this.mix, time, event.midi, event.seconds, 0.14);
     } else if (!paused && this.voiceEnds.length < MAX_VOICES - CUE_HEADROOM) {
       const instrument = INSTRUMENTS[event.instrument];
       const human = time + Math.random() * 0.014;
-      const seconds = event.beats * this.score.stepSec * 2;
-      const out = this.place(this.worldToPan(event.x) * 0.8, instrument.space, 0.62);
-      this.track(instrument.play(this.kit(), out, human, event.midi, event.velocity, seconds));
+      const out = this.place(this.worldToPan(event.x) * 0.6, instrument.space, 0.62);
+      this.track(instrument.play(this.kit(), out, human, event.midi, event.velocity, event.seconds));
       this.sung.push({ time: human, id: event.singerId, cladeId: event.cladeId, strength: event.velocity });
     }
   }
@@ -384,12 +399,13 @@ export class AudioEngine {
     return true;
   }
 
-  playCue(instrument, steps, { pan = 0, velocity = 0.5, octave = 24, spacing = 1, when = this.nextBeat() } = {}) {
+  playCue(instrument, steps, { pan = 0, velocity = 0.5, base = 60, spacing = 1, when = this.nextBeat() } = {}) {
     const { play, space } = INSTRUMENTS[instrument];
+    const gap = spacing * this.score.stepSec;
     steps.forEach((step, i) => {
       const out = this.place(pan, space, 0.6);
-      const time = when + i * spacing * this.score.stepSec;
-      this.track(play(this.kit(), out, time, this.score.cueMidi(step, octave), velocity * (1 - i * 0.06), 0.5));
+      const strength = velocity * (1 - i * 0.06);
+      this.track(play(this.kit(), out, when + i * gap, this.score.cueMidi(step, base), strength, gap * 1.4));
     });
   }
 
@@ -398,28 +414,28 @@ export class AudioEngine {
     const cue = (name, index, gap, play) => {
       if (f(index) > 0.02 && this.ready(name, gap)) play(clamp01(f(index)));
     };
-    cue("birth", F.divisions, 1.4, (v) =>
-      this.playCue(1, [4, 6], { pan, velocity: 0.2 + 0.2 * v, spacing: 0.5 })
+    cue("birth", F.divisions, 6, (v) =>
+      this.playCue(3, [3], { pan, velocity: 0.18 + 0.14 * v })
     );
-    cue("death", F.lysis, 4.5, (v) =>
+    cue("death", F.lysis, 9, (v) =>
       this.track(collapse(this.kit(), this.place(pan, 0.4), now + 0.01, 0.24 + 0.24 * v))
     );
-    cue("deflect", F.deflect, 0.9, (v) =>
+    cue("deflect", F.deflect, 3, (v) =>
       this.track(clack(this.kit(), this.place(pan, 0.25), now + 0.01, 0.4 + 0.4 * v))
     );
-    cue("venom", F.venom, 1.6, (v) =>
+    cue("venom", F.venom, 5, (v) =>
       this.track(sting(this.kit(), this.place(pan, 0.5), now + 0.01, this.score.cueMidi(3), 0.4 + 0.4 * v))
     );
-    cue("courtship", F.mating, 3.2, () => {
+    cue("courtship", F.mating, 12, () => {
       const when = this.nextBeat();
-      this.playCue(3, [5, 7, 9], { pan: pan - 0.2, velocity: 0.3, when });
-      this.playCue(3, [3, 5, 7], { pan: pan + 0.2, velocity: 0.24, when });
+      this.playCue(1, [2, 3], { pan: pan - 0.2, velocity: 0.42, spacing: 6, when });
+      this.playCue(1, [0, 1], { pan: pan + 0.2, velocity: 0.36, spacing: 6, when });
     });
-    cue("spores", F.spores, 1.2, () => {
-      for (let i = 0; i < 4; i++) this.oneBubble(now + 0.02 + i * 0.05, pan, 900 + Math.random() * 900, 0.04);
+    cue("spores", F.spores, 4, () => {
+      for (let i = 0; i < 4; i++) this.oneBubble(now + 0.02 + i * 0.05, pan, 360 + Math.random() * 340, 0.03);
     });
-    if (f(F.speciationHue) >= 0 && this.ready("speciation", 3)) {
-      this.playCue(3, [0, 2, 4, 5, 7, 9], { pan, velocity: 0.42, spacing: 0.5 });
+    if (f(F.speciationHue) >= 0 && this.ready("speciation", 8)) {
+      this.playCue(0, [0, 2, 1], { pan, velocity: 0.62, base: 62, spacing: 3 });
     }
   }
 
@@ -432,31 +448,31 @@ export class AudioEngine {
     const count = 1 + Math.floor(Math.random() * 4);
     let t = time;
     for (let i = 0; i < count; i++) {
-      this.oneBubble(t, pan, 320 + Math.random() * 900, 0.035 + Math.random() * 0.03);
+      this.oneBubble(t, pan, 240 + Math.random() * 380, 0.014 + Math.random() * 0.014);
       t += 0.04 + Math.random() * 0.12;
     }
   }
 
   // --- Cues for the viewer's own actions ------------------------------------------------------
 
-  /** Scattering food: falling droplets. */
+  /** Scattering food: single vibraphone notes. */
   feedChime(pan = 0) {
-    if (this.ready("feed", 0.09)) this.playCue(1, [Math.floor(Math.random() * 6)], { pan, velocity: 0.34, when: this.ctx.currentTime + 0.01 });
+    if (this.ready("feed", 0.14)) this.playCue(3, [Math.floor(Math.random() * 5)], { pan, velocity: 0.4, when: this.ctx.currentTime + 0.01 });
   }
 
-  /** A plankton bloom: an opening arpeggio. */
+  /** A plankton bloom: an opening vibraphone arpeggio. */
   bloomChime(pan = 0) {
-    if (this.ready("bloom", 0.8)) this.playCue(1, [0, 2, 4, 5, 7], { pan, velocity: 0.44, spacing: 0.5 });
+    if (this.ready("bloom", 0.8)) this.playCue(3, [0, 2, 3, 5], { pan, velocity: 0.44 });
   }
 
-  /** Leaping ahead generations: a long climb. */
+  /** Leaping ahead generations: the sequencer climbs. */
   burstChime() {
-    if (this.ready("burst", 1)) this.playCue(0, [-2, 0, 2, 4, 6, 8, 10], { velocity: 0.42, octave: 12, spacing: 0.5 });
+    if (this.ready("burst", 1)) this.playCue(2, [0, 1, 3, 2, 4, 3, 5, 7], { velocity: 0.6, base: 50, spacing: 0.5 });
   }
 
-  /** Ancestors return: an old, low, open call. */
+  /** Ancestors return: a slow, low flute call. */
   ancestorChime() {
-    if (this.ready("ancestor", 1)) this.playCue(2, [0, 2, 4], { velocity: 0.55, octave: 0, spacing: 2 });
+    if (this.ready("ancestor", 1)) this.playCue(0, [0, 2, 1], { velocity: 0.7, base: 50, spacing: 4 });
   }
 
   /** Lab interventions, numbered as in `trigger_shock`: 0 dims the sun, 1 returns ancestors, 2 mutagen, 3 food. */
@@ -472,9 +488,9 @@ export class AudioEngine {
         this.track(sting(this.kit(), this.place(i * 0.5 - 0.5, 0.7), now + d, this.score.cueMidi(2 + i * 2), 0.8))
       );
     } else if (kind === 0) {
-      this.playCue(4, [2, 1, 0], { velocity: 0.7, octave: 0, spacing: 2 });
+      this.playCue(4, [2, 1, 0], { velocity: 0.8, base: 45, spacing: 4 });
     } else {
-      this.playCue(1, [0, 2, 4, 5, 7], { velocity: 0.46, spacing: 0.5 });
+      this.playCue(3, [0, 2, 3, 5], { velocity: 0.46 });
     }
   }
 
@@ -482,6 +498,6 @@ export class AudioEngine {
   cullPulse() {
     if (!this.ready("cull", 1)) return;
     this.track(collapse(this.kit(), this.place(0, 0.6), this.ctx.currentTime + 0.01, 1));
-    this.playCue(4, [1, 0], { velocity: 0.6, octave: -12, spacing: 2 });
+    this.playCue(4, [1, 0], { velocity: 0.8, base: 38, spacing: 4 });
   }
 }
