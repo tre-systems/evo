@@ -97,6 +97,10 @@ jobs:
         run: npm ci
 
       - name: Build
+        env:
+          # Public by design: it is in the page. It allows sending errors, not reading them.
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: ${{ vars.SENTRY_ENVIRONMENT }}
         run: npm run build
 
       - name: Install Playwright Chromium

@@ -119,6 +119,7 @@ class EvoApp {
     } catch (error) {
       if (await window.evoFetchMissing()) return;
       console.error("Failed to initialize:", error);
+      window.evoReport?.(error);
       this.halt(startupNotice(error));
     }
   }
@@ -808,6 +809,7 @@ class EvoApp {
         if (this.screen.isReady && !this.screen.isLost()) this.frame(now);
       } catch (error) {
         console.error("Fatal simulation error:", error);
+        window.evoReport?.(error);
         this.halt({ ...NOTICES.halted, detail: messageOf(error) });
       }
     };
@@ -928,6 +930,7 @@ class EvoApp {
       this.jumpNeedsFrame = true;
       showToast("Graphics restarted. Your world is intact.", NEWS_TOAST_MS);
     } else {
+      window.evoReport?.(new Error("The graphics device could not be restarted"));
       this.halt(NOTICES.deviceGone);
     }
   }
