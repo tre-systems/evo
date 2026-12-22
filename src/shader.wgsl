@@ -987,6 +987,9 @@ fn body_fs(in: BodyOut) -> @location(0) vec4<f32> {
         let line = smoothstep(line_w * 1.6, line_w * 0.4, abs(f.dist - rad * mix(1.05, 0.58, ff)));
         let march = 0.55 + 0.45 * smoothstep(-0.2, 0.2, sin(around * 12.0 - uniforms.time * 1.6));
         outer += vec3<f32>(0.80, 0.96, 1.0) * line * march * ff * 1.1;
+    } else if (in.core.w > 0.55) {
+        // The family being followed stays marked after the selection is cleared.
+        outer += vec3<f32>(0.80, 0.96, 1.0) * smoothstep(line_w * 1.5, line_w * 0.4, abs(f.dist - rad * 0.50)) * 0.85;
     } else if (in.core.w > 0.35) {
         outer += mix(tint, vec3<f32>(1.0), 0.35) * smoothstep(line_w * 1.4, line_w * 0.3, abs(f.dist - rad * 0.42)) * ff * 0.55;
     }

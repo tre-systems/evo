@@ -10,8 +10,11 @@ mod deaths;
 mod ecology;
 pub mod export;
 mod family_watch;
+mod followed_family;
 mod history;
+mod kinship;
 pub mod organism;
+mod pedigree;
 mod physics;
 mod reproduction;
 pub mod rng;
@@ -24,7 +27,7 @@ use crate::genes::Genome;
 use crate::habitat::Habitat;
 use clades::{CladeRegistry, JumpSummary, OrganismSample};
 use deaths::DeathTally;
-use family_watch::FamilyWatch;
+use kinship::Kin;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -109,8 +112,8 @@ pub struct Simulation {
     /// Narration-only count of rescue spores hatched since this world was opened.
     rescued_spores: u32,
     deaths: DeathTally,
-    /// Narration-only record of whose families outlast a leap ahead.
-    family_watch: FamilyWatch,
+    /// Narration-only record of who descends from whom.
+    kin: Kin,
     recent_event_pan: f32,
     has_recent_event: bool,
 
@@ -265,7 +268,7 @@ impl Simulation {
             recent_spores: 0,
             rescued_spores: 0,
             deaths: DeathTally::default(),
-            family_watch: FamilyWatch::default(),
+            kin: Kin::default(),
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),
@@ -643,27 +646,25 @@ impl Simulation {
     }
 
     fn record_telemetry(&mut self) {
-        self.family_watch
-            .forget_dead(self.organisms.iter().map(|o| o.id));
+        let everyone = self.everyone();
+        self.kin.tidy(&everyone);
         let samples = Self::samples(&self.organisms);
         self.clades.record_snapshot(&samples, self.step);
     }
 
     /// Start watching which of the creatures alive now leave family behind.
     pub fn watch_families(&mut self) {
-        let living: Vec<u32> = self.organisms.iter().map(|o| o.id).collect();
-        self.family_watch.begin(&living);
+        let everyone = self.everyone();
+        self.kin.leap.begin(&everyone, &self.kin.births);
     }
 
     /// What has changed since `watch_families`, or `None` if the tank is empty.
     pub fn jump_summary(&mut self) -> Option<JumpSummary> {
-        let surviving = self
-            .family_watch
-            .surviving(self.organisms.iter().map(|o| o.id));
+        let surviving = self.kin.leap.surviving(self.organisms.iter().map(|o| o.id));
         let samples = Self::samples(&self.organisms);
         let (founder, typical, family_size) = self.clades.largest_family(&samples, self.step)?;
         Some(JumpSummary {
-            elders: self.family_watch.elders(),
+            elders: self.kin.leap.elders(),
             surviving,
             population: self.organisms.len() as u32,
             family_size,
@@ -745,13 +746,8 @@ impl Simulation {
 
     /// Pick the nearest organism within `max_radius` of `(x, y)` for specimen inspection.
     pub fn inspect_at(&mut self, x: f32, y: f32, max_radius: f32) -> bool {
-        if let Some((id, cid)) = self.pick(x, y, max_radius).map(|o| (o.id, o.clade_id)) {
-            self.inspected_id = Some(id);
-            self.highlighted_clade = Some(cid);
-            true
-        } else {
-            false
-        }
+        let picked = self.pick(x, y, max_radius).map(|o| o.id);
+        picked.is_some_and(|id| self.select(id))
     }
 
     pub fn clear_inspection(&mut self) {

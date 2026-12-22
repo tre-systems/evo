@@ -58,13 +58,14 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 - Sound: `web/js/score.js` (what is played, pure), `web/js/instruments.js` (voices), `web/js/audio.js` (scheduling, space, cues).
 - Narration: `web/js/naturalist.js` (what to say, pure), `web/js/traits.js` (whether a new organ spreads, pure), `web/js/days.js` (nights and crashes, pure), `web/js/field-notes.js` (DOM).
 - Leap ahead: `web/js/jump.js` (running it and what to say, pure), `web/js/then-now.js` (DOM), `src/simulation/family_watch.rs` (whose families last).
+- Followed family: `web/js/family.js` (what to say, pure), `web/js/family-notice.js` and `web/js/trace-card.js` (DOM), `web/css/family.css`, `src/simulation/kinship.rs` (selection and succession), `followed_family.rs` (membership), `pedigree.rs` (lineages back to a founder).
 - Small screens: `web/js/viewport.js` (framing and resolution, pure), `web/css/phone.css` (layout).
 
 ## Tests
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
-- `cargo test` runs the full suite (55 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, causes of death, territorial displays, cross-species mutualism, organic transitions, and plume stability).
-- `npm run test:web` runs the Node tests for the score, the naturalist, the leap ahead and small-screen framing (`scripts/test-score.mjs`, `scripts/test-naturalist.mjs`, `scripts/test-jump.mjs`, `scripts/test-viewport.mjs`).
+- `cargo test` runs the full suite (61 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, causes of death, followed families and ancestry, territorial displays, cross-species mutualism, organic transitions, and plume stability).
+- `npm run test:web` runs the Node tests for the score, the naturalist, the leap ahead, followed families and small-screen framing (`scripts/test-score.mjs`, `scripts/test-naturalist.mjs`, `scripts/test-jump.mjs`, `scripts/test-viewport.mjs`, `scripts/test-family.mjs`).
 - `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 
 ## Commits

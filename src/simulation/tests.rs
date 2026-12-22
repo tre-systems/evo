@@ -1,4 +1,6 @@
 use super::clades::EvolutionSnapshot;
+use super::deaths::DeathCause;
+use super::kinship::Ancestry;
 use super::*;
 use crate::config::{HabitatMode, SimulationConfig};
 
@@ -1873,4 +1875,129 @@ fn test_night_follows_the_day_and_ignores_solar_dim() {
     assert!(sim.night() > 0.99, "midnight is half a day later");
     sim.step = 1800;
     assert!(sim.night() < 0.01);
+}
+
+/// A busy world whose first creature has been chosen.
+fn following(ticks: u32) -> (Simulation, u32) {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
+    for _ in 0..ticks {
+        sim.update();
+    }
+    let id = sim.organisms[0].id;
+    assert!(sim.select(id));
+    sim.follow_family();
+    (sim, id)
+}
+
+#[test]
+fn test_following_a_family_never_changes_the_world() {
+    let (mut watched, _) = following(200);
+    let mut alone = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 42);
+    for _ in 0..200 {
+        alone.update();
+    }
+    for _ in 0..600 {
+        watched.update();
+        alone.update();
+        if watched.family_report().unwrap().ended {
+            watched.follow_survivor();
+        }
+        watched.ancestry();
+    }
+    assert_eq!(state_digest(&watched), state_digest(&alone));
+}
+
+#[test]
+fn test_a_followed_family_is_exactly_the_descendants() {
+    let (mut sim, head) = following(200);
+    let mut kin = std::collections::BTreeSet::from([head]);
+    let young = sim.organisms().iter().filter(|o| o.parents.contains(&head));
+    kin.extend(young.map(|o| o.id));
+    assert!(kin.len() > 1, "it had young before it was chosen");
+    for _ in 0..900 {
+        sim.update();
+        for o in sim.organisms() {
+            if o.parents.iter().any(|p| kin.contains(p)) {
+                kin.insert(o.id);
+            }
+        }
+        let living = sim.organisms().iter().filter(|o| kin.contains(&o.id));
+        let living = living.count() as u32;
+        let report = sim.family_report().unwrap();
+        assert_eq!(report.living, living);
+        assert_eq!(report.ended, living == 0);
+    }
+}
+
+#[test]
+fn test_the_selection_passes_to_the_family_and_then_ends() {
+    let (mut sim, head) = following(60);
+    let mut others = sim.everyone();
+    others.retain(|&id| id > head);
+    others.sort_unstable();
+    let (child, cousin) = (others[0], others[1]);
+    sim.kin.birth(child, [head, 0]);
+    sim.kin.followed.as_mut().unwrap().birth(cousin, &[head]);
+    sim.step += 90;
+    sim.bury(head, DeathCause::Starved);
+    assert_eq!(sim.inspected_id, Some(child), "its own young first");
+    let report = sim.family_report().unwrap();
+    assert_eq!(report.selected_fate, Some(DeathCause::Starved));
+    assert!(!report.head_alive && report.direct_heir);
+    assert_eq!((report.living, report.born, report.ended), (2, 2, false));
+
+    sim.step += 30;
+    sim.bury(child, DeathCause::Aged);
+    assert_eq!(sim.inspected_id, Some(cousin), "then any relative");
+    assert!(!sim.family_report().unwrap().direct_heir);
+    sim.bury(cousin, DeathCause::Eaten);
+    assert_eq!(sim.inspected_id, None);
+    sim.step += 500;
+    let report = sim.family_report().unwrap();
+    assert!(report.ended);
+    assert_eq!(report.ticks, 120, "the clock stops with the last member");
+    assert_eq!(report.last_fate, Some(DeathCause::Eaten));
+
+    assert!(sim.follow_survivor(), "others are still alive");
+    let next = sim.family_report().unwrap();
+    assert_eq!(Some(next.head), sim.inspected_id);
+    assert_eq!((next.living, next.ended), (1, false));
+}
+
+#[test]
+fn test_ancestry_reaches_the_founder_through_extinct_lineages() {
+    let mut sim =
+        Simulation::new_with_config_seeded(800.0, SimulationConfig::browser_default(), 21);
+    let mut through_extinct = 0;
+    for _ in 0..12 {
+        for _ in 0..300 {
+            sim.update();
+        }
+        let living: std::collections::BTreeSet<u32> =
+            sim.organisms().iter().map(|o| o.clade_id).collect();
+        for id in sim.organisms().iter().map(|o| o.id).collect::<Vec<_>>() {
+            sim.select(id);
+            let Ancestry { creature, line } = sim.ancestry().unwrap();
+            assert_eq!(line[0].clade_id, creature.clade_id);
+            assert!(line[0].generation <= creature.generation);
+            assert_eq!(line.last().unwrap().generation, 0, "a founder");
+            for pair in line.windows(2) {
+                assert!(pair[0].clade_id > pair[1].clade_id);
+                assert!(pair[0].generation > pair[1].generation && pair[0].step >= pair[1].step);
+            }
+            through_extinct += line
+                .iter()
+                .filter(|e| !living.contains(&e.clade_id))
+                .count();
+        }
+    }
+    assert!(through_extinct > 0, "some lines pass through lost lineages");
+
+    let restored = Simulation::from_snapshot_json(&sim.export_snapshot_json().unwrap()).unwrap();
+    for id in sim.organisms().iter().map(|o| o.clade_id) {
+        let steps = |s: &Simulation| -> Vec<u32> {
+            s.clades.line_of(id).iter().map(|e| e.clade_id).collect()
+        };
+        assert_eq!(steps(&restored), steps(&sim));
+    }
 }

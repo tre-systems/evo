@@ -11,6 +11,9 @@ import { FieldNotes } from "./field-notes.js?v=dev";
 import { EvolutionHud } from "./hud.js?v=dev";
 import { describeJump, Jump } from "./jump.js?v=dev";
 import { ThenNow } from "./then-now.js?v=dev";
+import { describeHandover, describeLastDeath, describeLine } from "./family.js?v=dev";
+import { FamilyNotice } from "./family-notice.js?v=dev";
+import { TraceCard } from "./trace-card.js?v=dev";
 import { PHONE_QUERY, Sharpness, viewCentre } from "./viewport.js?v=dev";
 
 const WORLD_SIZE = 800.0;
@@ -72,6 +75,9 @@ const SHOCK_LABELS = ["Solar dimming", "Dropped Gen-0 ancestors", "Mutagen pulse
 const SIDE_BY_SIDE_MIN_WIDTH = 1360;
 const MOBILE_DRAWER_MAX_WIDTH = 740;
 const FOLLOW_ZOOM = 2.45;
+const TOAST_MS = 2200;
+// News of a death takes longer to read than a button's echo.
+const NEWS_TOAST_MS = 5000;
 const NON_UNLOCKING_KEYS = new Set([
   "Escape",
   "Shift",
@@ -157,6 +163,9 @@ class EvoApp {
     this.score = new Score();
     this.lastTuning = 0;
     this.lastNarration = 0;
+    this.lastFamily = 0;
+    this.family = null;
+    this.inspectedId = 0;
     this.lastPeek = 0;
     this.hoverPoint = null;
     this.lastHudUpdate = 0;
@@ -242,7 +251,7 @@ class EvoApp {
         this.pointerOverChrome = false;
         this.restoreFocusIfInside(document.getElementById("inspector-card"));
         this.clearInspection({ restoreFocus: false });
-        this.showToast("Specimen died");
+        this.showToast(this.family?.ended ? describeLastDeath(this.family) : "Specimen died", NEWS_TOAST_MS);
       },
     });
 
@@ -260,6 +269,17 @@ class EvoApp {
       onHistory: () => this.hud.setFossilsOpen(true),
       onClose: () => this.audio?.stopTunes(),
     });
+
+    this.familyNotice = new FamilyNotice({
+      onVisit: () => this.goToChosen(this.simulation?.select_kin()),
+      onFollowSurvivor: () => this.goToChosen(this.simulation?.follow_survivor()),
+      onStop: () => this.stopFollowingFamily(),
+    });
+    this.trace = new TraceCard({
+      onHear: (tunes) => this.hearLine(tunes),
+      onClose: () => this.audio?.stopTunes(),
+    });
+    document.getElementById("inspect-trace-btn")?.addEventListener("click", () => this.traceBack());
 
     const initial = this.resolveInitialWorld();
     this.habitatKey = initial.habitatKey;
@@ -763,7 +783,7 @@ class EvoApp {
 
       const inOpenDrawer = Boolean(
         e.target instanceof Element &&
-          e.target.closest("#controls, #fossil-drawer, #inspector-card, #shortcuts-popover, #then-now")
+          e.target.closest("#controls, #fossil-drawer, #inspector-card, #shortcuts-popover, #then-now, #trace")
       );
 
       if (e.key === "h" || e.key === "H" || e.key === "l" || e.key === "L") {
@@ -808,7 +828,7 @@ class EvoApp {
       } else if (e.key === "Escape") {
         const popover = document.getElementById("shortcuts-popover");
         if (popover && popover.matches(":popover-open")) return;
-        if (this.thenNow.isOpen) this.thenNow.close();
+        if (this.isCardOpen()) this.closeCards();
         else if (isPanelOpen()) setPanelOpen(false, { restoreFocus: true });
         else if (this.hud.isFossilsOpen()) this.hud.setFossilsOpen(false);
         else this.clearInspection();
@@ -895,8 +915,8 @@ class EvoApp {
         downY = e.clientY;
         moved = false;
         multiTouch = false;
-        dismissedPanel = isPanelOpen() || this.thenNow.isOpen;
-        this.thenNow.close();
+        dismissedPanel = isPanelOpen() || this.isCardOpen();
+        this.closeCards();
         wokeFromIdle = e.pointerType === "touch" && this.touchWokeFromIdle;
         this.touchWokeFromIdle = false;
         if (dismissedPanel) setPanelOpen(false, { restoreFocus: false });
@@ -983,9 +1003,8 @@ class EvoApp {
       if (this.simulation.inspect_at(worldX, worldY, pickRadius)) {
         cancelPendingFeed();
         suppressDblClickUntil = Date.now() + 450;
-        this.clearInspectionSeq++;
-        this.clearingInspection = false;
-        this.renderer?.set_focus_active?.(true);
+        this.simulation.follow_family();
+        this.focusSelection();
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
         if (this.hasRoomForOnePanel()) setPanelOpen(false, { restoreFocus: false });
         this.refreshHud(true);
@@ -1031,6 +1050,7 @@ class EvoApp {
   // -------------------------------------------------------------------------
   startJump() {
     if (!this.simulation || this.jump) return;
+    this.trace.close();
     if (this.paused) this.togglePause();
     this.setPanelOpen?.(false);
     this.hud.setFossilsOpen(false);
@@ -1076,10 +1096,81 @@ class EvoApp {
     if (spans) this.thenNow.followTunes(spans);
   }
 
-  /** Abandon a leap, or its card, because the world is being replaced. */
+  /** Abandon a leap, or any card, because the world is being replaced. */
   cancelJump() {
     this.jump = null;
     this.thenNow.cancel();
+    this.trace.close();
+  }
+
+  isCardOpen() {
+    return this.thenNow.isOpen || this.trace.isOpen;
+  }
+
+  closeCards() {
+    this.thenNow.close();
+    this.trace.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // The followed family
+  // -------------------------------------------------------------------------
+  /** Dim the tank around a creature the viewer has just chosen. */
+  focusSelection() {
+    this.clearInspectionSeq++;
+    this.clearingInspection = false;
+    this.inspectedId = 0;
+    this.renderer?.set_focus_active?.(true);
+  }
+
+  /** Go to a creature that was chosen from the family notice, wherever it is in the tank. */
+  goToChosen(found) {
+    if (!found) return;
+    this.closeCards();
+    this.hideToast();
+    this.focusSelection();
+    this.followForNow();
+    this.refreshHud(true);
+    this.revealUi();
+  }
+
+  stopFollowingFamily() {
+    this.simulation?.stop_following();
+    this.refreshFamily();
+  }
+
+  refreshFamily() {
+    if (!this.simulation || this.jump) return;
+    this.family = JSON.parse(this.simulation.family_json());
+    this.familyNotice.show(this.family);
+  }
+
+  /** When the selected creature dies, a relative takes its place: say so. */
+  noticeHandover(inspected) {
+    const id = inspected?.alive ? inspected.id : 0;
+    if (id && this.inspectedId && id !== this.inspectedId && this.family) {
+      this.showToast(describeHandover(this.family), NEWS_TOAST_MS);
+    }
+    this.inspectedId = id;
+  }
+
+  /** Lay out the selected creature's line, back to its founder. */
+  traceBack() {
+    const ancestry = this.simulation && JSON.parse(this.simulation.ancestry_json());
+    if (!ancestry) return;
+    const words = describeLine(ancestry);
+    this.lineTunes = this.score.tunesAlong(words.lineages);
+    this.hideToast();
+    this.trace.open(words);
+    if (this.soundOn) this.trace.hearAll();
+  }
+
+  /** Play some of the traced line's tunes, given by their place in it. */
+  async hearLine(tunes) {
+    if (!this.soundOn) await this.toggleSound();
+    if (!this.soundOn || !this.trace.isOpen) return;
+    const spans = this.audio.playTunes(tunes.map((i) => this.lineTunes[i]));
+    if (spans) this.trace.followTunes(tunes, spans);
   }
 
   dropAncestors() {
@@ -1816,6 +1907,8 @@ class EvoApp {
         if (raw) inspected = JSON.parse(raw);
       } catch {}
     }
+    this.refreshFamily();
+    this.noticeHandover(inspected);
     this.hud.update({
       payload,
       highlightedClade: this.highlightedClade(),
@@ -1851,7 +1944,11 @@ class EvoApp {
       this.score.learn(this.simulation.get_chorus());
     }
     this.simulation.fade_voices(dt);
-    if (now - this.lastNarration >= 1000 && !this.paused && !this.jump && !this.thenNow.isOpen) {
+    if (now - this.lastFamily >= 500) {
+      this.lastFamily = now;
+      this.refreshFamily();
+    }
+    if (now - this.lastNarration >= 1000 && !this.paused && !this.jump && !this.isCardOpen()) {
       this.lastNarration = now;
       let payload = null;
       try {
@@ -1944,7 +2041,11 @@ class EvoApp {
     };
   }
 
-  showToast(text) {
+  hideToast() {
+    document.getElementById("status-toast")?.classList.remove("is-visible");
+  }
+
+  showToast(text, ms = TOAST_MS) {
     const el = document.getElementById("status-toast");
     if (!el || el.hidden) return;
     el.textContent = text;
@@ -1952,7 +2053,7 @@ class EvoApp {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       el.classList.remove("is-visible");
-    }, 2200);
+    }, ms);
   }
 
   async shareSeed() {
@@ -2019,6 +2120,7 @@ class EvoApp {
   showUnsupportedNotice({ title, body, hint, detail }) {
     this.jump = null;
     this.thenNow?.cancel();
+    this.trace?.close();
     if (this.renderLoopId !== null) {
       cancelAnimationFrame(this.renderLoopId);
       this.renderLoopId = null;

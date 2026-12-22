@@ -304,6 +304,12 @@ export class Score {
     return [role, ...UNDERSTUDIES[role]].find((i) => !taken.has(i)) ?? role;
   }
 
+  /** The tunes along one line of descent, given newest first, each varied from the one after it. */
+  tunesAlong(line) {
+    [...line].reverse().forEach((id, i, oldestFirst) => this.motifFor(id, oldestFirst[i - 1] ?? 0));
+    return this.tunesOf(line);
+  }
+
   /** The tunes of lineages already met. A founder composes its own if it was never heard. */
   tunesOf(clades) {
     return clades.map((id) => this.motifFor(id, 0));

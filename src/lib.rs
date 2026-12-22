@@ -327,6 +327,35 @@ impl WebSimulation {
         self.simulation.watch_families();
     }
 
+    /// Follow the selected creature's family, unless it is already one of the family followed.
+    pub fn follow_family(&mut self) {
+        self.simulation.follow_family();
+    }
+
+    pub fn stop_following(&mut self) {
+        self.simulation.stop_following();
+    }
+
+    /// `FamilyReport` as JSON, or `"null"` when no family is followed.
+    pub fn family_json(&mut self) -> String {
+        serde_json::to_string(&self.simulation.family_report()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// Select the youngest living member of the followed family.
+    pub fn select_kin(&mut self) -> bool {
+        self.simulation.select_kin()
+    }
+
+    /// Select a creature whose family outlived the followed one, and follow it instead.
+    pub fn follow_survivor(&mut self) -> bool {
+        self.simulation.follow_survivor()
+    }
+
+    /// `Ancestry` of the selected creature as JSON, or `"null"` when nothing is selected.
+    pub fn ancestry_json(&self) -> String {
+        serde_json::to_string(&self.simulation.ancestry()).unwrap_or_else(|_| "null".into())
+    }
+
     /// `JumpSummary` as JSON, or `"null"` when nothing is alive.
     pub fn jump_summary_json(&mut self) -> String {
         serde_json::to_string(&self.simulation.jump_summary()).unwrap_or_else(|_| "null".into())

@@ -559,6 +559,53 @@ async function checkSelection(browser) {
   console.log("Selection check passed (inspect, switch lineage, random world link).");
 }
 
+/** Choose a creature, trace its line, let its family end, then follow one that outlived it. */
+async function checkFamily(browser, viewport) {
+  const phone = viewport.width < 700;
+  const context = await browser.newContext({ viewport, hasTouch: phone, isMobile: phone });
+  const page = await context.newPage();
+  const { pageErrors } = attachListeners(page, origin);
+  const spot = await openPausedTank(page);
+  if (spot) {
+    if (phone) await page.touchscreen.tap(spot.x, spot.y);
+    else await page.mouse.click(spot.x, spot.y);
+    assert.match(await page.locator("#inspect-family").textContent(), /^Family: [1-9]\d* alive, \d+ born$/);
+
+    await page.locator("#inspect-trace-btn").click();
+    await page.locator("#trace").waitFor({ state: "visible" });
+    assert.match(await page.locator(".trace-step").last().textContent(), /Generation 0.*founder/i);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#trace").isVisible(), false, "Escape must close the trace");
+    assert.equal(await inspectorOpen(page), true, "closing the trace must return to the creature");
+    await page.locator("#inspect-close-btn").click();
+    await page.locator("#family-visit").click();
+    assert.equal(await inspectorOpen(page), true, "the family line must lead back to a member");
+
+    await endFamily(page);
+    assert.match(await page.locator("#family-title").textContent(), /^Your family lasted \d/);
+    assert.match(await page.locator("#family-others").textContent(), /^Of the \d+ creatures alive when you chose it, \d+/);
+    await page.locator("#family-next").click();
+    assert.equal(await inspectorOpen(page), true, "following a survivor must open it");
+    assert.equal(await page.locator("#family-ended").isVisible(), false, "a new family replaces the old notice");
+    assert.deepEqual(pageErrors, [], `family page errors: ${pageErrors.join("; ")}`);
+    console.log(`Family check passed at ${viewport.width}px (follow, trace, ending, survivor).`);
+  }
+  await context.close();
+}
+
+/** Bottlenecks end most families at once. A lucky one is left to run its course. */
+async function endFamily(page) {
+  const ended = page.locator("#family-ended:not([hidden])");
+  for (let i = 0; i < 6 && !(await ended.count()); i++) {
+    await page.locator("#cull").evaluate((el) => el.click());
+  }
+  if (!(await ended.count())) {
+    await page.locator('#warp-toolbar button[data-warp="4"]').evaluate((el) => el.click());
+    await page.keyboard.press("Space");
+  }
+  await ended.waitFor({ state: "visible", timeout: 60_000 });
+}
+
 async function checkWakingTap(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
@@ -667,6 +714,8 @@ try {
   await checkPrimaryBoot(browser);
   await checkMobileDock(browser);
   await checkSelection(browser);
+  await checkFamily(browser, { width: 1440, height: 900 });
+  await checkFamily(browser, { width: 390, height: 844 });
   await checkWakingTap(browser);
   await checkJump(browser, { width: 1440, height: 900 });
   await checkJump(browser, { width: 390, height: 844 });

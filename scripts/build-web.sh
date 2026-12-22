@@ -74,10 +74,17 @@ patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g"
 patch_file "s|from \"\./jump\.js?v=[^\"]*\"|from \"./jump.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./then-now\.js?v=[^\"]*\"|from \"./then-now.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/then-now.js
+patch_file "s|from \"\./family\.js?v=[^\"]*\"|from \"./family.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./family\.js?v=[^\"]*\"|from \"./family.js?v=$CACHE_VERSION\"|g" web/js/family-notice.js
+patch_file "s|from \"\./family-notice\.js?v=[^\"]*\"|from \"./family-notice.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./trace-card\.js?v=[^\"]*\"|from \"./trace-card.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./jump\.js?v=[^\"]*\"|from \"./jump.js?v=$CACHE_VERSION\"|g" web/js/family.js
+patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/trace-card.js
 patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|href=\"css/style\.css?v=[^\"]*\"|href=\"css/style.css?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|href=\"css/family\.css?v=[^\"]*\"|href=\"css/family.css?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|href=\"css/phone\.css?v=[^\"]*\"|href=\"css/phone.css?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|from \"\./viewport\.js?v=[^\"]*\"|from \"./viewport.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./days\.js?v=[^\"]*\"|from \"./days.js?v=$CACHE_VERSION\"|g" web/js/naturalist.js

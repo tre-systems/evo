@@ -2,6 +2,11 @@
 
 @media (max-width: 680px), (max-height: 480px) {
   /* Nothing on a phone is set smaller than 12px. */
+  .status-toast {
+    width: max-content;
+    border-radius: 18px;
+    font-size: 13px;
+  }
   .dock-status,
   .dock-pill {
     font-size: 13px;

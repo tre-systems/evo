@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::deaths::DeathTally;
 use super::history::History;
+use super::pedigree::Pedigree;
 
 const MAX_FOSSILS: usize = 6;
 const ESTABLISHED_POP: u32 = 6;
@@ -190,6 +191,7 @@ pub struct CladeRegistry {
     current_dominant: Option<FossilEntry>,
     ancestor_alive: u32,
     extinction_count: u32,
+    pedigree: Pedigree,
 }
 
 impl Default for CladeRegistry {
@@ -212,6 +214,7 @@ impl CladeRegistry {
             current_dominant: None,
             ancestor_alive: 0,
             extinction_count: 0,
+            pedigree: Pedigree::default(),
         }
     }
 
@@ -232,6 +235,8 @@ impl CladeRegistry {
         self.next_id += 1;
         let founder_hue = founder_genome.hue.rem_euclid(1.0);
         let founder_body = founder_genome.body.express();
+        let first = build_fossil_entry(&founder_genome, &founder_body, id, founder_gen, born_step);
+        self.pedigree.branch(parent_clade, first);
         self.clades.insert(
             id,
             CladeInfo {
@@ -435,6 +440,7 @@ impl CladeRegistry {
         let pinned = &self.pinned_founders;
         self.clades
             .retain(|cid, _| counts.contains_key(cid) || pinned.contains(cid));
+        self.pedigree.prune(self.clades.keys().copied());
         let surviving: BTreeSet<u32> = self.clades.keys().copied().collect();
         for info in self.clades.values_mut() {
             let mut p = info.parent_clade;
@@ -615,6 +621,11 @@ impl CladeRegistry {
         Some(info)
     }
 
+    /// The first member of a lineage, of its parent lineage, and so on back to the founder.
+    pub(crate) fn line_of(&self, clade_id: u32) -> Vec<FossilEntry> {
+        self.pedigree.line(clade_id).into_iter().cloned().collect()
+    }
+
     pub fn live_count(&self, clade_id: u32) -> u32 {
         self.live_counts.get(&clade_id).copied().unwrap_or(0)
     }
@@ -723,6 +734,7 @@ impl CladeRegistry {
             current_dominant: self.current_dominant.clone(),
             ancestor_alive: self.ancestor_alive,
             extinction_count: self.extinction_count,
+            pedigree: self.pedigree.export(),
         }
     }
 
@@ -746,6 +758,20 @@ impl CladeRegistry {
                 },
             );
         }
+        let mut pedigree = Pedigree::restore(snap.pedigree);
+        if pedigree.is_empty() {
+            // Older snapshots hold only the lineages that were alive.
+            for c in clades.values() {
+                let first = build_fossil_entry(
+                    &c.founder_genome,
+                    &c.founder_body,
+                    c.id,
+                    c.founder_gen,
+                    c.born_step,
+                );
+                pedigree.branch(c.parent_clade, first);
+            }
+        }
         Self {
             next_id: snap.next_id.max(1),
             clades,
@@ -758,6 +784,7 @@ impl CladeRegistry {
             current_dominant: snap.current_dominant,
             ancestor_alive: snap.ancestor_alive,
             extinction_count: snap.extinction_count,
+            pedigree,
         }
     }
 }
@@ -788,6 +815,8 @@ pub(crate) struct CladeRegistrySnap {
     pub current_dominant: Option<FossilEntry>,
     pub ancestor_alive: u32,
     pub extinction_count: u32,
+    #[serde(default)]
+    pub pedigree: Vec<(u32, FossilEntry)>,
 }
 
 /// The clade member closest to its clade's mean body, using cached bodies.
@@ -909,7 +938,7 @@ pub fn classify_role(
     "Forager"
 }
 
-fn build_fossil_entry(
+pub(super) fn build_fossil_entry(
     genome: &Genome,
     body: &ExpressedBody,
     clade_id: u32,

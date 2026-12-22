@@ -3,6 +3,7 @@
 
 use crate::config::HabitatMode;
 use crate::genes::Genome;
+use crate::simulation::deaths::DeathCause;
 use crate::simulation::organism::{Organism, PendingChild};
 use crate::simulation::rng::{mix_seed, FastRng, BLOOM_SALT, CULL_SALT, OFFSPRING_SALT};
 use crate::simulation::{next_non_zero_id, Simulation, ANCESTOR_SALT};
@@ -226,7 +227,7 @@ impl Simulation {
             self.recent_event_pan = (fx / half).clamp(-1.0, 1.0);
             self.has_recent_event = true;
             child.parents = [parent_id, 0];
-            self.family_watch.birth(child_id, &child.parents);
+            self.kin.birth(child_id, child.parents);
             self.newborns_buf.push(child);
         }
 
@@ -251,8 +252,9 @@ impl Simulation {
         while i < self.organisms.len() {
             if self.organisms[i].energy <= 0.0 {
                 let dead = self.organisms.swap_remove(i);
-                self.deaths.count(&dead);
-                let eaten = dead.was_eaten();
+                let cause = DeathCause::of(&dead);
+                self.deaths.count(&dead, cause);
+                let eaten = cause == DeathCause::Eaten;
                 self.dissolve_organism_into_debris(&dead, tick_rng, 44..82, 0.32..0.92, !eaten);
                 // Drawn for every death, so how one looks never changes what happens next.
                 let burst_angle = tick_rng.random_range(0.0..TAU);
@@ -283,9 +285,7 @@ impl Simulation {
                     (dead.body.repro_cost * 0.52 + dead.energy.max(0.0) * 0.52).clamp(12.0, 120.0);
                 self.habitat
                     .spawn_carrion(dead.x, dead.y, biomass, tick_rng);
-                if self.inspected_id == Some(dead.id) {
-                    self.inspected_id = None;
-                }
+                self.bury(dead.id, cause);
             } else {
                 i += 1;
             }
@@ -564,9 +564,7 @@ impl Simulation {
                 let biomass = (dead.body.repro_cost * 0.52).clamp(12.0, 96.0);
                 self.habitat
                     .spawn_carrion(dead.x, dead.y, biomass, &mut rng);
-                if self.inspected_id == Some(dead.id) {
-                    self.inspected_id = None;
-                }
+                self.bury(dead.id, DeathCause::Culled);
             } else {
                 i += 1;
             }

@@ -19,7 +19,7 @@ const HUE_NAMES = [
 const ROLE_PLURALS = ["grazers", "sunlight feeders", "swimmers", "sighted foragers", "hunters", "armored grazers"];
 
 const tipsFor = (touch) => [
-  `${touch ? "Tap" : "Click"} any creature to see its body, its brain and what it senses.`,
+  `${touch ? "Tap" : "Click"} any creature to see its body and brain, and to follow its family.`,
   "Each color is a family line. Related creatures share a hue.",
   "The bright spot in each body is its nucleus. It glows with brain activity.",
   `${touch ? "Tap +25 Gen" : "Press G"} to leap ahead 25 generations.`,

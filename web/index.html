@@ -39,6 +39,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
     />
     <link rel="stylesheet" href="css/style.css?v=44ce2d7-1797873364" />
+    <link rel="stylesheet" href="css/family.css?v=44ce2d7-1797873364" />
     <link rel="stylesheet" href="css/phone.css?v=44ce2d7-1797873364" />
   </head>
   <body class="ui-idle">
@@ -92,6 +93,25 @@
               <span class="field-swatch" aria-hidden="true"></span><span id="field-note-text"></span>
             </button>
           </div>
+          <div id="family" class="family" role="group" aria-label="The family you are following" hidden>
+            <div id="family-going" class="family-going">
+              <button id="family-visit" type="button" class="family-visit" title="Go to its youngest living member">
+                <span class="family-dot" aria-hidden="true"></span><span id="family-count"></span>
+              </button>
+              <button id="family-stop" type="button" class="family-stop" aria-label="Stop following this family">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+              </button>
+            </div>
+            <div id="family-ended" class="family-ended" hidden>
+              <h2 id="family-title" class="family-title"></h2>
+              <p id="family-story" class="family-story"></p>
+              <p id="family-others"></p>
+              <div class="family-actions">
+                <button id="family-next" type="button" class="family-btn is-primary">Follow a surviving family</button>
+                <button id="family-dismiss" type="button" class="family-btn">Dismiss</button>
+              </div>
+            </div>
+          </div>
           <button id="jump-offer" type="button" class="field-offer" hidden>Leap ahead 25 generations</button>
           <div id="field-band" class="field-band" role="group" aria-label="Lineages now playing" hidden></div>
         </section>
@@ -124,6 +144,17 @@
             <button id="then-now-close" type="button" class="then-now-btn is-primary">Keep watching</button>
             <button id="then-now-hear" type="button" class="then-now-btn">Hear both tunes</button>
             <button id="then-now-history" type="button" class="then-now-btn">Show the history</button>
+          </div>
+        </section>
+
+        <!-- A creature's line, from itself back to its founder -->
+        <section id="trace" class="then-now trace" role="dialog" aria-labelledby="trace-title" aria-describedby="trace-lead" hidden>
+          <h2 id="trace-title"></h2>
+          <p id="trace-lead" class="then-now-lead"></p>
+          <ol id="trace-line" class="trace-line" aria-label="Its line, newest first. Choose one to hear its tune."></ol>
+          <div class="then-now-actions">
+            <button id="trace-close" type="button" class="then-now-btn is-primary">Keep watching</button>
+            <button id="trace-hear" type="button" class="then-now-btn">Hear the tune change</button>
           </div>
         </section>
         <div id="creature-label" class="creature-label" aria-hidden="true" hidden>
@@ -212,6 +243,12 @@
               <span id="inspect-role" class="inspect-role">Protocell</span>
               <span id="inspect-meta" class="inspect-meta">3 cells · 1 living</span>
               <button id="inspect-parent-btn" class="parent-link" type="button" hidden></button>
+            </div>
+            <div class="inspect-family-row">
+              <button id="inspect-trace-btn" class="pill-btn" type="button" title="See and hear its line, back to its founder">
+                Trace back
+              </button>
+              <span id="inspect-family" class="inspect-meta"></span>
             </div>
             <div id="inspect-ecology-badges" class="inspect-ecology-badges" hidden aria-label="Live ecological states"></div>
           </div>

@@ -225,3 +225,14 @@ test("the tune before a leap is the founder's own, even if nobody heard it", () 
   assert.deepEqual(founder, createMotif(4));
   assert.deepEqual(today, mutateMotif(createMotif(4), 9));
 });
+
+test("tunes along a line of descent change a little at each step", () => {
+  const line = [9, 7, 4, 1];
+  const tunes = new Score().tunesAlong(line);
+  assert.equal(tunes.length, 4);
+  assert.deepEqual(tunes[3], createMotif(1), "the founder's tune is its own");
+  for (let i = 0; i < 3; i++) assert.deepEqual(tunes[i], mutateMotif(tunes[i + 1], line[i]));
+  const score = new Score();
+  const heard = score.motifFor(4, 0);
+  assert.equal(score.tunesAlong(line)[2], heard, "a tune already heard stays the same");
+});

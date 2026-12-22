@@ -10,7 +10,7 @@ use crate::config::{SimulationConfig, MAX_POPULATION_LIMIT};
 use crate::genes::Genome;
 use crate::habitat::Habitat;
 use crate::simulation::clades::{CladeRegistry, CladeRegistrySnap};
-use crate::simulation::family_watch::FamilyWatch;
+use crate::simulation::kinship::Kin;
 use crate::simulation::organism::{DebrisCell, Effect, GrappleState, Organism, PendingChild};
 use crate::simulation::{Simulation, DEBRIS_CAP, EFFECT_CAP};
 use serde::{Deserialize, Serialize};
@@ -412,6 +412,11 @@ impl Simulation {
             organisms.push(restore_organism(os)?);
         }
 
+        let mut kin = Kin::default();
+        for o in &organisms {
+            kin.births.record(o.id, o.parents);
+        }
+
         let mut clades = CladeRegistry::from_state(snap.clades);
         clades.recount_live(
             organisms
@@ -459,7 +464,7 @@ impl Simulation {
             recent_spores: 0,
             rescued_spores: 0,
             deaths: Default::default(),
-            family_watch: FamilyWatch::default(),
+            kin,
             recent_event_pan: 0.0,
             has_recent_event: false,
             proxies_buf: Vec::with_capacity(cap),

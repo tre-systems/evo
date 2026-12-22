@@ -40,10 +40,13 @@ src/
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
 │   ├── history.rs         # Evolution history from tick 0 to now, thinned as it grows
 │   ├── deaths.rs          # Deaths counted by cause (narration only)
-│   ├── family_watch.rs    # Whose families outlast a leap ahead (narration only)
+│   ├── family_watch.rs    # Births, and whose families last (narration only)
+│   ├── followed_family.rs # The family the viewer follows (narration only)
+│   ├── kinship.rs         # Choosing a family, succession, tracing a creature back
+│   ├── pedigree.rs        # Each living lineage's line back to its founder (narration only)
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
 │   ├── snapshot.rs        # Versioned lossless JSON snapshot export/restore (v2 + v1 backcompat, 8 MB cap)
-│   └── tests.rs           # 39 active tests + 2 #[ignore] soak tests
+│   └── tests.rs           # 43 active tests + 2 #[ignore] soak tests
 ├── web/
 │   ├── mod.rs             # wasm32-only module exports
 │   ├── webgpu.rs          # WebGpuRenderer: scene pipelines, body membranes, static rock cache, growable buffers
@@ -62,9 +65,13 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/field-notes.js      # Opening line, notes, band chips, hover label
 ├── js/jump.js             # The leap ahead: pacing, limits and wording (pure)
 ├── js/then-now.js         # Generation count and the Then / Now card
+├── js/family.js          # What became of a family, and the steps of a line (pure)
+├── js/family-notice.js   # The followed family's standing line and its ending
+├── js/trace-card.js      # A creature's line laid out, step by step
 ├── js/viewport.js         # Small-screen framing and drawing resolution (pure)
+├── css/family.css        # Family notice and trace card
 └── css/phone.css          # Phone layouts, upright and on their side
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, render/check-diagrams.mjs
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, test-family.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -77,7 +84,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically. A seed replays exactly within one build, but native and WebAssembly builds round some math functions differently and drift apart, so habitat showcase seeds are chosen by running the WebAssembly build.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js` and `then-now.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js`, `family.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js`, `then-now.js`, `family-notice.js` and `trace-card.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -134,6 +141,15 @@ The engine starts muted, and `AudioEngine` is created on the first unmute. The a
 - **Instruments (`instruments.js`):** Tape flute, tape choir, sequencer, vibraphone, tape cello, and resonator for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
 - **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues.
 - **Space and loudness:** `7.5 s` dark synthesized hall, dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
+
+## Following a Family
+
+`kinship.rs` holds everything about descent, and no simulation rule reads any of it, so following a family never changes a run (`test_following_a_family_never_changes_the_world`).
+
+- **Membership:** A followed family is the chosen creature and its descendants through either parent, including young it already had. `Births` keeps the parents of everyone born since the oldest living creature, which is as far back as the living can reach.
+- **Succession:** When the selected creature dies, `bury` selects its youngest living descendant, or else the family's youngest member. The youngest has the longest ahead of it, so the view moves seldom.
+- **The ending:** `family_json()` counts how many creatures alive at the choice are still alive or have living descendants. With the live settings, half of families end within `13–23 s` and about a third of creatures leave no young, while more than half of the others typically still have a line at that point. The notice therefore states the count and draws no conclusion.
+- **Tracing back:** `Pedigree` keeps the first member of every lineage that is alive or led to one that is, so a line passes through extinct lineages. A mating follows the parent whose lineage the young joins, so each lineage has one line. Snapshots store it; an older snapshot is rebuilt from the lineages it holds. `Score.tunesAlong` gives each step its parent's tune with the changes that lineage made.
 
 ## Small Screens
 

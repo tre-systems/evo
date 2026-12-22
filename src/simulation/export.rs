@@ -9,6 +9,9 @@ use crate::simulation::organism::{
 };
 use crate::simulation::Simulation;
 
+/// Highlight code for the followed family, between a lineage (`0.5`) and the selection (`1.0`).
+const FAMILY_HIGHLIGHT: f32 = 0.6;
+
 pub const FLOATS_PER_CELL: usize = 28;
 pub const FLOATS_PER_BOND: usize = 12;
 pub const FLOATS_PER_ROCK: usize = 4;
@@ -210,6 +213,8 @@ impl Simulation {
     fn org_highlight(&self, id: u32, clade_id: u32) -> f32 {
         if self.inspected_id == Some(id) {
             1.0
+        } else if self.kin.followed.as_ref().is_some_and(|f| f.has(id)) {
+            FAMILY_HIGHLIGHT
         } else if let Some(cid) = self.highlighted_clade {
             if clade_id == cid {
                 0.5

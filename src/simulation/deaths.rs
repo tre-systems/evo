@@ -21,17 +21,44 @@ pub struct DeathTally {
     pub sick: u32,
 }
 
-impl DeathTally {
-    pub(crate) fn count(&mut self, dead: &Organism) {
+/// Why a creature died.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeathCause {
+    Eaten,
+    Aged,
+    Sick,
+    Starved,
+    /// Swept away when the viewer pressed Bottleneck.
+    Culled,
+}
+
+impl DeathCause {
+    /// Why a creature that has run out of energy did so.
+    pub(crate) fn of(dead: &Organism) -> Self {
         if dead.was_eaten() {
-            self.eaten += 1;
+            Self::Eaten
         } else if dead.age > dead.max_age {
-            self.aged += 1;
+            Self::Aged
         } else if dead.infection > FATAL_INFECTION {
-            self.sick += 1;
+            Self::Sick
         } else {
-            self.starved += 1;
-            self.starved_producers += u32::from(dead.is_producer());
+            Self::Starved
+        }
+    }
+}
+
+impl DeathTally {
+    pub(crate) fn count(&mut self, dead: &Organism, cause: DeathCause) {
+        match cause {
+            DeathCause::Eaten => self.eaten += 1,
+            DeathCause::Aged => self.aged += 1,
+            DeathCause::Sick => self.sick += 1,
+            DeathCause::Starved => {
+                self.starved += 1;
+                self.starved_producers += u32::from(dead.is_producer());
+            }
+            DeathCause::Culled => {}
         }
     }
 }
