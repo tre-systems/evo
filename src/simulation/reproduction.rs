@@ -251,16 +251,22 @@ impl Simulation {
         while i < self.organisms.len() {
             if self.organisms[i].energy <= 0.0 {
                 let dead = self.organisms.swap_remove(i);
-                self.dissolve_organism_into_debris(&dead, tick_rng, 44, 82, 0.32, 0.92);
-                self.add_effect(
-                    dead.x,
-                    dead.y,
-                    dead.body.bounding_radius * 2.1,
-                    tick_rng.random_range(0.0..TAU),
-                    28,
-                    7.0,
-                    dead.genome.hue,
-                );
+                self.deaths.count(&dead);
+                let eaten = dead.was_eaten();
+                self.dissolve_organism_into_debris(&dead, tick_rng, 44..82, 0.32..0.92, !eaten);
+                // Drawn for every death, so how one looks never changes what happens next.
+                let burst_angle = tick_rng.random_range(0.0..TAU);
+                if eaten {
+                    self.add_effect(
+                        dead.x,
+                        dead.y,
+                        dead.body.bounding_radius * 2.1,
+                        burst_angle,
+                        28,
+                        7.0,
+                        dead.genome.hue,
+                    );
+                }
                 if dead.infection > 0.18 {
                     self.add_effect(
                         dead.x,
@@ -545,7 +551,7 @@ impl Simulation {
         while i < self.organisms.len() && self.organisms.len() > floor {
             if rng.random::<f32>() > keep_prob {
                 let dead = self.organisms.swap_remove(i);
-                self.dissolve_organism_into_debris(&dead, &mut rng, 50, 92, 0.28, 0.88);
+                self.dissolve_organism_into_debris(&dead, &mut rng, 50..92, 0.28..0.88, false);
                 self.add_effect(
                     dead.x,
                     dead.y,

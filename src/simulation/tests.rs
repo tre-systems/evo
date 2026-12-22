@@ -1782,3 +1782,95 @@ fn test_body_instances_tile_the_organism_cells() {
         assert!(cell[19] > 1.0);
     }
 }
+
+/// Four creatures that all run out of energy at once: bitten to death, old, sick, and merely hungry.
+fn four_deaths() -> Simulation {
+    let cfg = SimulationConfig {
+        initial_organisms: 24,
+        ..SimulationConfig::default()
+    };
+    let mut sim = Simulation::new_with_config_seeded(800.0, cfg, 42);
+    sim.organisms.truncate(8);
+    for o in &mut sim.organisms[..4] {
+        o.energy = 0.0;
+        o.infection = 0.0;
+        o.photo_energy_gained = 5.0;
+        o.forage_energy_gained = 1.0;
+    }
+    sim.organisms[0].cell_hp.fill(0.0);
+    sim.organisms[1].age = sim.organisms[1].max_age + 1;
+    sim.organisms[2].infection = 0.9;
+    let mut rng = FastRng::seed_from_u64(7);
+    sim.reap_dead(&mut rng);
+    sim
+}
+
+#[test]
+fn test_deaths_are_counted_by_cause() {
+    let sim = four_deaths();
+    let deaths = sim.evolution_payload().deaths;
+    assert_eq!(
+        (deaths.eaten, deaths.aged, deaths.sick, deaths.starved),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(deaths.starved_producers, 1, "it lived on sunlight");
+}
+
+#[test]
+fn test_only_the_killed_burst_and_the_rest_sink() {
+    let mut sim = four_deaths();
+    // The bite itself scatters a victim's cells, so whatever is left here belongs to the others.
+    assert!(!sim.debris.is_empty() && sim.debris.iter().all(|d| d.sinks));
+    let bursts = sim.effects.iter().filter(|e| e.kind == 7.0).count();
+    assert_eq!(bursts, 1, "only the bitten creature bursts");
+
+    let depth = |sim: &Simulation| {
+        let ys: Vec<f32> = sim.debris.iter().filter(|d| d.sinks).map(|d| d.y).collect();
+        (ys.len(), ys.iter().sum::<f32>() / ys.len() as f32)
+    };
+    let before = depth(&sim);
+    for _ in 0..40 {
+        sim.update_debris(0.0, 400.0);
+    }
+    let after = depth(&sim);
+    assert_eq!(before.0, after.0, "remains outlast the fall");
+    assert!(after.1 > before.1 + 3.0, "{before:?} -> {after:?}");
+    assert!(sim.debris.iter().all(|d| d.render_code(0.5) == 2.5));
+}
+
+#[test]
+fn test_a_new_lineage_takes_a_clear_colour() {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 3);
+    let genome = |hue: f32, sim: &Simulation| {
+        let mut g = sim.organisms[0].genome.clone();
+        g.hue = hue;
+        g
+    };
+    sim.clades = clades::CladeRegistry::default();
+    let ids: Vec<u32> = [0.10, 0.20, 0.60]
+        .map(|hue| {
+            let g = genome(hue, &sim);
+            sim.clades.register_founder(g, 0, 0, 0)
+        })
+        .to_vec();
+    let alive = ids.iter().flat_map(|&id| [(id, false); 5]);
+    sim.clades.recount_live(alive);
+    let chosen = sim.clades.clearest_hue(0.12);
+    for taken in [0.10, 0.20, 0.60] {
+        assert!(
+            Genome::circular_hue_distance(chosen, taken) > 0.35,
+            "{chosen} is too close to {taken}"
+        );
+    }
+}
+
+#[test]
+fn test_night_follows_the_day_and_ignores_solar_dim() {
+    let mut sim = Simulation::new_with_config_seeded(800.0, SimulationConfig::default(), 3);
+    assert!(sim.night() < 0.01, "a world opens at noon");
+    sim.trigger_shock(0);
+    sim.step = 900;
+    assert!(sim.night() > 0.99, "midnight is half a day later");
+    sim.step = 1800;
+    assert!(sim.night() < 0.01);
+}

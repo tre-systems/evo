@@ -78,6 +78,9 @@ patch_file "s|src=\"js/app\.js?v=[^\"]*\"|src=\"js/app.js?v=$CACHE_VERSION\"|g" 
 patch_file "s|src=\"js/sentry-config\.js?v=[^\"]*\"|src=\"js/sentry-config.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|src=\"js/sentry\.js?v=[^\"]*\"|src=\"js/sentry.js?v=$CACHE_VERSION\"|g" web/index.html
 patch_file "s|href=\"css/style\.css?v=[^\"]*\"|href=\"css/style.css?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|href=\"css/phone\.css?v=[^\"]*\"|href=\"css/phone.css?v=$CACHE_VERSION\"|g" web/index.html
+patch_file "s|from \"\./viewport\.js?v=[^\"]*\"|from \"./viewport.js?v=$CACHE_VERSION\"|g" web/js/app.js
+patch_file "s|from \"\./days\.js?v=[^\"]*\"|from \"./days.js?v=$CACHE_VERSION\"|g" web/js/naturalist.js
 patch_file "s|href=\"/css/article\.css?v=[^\"]*\"|href=\"/css/article.css?v=$CACHE_VERSION\"|g" web/biology.html
 patch_file "s|href=\"/css/article\.css?v=[^\"]*\"|href=\"/css/article.css?v=$CACHE_VERSION\"|g" web/sound.html
 patch_file "s|const CACHE = \"evo-v[^\"]*\"|const CACHE = \"evo-v$CACHE_VERSION\"|g" web/sw.js

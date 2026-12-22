@@ -10,7 +10,7 @@ stateDiagram-v2
     Alive --> Alive: sense (10ch) -> CTRNN -> drag/currents -> feed/bite
     Alive --> Alive: mitosis (gestation + upkeep-scaled reserves & >= 56% cap)
     Alive --> Dead: energy <= 0 (starvation, senescence, or fatal bite)
-    Dead --> [*]: dissolve (debris + lysis burst + 52% carrion recycled)
+    Dead --> [*]: dissolve (killed bodies burst, others sink; 52% carrion recycled)
 ```
 
 For the parallel/serial tick breakdown, see [simulation-tick.png](diagrams/simulation-tick.png).
@@ -65,7 +65,7 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
 | `PrimordialSoup` | `3` | `3` | `2` | `1` (2-cell) | Gentle sunlit upper basin, rescue floor capped to `6` |
 
 - **24×24 rock-masked Eulerian chemical plumes:** Two square bilinear scalar fields (`food_plume` keep `0.985`, wound/lysis-only `alarm_plume` keep `0.955`) diffuse to unmasked 4-neighbors (`diff = 0.32`, Neumann boundary) each tick so organisms chemotax around rock outcrops without bleeding scent through basalt. Carrion deposits into `food_plume` only.
-- **Diurnal & upwelling cycle:** Sunlight multiplies by `0.60 + 0.40 * cos(2π * step / 1800)` (`[0.20, 1.0]`). When live `solar_scale / base_sun` dips (night or Solar Dim), hydrothermal vent upwelling rises inversely (`1.0..1.75×`).
+- **Diurnal & upwelling cycle:** Sunlight multiplies by `0.60 + 0.40 * cos(2π * step / 1800)` (`[0.20, 1.0]`). When live `solar_scale / base_sun` dips (night or Solar Dim), hydrothermal vent upwelling rises inversely (`1.0..1.75×`). The renderer draws a gentler night than the one creatures feel: the picture keeps more than half its noon brightness.
 - **Nutrient lifecycle envelopes:** Ambient droplets fade/swell in over `SPAWN_FADE_TICKS = 28`, dissolve out over the final `EXPIRE_FADE_TICKS = 44`, and when eaten curve smoothly into the absorbing cell membrane over `ABSORB_TICKS = 12` (energy granted immediately for exact determinism).
 - **Rock ray-occlusion:** `line_occluded_by_rock` blocks `Eye` line of sight for both nutrients and other organisms.
 
@@ -87,6 +87,6 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
   - **Courtship rituals & sexual crossover:** Fertile assortative conspecifics (`evo_dist <= 0.28`, `sexual_affinity >= 0.25`) display bioluminescent pearl-rose glows (`mating_display`, trading off against camouflage via the handicap principle), spiral along tracked courtship strands (`kind = 10.0`) for `16` ticks, and produce energy-conserving biparental offspring (`Genome::crossover` + heterosis immunity bonus).
   - **Territoriality:** Well-fed aggressive organisms anchor drifting `(home_x, home_y)` zones, show a quiet warm amber membrane edge tint, and apply ritualized non-lethal display pushes to intruders.
   - **Cross-species symbiosis & food webs:** Complementary unrelated clades (`dist > 0.10`, both `symbiosis >= 0.28`) link via golden-teal bidirectional bridges (`kind = 12.0`), buffering energy at `88%` transfer efficiency, providing cleaner immunity against infection, and reducing third-party bite trauma (`0.84×`). `EvolutionPayload` exposes `producer_share`, `grazer_share`, `predator_share`, `symbiont_pairs`, `active_matings`, and `infected_count`.
-- **Branching:** A daughter founds a new clade when `dist > 0.26` (or `structural_mutation && dist > 0.20`), shifting hue by `±[0.11, 0.34]`. Clades become established at `ESTABLISHED_POP = 6`.
+- **Branching:** A daughter founds a new clade when `dist > 0.26` (or `structural_mutation && dist > 0.20`), and takes whichever of `36` hues lies furthest from the living clades. Within a clade, hue stays within `0.02` of the founder's. Clades become established at `ESTABLISHED_POP = 6`.
 - **Medoid Fossil Record:** Up to `6` fossils are retained (slot `0` pinned to the Gen-0 founder). At adaptive generation spacing (`gen_gap = 4, 8, 12, 16`), the dominant clade's **medoid** (closest organism to the clade's mean 6D organ/cell vector) is selected so fossils capture distinct evolved body plans rather than duplicates or outliers.
 - **Ecological metrics & roles:** `EvolutionPayload` exports `shannon_diversity` (`H' = -Σ p_i ln p_i` in nats over active clades), cumulative established `extinction_count`, `mean_hunting_score`, `predator_share`, `eyed_share` and `armored_share` (shares of creatures carrying jaws, eyes and armor), `mean_predator_hunting_score`, and `rescued_spores` (rescue arrivals since the world was opened, for narration only), alongside roles including `"Ambush Hunter"` and `"Vent Grazer"`.

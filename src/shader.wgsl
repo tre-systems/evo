@@ -27,6 +27,7 @@ struct SimulationUniforms {
     color_blend: f32,     // byte 116 (0..1 smooth lens blend)
     focus_fade: f32,      // byte 120 (0..1 smooth selection reticle/dim fade)
     px_world: f32,        // byte 124 (world units per screen pixel, for crisp antialiasing)
+    night: f32,           // byte 128 (0 = noon, 1 = midnight)
 };
 
 @group(0) @binding(0)
@@ -150,9 +151,15 @@ fn caustics(uv: vec2<f32>, t: f32) -> f32 {
     return clamp(pow(abs(c), 8.0), 0.0, 1.0);
 }
 
+// Night is drawn far gentler than it is: the real light falls to a fifth, but the tank must stay
+// readable. Water and rock cool toward indigo while creatures keep their own glow.
+fn night_tint() -> vec3<f32> {
+    return mix(vec3<f32>(1.0), vec3<f32>(0.34, 0.42, 0.74), smoothstep(0.0, 1.0, uniforms.night));
+}
+
 // Ambient light reaching a world point: 1 = sunlit shallows, 0 = lightless deep.
 fn habitat_light(wx: f32, wy: f32) -> f32 {
-    let dim = 1.0 - uniforms.shock_dim * 0.78;
+    let dim = (1.0 - uniforms.shock_dim * 0.78) * (1.0 - uniforms.night * 0.12);
     let depth = clamp((wy + 1.0) * 0.5, 0.0, 1.0);
     if (uniforms.habitat_mode < 0.5) {
         return pow(1.0 - depth * 0.94, 1.7) * dim;
@@ -301,6 +308,8 @@ fn backdrop_fs(in: BackdropOut) -> @location(0) vec4<f32> {
         col = mix(col, mix(col, pal.ridge, 0.80), near);
     }
 
+    col *= night_tint();
+
     // Hydrothermal vents: a tight ember glow at the mouth and a shimmering column above it.
     let half_ws = max(uniforms.world_size * 0.5, 1.0);
     var smoke = 0.0;
@@ -433,6 +442,8 @@ fn rock_fs(in: RockOut) -> @location(0) vec4<f32> {
     col *= 0.52 + 0.48 * crack;
     // Water-coloured light wraps the silhouette, separating rock from backdrop.
     col += pal.ray * pow(clamp(r, 0.0, 1.0), 6.0) * max(dir.y * 0.7 + 0.42, 0.0) * (0.05 + 0.26 * light);
+
+    col *= night_tint();
 
     // Vents paint the undersides of nearby rocks.
     let half_ws = max(uniforms.world_size * 0.5, 1.0);
@@ -1168,8 +1179,10 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
     let sq = clamp(in.extra.z, -0.35, 0.35);
     let raw_dmg = in.extra.w;
     let is_debris = raw_dmg > 1.0;
-    let debris_fade = select(1.0, clamp(raw_dmg - 1.0, 0.0, 1.0), is_debris);
-    let dmg = select(clamp(raw_dmg, 0.0, 1.0), 1.0, is_debris);
+    // A creature that starved or grew old sinks whole; only a killed one is torn.
+    let is_remains = raw_dmg > 2.0;
+    let debris_fade = select(1.0, clamp(raw_dmg - select(1.0, 2.0, is_remains), 0.0, 1.0), is_debris);
+    let dmg = select(clamp(raw_dmg, 0.0, 1.0), select(1.0, 0.0, is_remains), is_debris);
     let toxin = clamp(in.traits.x, 0.0, 1.0);
     let camo_raw = clamp(in.traits.y, 0.0, 1.0);
     let resist = clamp(in.traits.z, 0.0, 1.0);
@@ -1390,7 +1403,12 @@ fn cell_fs(in: CellOut) -> @location(0) vec4<f32> {
         rgb = rgb * (1.0 - bruise) + hot_wound * fissure * (0.85 + 0.45 * dmg) * lum;
         alpha = max(alpha, fissure * 0.55 * dmg);
     }
-    if (is_debris) {
+    if (is_remains) {
+        let husk = mix(vec3<f32>(dot(rgb, vec3<f32>(0.21, 0.72, 0.07))), rgb, 0.22 + 0.45 * debris_fade);
+        let d_fade = smoothstep(0.0, 0.85, debris_fade);
+        rgb = husk * vec3<f32>(0.62, 0.74, 0.86) * d_fade;
+        alpha = min(alpha, 0.80) * d_fade;
+    } else if (is_debris) {
         // Progressively rip open a jagged chunk from the severed cell, then dissolve smoothly into the water.
         let tear_prog = smoothstep(1.0, 0.76, debris_fade);
         let tear_n = vnoise(p * 1.7 + vec2<f32>(seed * 14.3, -seed * 6.9));

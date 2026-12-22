@@ -32,7 +32,7 @@ pub struct RenderCell {
     pub age_frac: f32,
     pub org_seed: f32,
     pub squash: f32,
-    /// `0.0` = healthy, `(0.0, 1.0]` = live cell rupture damage, `(1.0, 2.0]` = tumbling debris (`fade = extra.w - 1.0`).
+    /// `0.0` = healthy, `(0.0, 1.0]` = live cell rupture damage, `(1.0, 2.0]` = tumbling debris, `(2.0, 3.0]` = sinking remains.
     pub _pad: f32,
     /// Heritable venom potency (`0..1`).
     pub toxin: f32,
@@ -84,6 +84,28 @@ pub(crate) struct DebrisCell {
     pub camouflage: f32,
     #[serde(default)]
     pub infection: f32,
+    /// Remains of a creature that was not killed: they hold together, pale and sink.
+    #[serde(default)]
+    pub sinks: bool,
+}
+
+impl DebrisCell {
+    /// The same cell drifting down whole instead of bursting outward.
+    pub(crate) fn sinking(self) -> Self {
+        Self {
+            vx: self.vx * 0.12,
+            vy: self.vy * 0.12,
+            omega: self.omega * 0.10,
+            max_age: self.max_age * 2,
+            sinks: true,
+            ..self
+        }
+    }
+
+    /// Render code for `extra.w`: `(1, 2]` torn apart, `(2, 3]` sinking whole. The fraction is the fade.
+    pub(crate) fn render_code(&self, fade: f32) -> f32 {
+        1.0 + fade + if self.sinks { 1.0 } else { 0.0 }
+    }
 }
 
 /// Packed inter-cellular cytoplasmic bridge (12 floats = 48 bytes).
@@ -428,6 +450,18 @@ impl Organism {
         };
         org.sync_world_cells_reset();
         org
+    }
+
+    /// A fatal bite ruptures every cell; any other death leaves some whole.
+    pub(crate) fn was_eaten(&self) -> bool {
+        self.cell_hp.iter().all(|&hp| hp <= 0.0)
+    }
+
+    /// Lives mainly on sunlight: jawless, with photosynthesis bringing in at least as much as foraging.
+    pub(crate) fn is_producer(&self) -> bool {
+        self.body.jaw_count == 0
+            && self.body.photo_count > 0
+            && self.photo_energy_gained >= self.forage_energy_gained
     }
 
     /// Initialize both `world_cells` and `prev_world_cells` to the current pose.

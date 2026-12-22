@@ -812,8 +812,8 @@ export class EvolutionHud {
     if (this.mullerCaption) {
       this.mullerCaption.textContent =
         this.highlightedClade > 0
-          ? `Isolating Clade #${this.highlightedClade} · click or press Esc to clear`
-          : "Lineages over time · click or arrow-select any band to isolate";
+          ? `Isolating Clade #${this.highlightedClade} · choose it again to clear`
+          : "Lineages over time. Choose a band to see it alone.";
     }
 
     this.renderInspector(inspected, snaps);

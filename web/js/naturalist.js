@@ -3,6 +3,7 @@
 // Pure logic, no DOM. Each `observe` call compares the world with what was last seen and may
 // return one note `{ text, hue?, cladeId? }`. Notes only ever state measured facts.
 
+import { DayWatch } from "./days.js?v=dev";
 import { TraitWatch } from "./traits.js?v=dev";
 
 const MIN_GAP_SEC = 7;
@@ -36,9 +37,9 @@ export class Naturalist {
     this.reset();
   }
 
-  /** After a leap, earlier headcounts are minutes old, and the viewer knows how to leap. */
+  /** After a leap, what was seen before is days old, and the viewer knows how to leap. */
   leaptAhead() {
-    this.populations = [];
+    this.days.reset();
     const leapTip = this.tips.findIndex((tip) => tip.includes("leap ahead"));
     if (leapTip < this.tip) return;
     this.tips = this.tips.toSpliced(leapTip, 1);
@@ -56,7 +57,7 @@ export class Naturalist {
     this.lastRescueAt = -Infinity;
     this.queue = [];
     this.milestone = 0;
-    this.populations = [];
+    this.days = new DayWatch();
     this.lastNoteAt = -Infinity;
     this.quietSince = 0;
     this.tip = 0;
@@ -65,9 +66,9 @@ export class Naturalist {
 
   /**
    * @param {number} now seconds on any steady clock
-   * @param {{lineages: Array, payload: object, generation: number}} world
+   * @param {{lineages: Array, payload: object, generation: number, tick: number}} world
    */
-  observe(now, { lineages, payload, generation }) {
+  observe(now, { lineages, payload, generation, tick }) {
     const population = lineages.reduce((n, l) => n + l.singers.length, 0);
     if (population === 0) return null;
     const latest = payload?.snapshots?.at(-1);
@@ -83,11 +84,14 @@ export class Naturalist {
       ...this.watchFirsts(payload)
     );
     const lineIsFree = now - this.lastNoteAt >= MIN_GAP_SEC;
+    // What the day is doing goes first: it is only true while it lasts.
+    const today = this.days.observe({ tick, deaths: payload?.deaths, population }, lineIsFree);
+    if (today) this.queue.unshift({ text: today });
     const verdict = this.traits.verdict(now, payload, population, lineIsFree && this.queue.length === 0);
     const notes = [
       ...(verdict ? [verdict] : []),
       ...this.watchLineages(lineages, population),
-      ...this.watchBalance(now, lineages, payload, population),
+      ...this.watchHealth(payload, population),
       ...this.watchGenerations(latest, generation),
     ];
     if (!lineIsFree) return null;
@@ -201,7 +205,7 @@ export class Naturalist {
     return `A freshly seeded line of ${creatures} has taken hold, now ${size} strong.`;
   }
 
-  watchBalance(now, lineages, payload, population) {
+  watchHealth(payload, population) {
     const notes = [];
     const sick = payload?.infected_count ?? 0;
     if (!this.outbreak && sick >= 6 && sick / population > 0.15) {
@@ -210,13 +214,6 @@ export class Naturalist {
     } else if (sick / population < 0.05) {
       this.outbreak = false;
     }
-    this.populations = this.populations.filter((p) => now - p.at < 30);
-    const before = this.populations[0];
-    if (before && now - before.at > 12 && before.size >= 40 && population < before.size * 0.6) {
-      this.populations = [];
-      notes.push({ text: `The population has crashed from ${before.size} to ${population}.` });
-    }
-    this.populations.push({ at: now, size: population });
     return notes;
   }
 

@@ -138,7 +138,7 @@ impl Simulation {
             }
         }
 
-        // Detached, tumbling ruptured debris cells (`extra.w` in `(1.0, 2.0]`, fade = `extra.w - 1.0`).
+        // Detached, tumbling ruptured debris cells (see `DebrisCell::render_code`).
         for d in &self.debris {
             let fade = (1.0 - d.age as f32 / d.max_age.max(1) as f32).clamp(0.01, 1.0);
             cell_out.extend_from_slice(&[
@@ -161,7 +161,7 @@ impl Simulation {
                 0.85,
                 d.seed,
                 (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
-                1.0 + fade,
+                d.render_code(fade),
                 d.toxin,
                 d.camouflage,
                 0.0,
@@ -366,7 +366,7 @@ impl Simulation {
                 age_frac: 0.85,
                 org_seed: d.seed,
                 squash: (d.age as f32 * 0.45 + d.seed * std::f32::consts::TAU).sin() * 0.28,
-                _pad: 1.0 + fade,
+                _pad: d.render_code(fade),
                 toxin: d.toxin,
                 camouflage: d.camouflage,
                 toxin_resist: 0.0,
@@ -539,7 +539,7 @@ impl Simulation {
             if o.body.jaw_count > 0 {
                 pred_count += 1;
                 pred_hunt_sum += h;
-            } else if o.photo_energy_gained >= o.forage_energy_gained && o.body.photo_count > 0 {
+            } else if o.is_producer() {
                 producer_count += 1;
             } else {
                 grazer_count += 1;
@@ -580,6 +580,7 @@ impl Simulation {
         payload.eyed_share = share_with(|o| o.body.eye_count > 0);
         payload.armored_share = share_with(|o| o.body.armor_count > 0);
         payload.rescued_spores = self.rescued_spores;
+        payload.deaths = self.deaths;
         payload
     }
 

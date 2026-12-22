@@ -458,6 +458,7 @@ impl Simulation {
             recent_displays: 0,
             recent_spores: 0,
             rescued_spores: 0,
+            deaths: Default::default(),
             family_watch: FamilyWatch::default(),
             recent_event_pan: 0.0,
             has_recent_event: false,

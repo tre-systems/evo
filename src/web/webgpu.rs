@@ -119,16 +119,19 @@ struct SimulationUniforms {
     color_blend: f32, // offset 116 (0..1 smooth crossfade from prev_color_mode -> color_mode)
     focus_fade: f32,  // offset 120 (0..1 smooth reticle & clade dimming fade-in)
     px_world: f32,    // offset 124 (world units per screen pixel)
+    night: f32,       // offset 128 (0 = noon .. 1 = midnight)
+    _pad: [f32; 3],
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<SimulationUniforms>() == 128);
+    assert!(std::mem::size_of::<SimulationUniforms>() == 144);
     assert!(std::mem::align_of::<SimulationUniforms>() <= 16);
     assert!(std::mem::offset_of!(SimulationUniforms, vents) == 48);
     assert!(std::mem::offset_of!(SimulationUniforms, prev_color_mode) == 112);
     assert!(std::mem::offset_of!(SimulationUniforms, color_blend) == 116);
     assert!(std::mem::offset_of!(SimulationUniforms, focus_fade) == 120);
     assert!(std::mem::offset_of!(SimulationUniforms, px_world) == 124);
+    assert!(std::mem::offset_of!(SimulationUniforms, night) == 128);
 };
 
 /// Per-organism membrane passes. `None` on adapters without storage buffers, where
@@ -182,6 +185,7 @@ pub struct WebGpuRenderer {
     habitat_mode: f32,
     shock_dim: f32,
     shock_mutagen: f32,
+    night: f32,
     vents: [[f32; 4]; 4],
 }
 
@@ -293,6 +297,8 @@ impl WebGpuRenderer {
             habitat_mode: 0.0,
             shock_dim: 0.0,
             shock_mutagen: 0.0,
+            night: 0.0,
+            _pad: [0.0; 3],
             vents: [[0.0; 4]; 4],
             prev_color_mode: 0.0,
             color_blend: 1.0,
@@ -702,6 +708,7 @@ impl WebGpuRenderer {
             habitat_mode: 0.0,
             shock_dim: 0.0,
             shock_mutagen: 0.0,
+            night: 0.0,
             vents: [[0.0; 4]; 4],
         })
     }
@@ -797,6 +804,11 @@ impl WebGpuRenderer {
         self.shock_mutagen = mutagen.clamp(0.0, 1.0);
     }
 
+    /// How dark to draw the natural day, `0.0` (noon) to `1.0` (midnight).
+    pub fn set_night(&mut self, night: f32) {
+        self.night = night.clamp(0.0, 1.0);
+    }
+
     pub fn reset_trails(&mut self) {
         self.postprocess.reset_trails();
     }
@@ -873,6 +885,8 @@ impl WebGpuRenderer {
             habitat_mode: self.habitat_mode,
             shock_dim: self.shock_dim,
             shock_mutagen: self.shock_mutagen,
+            night: self.night,
+            _pad: [0.0; 3],
             vents: self.vents,
             prev_color_mode: self.prev_color_mode,
             color_blend: self.color_blend,

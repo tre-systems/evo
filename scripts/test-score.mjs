@@ -116,6 +116,29 @@ test("harmony answers a change of mood at the next phrase", () => {
   assert.equal(score.field, HABITAT_MUSIC[0].tense[0]);
 });
 
+test("at night fewer lineages play, and the key stays", () => {
+  const heard = (night) => {
+    const score = new Score(seededRandom(4));
+    const chorus = tank([12, 11, 10, 9]);
+    const parts = new Set();
+    const pads = [];
+    for (let i = 0; i < 640; i++) {
+      score.listen(chorus, 0.2, null, night);
+      for (const e of score.advance()) {
+        if (e.type === "note") parts.add(e.cladeId);
+        if (e.type === "pad") pads.push(e);
+      }
+    }
+    return { parts: parts.size, mode: score.mode, loudest: Math.max(...pads.map((p) => p.level)) };
+  };
+  const day = heard(0);
+  const night = heard(1);
+  assert.equal(day.parts, 4);
+  assert.equal(night.parts, 2);
+  assert.equal(night.mode, day.mode);
+  assert.ok(night.loudest < day.loudest && night.loudest > 0.5);
+});
+
 test("at most one lineage runs as a sequence", () => {
   const score = new Score(seededRandom(6));
   const crowd = Array.from({ length: 40 }, (_, i) => singer(i + 1, (i % 4) + 1, 1, 2));

@@ -126,6 +126,8 @@ export class AudioEngine {
   }
 
   buildGraph() {
+    // An iPhone's silent switch mutes web audio unless the page says it is playing music.
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx({ latencyHint: "interactive" });
     this.ctx = ctx;
@@ -295,7 +297,7 @@ export class AudioEngine {
   }
 
   /** Poll the world: retune the water and score, answer events, and schedule ahead. */
-  update(features, chorus, { zoom = 1.2, paused = false, cameraX = 0, halfWorld = 400 } = {}) {
+  update(features, chorus, { zoom = 1.2, paused = false, cameraX = 0, halfWorld = 400, night = 0, dimmed = false } = {}) {
     this.view = { zoom, cameraX, halfWorld };
     const ctx = this.ctx;
     if (!this.enabled || this.suspended || ctx.state !== "running") return;
@@ -303,9 +305,9 @@ export class AudioEngine {
     const now = ctx.currentTime;
 
     const tension = clamp01(
-      f(F.jaw) * 2.4 + f(F.bites) * 0.25 + f(F.mutagen) * 0.4 + (1 - f(F.solar)) * 0.25 - f(F.photo) * 0.35
+      f(F.jaw) * 2.4 + f(F.bites) * 0.25 + f(F.mutagen) * 0.4 + (dimmed ? 0.25 : 0.1) - f(F.photo) * 0.35
     );
-    this.score.listen(chorus, tension, this.solo);
+    this.score.listen(chorus, tension, this.solo, night);
     this.light = this.water.light * (0.45 + 0.55 * f(F.solar)) * (1 - 0.35 * f(F.depth));
 
     glide(this.bedLevel.gain, 0.052 * this.water.bed, now, 1.2);

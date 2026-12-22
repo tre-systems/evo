@@ -6,6 +6,7 @@
 //! (`BrainState` + `BrainGenome`) with zero hardcoded steering or AI rules.
 
 pub mod clades;
+mod deaths;
 mod ecology;
 pub mod export;
 mod family_watch;
@@ -22,11 +23,13 @@ use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZ
 use crate::genes::Genome;
 use crate::habitat::Habitat;
 use clades::{CladeRegistry, JumpSummary, OrganismSample};
+use deaths::DeathTally;
 use family_watch::FamilyWatch;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
+use std::ops::Range;
 
 pub use export::{
     AUDIO_FEATURE_COUNT, FLOATS_PER_BOND, FLOATS_PER_CELL, FLOATS_PER_EFFECT, FLOATS_PER_NUTRIENT,
@@ -48,6 +51,8 @@ const HISTORY_STRIDE: u32 = 24;
 const FOUNDER_STAGGER_TICKS: u32 = 180;
 const EFFECT_CAP: usize = 360;
 const DEBRIS_CAP: usize = 260;
+/// Downward pull per tick on the remains of a creature that was not killed.
+const SINK_PULL: f32 = 0.013;
 const ANCESTOR_SALT: u64 = 0xA4CE_5704_0000_0001;
 const MUTAGEN_DURATION_TICKS: f32 = 360.0;
 
@@ -103,6 +108,7 @@ pub struct Simulation {
     recent_spores: u32,
     /// Narration-only count of rescue spores hatched since this world was opened.
     rescued_spores: u32,
+    deaths: DeathTally,
     /// Narration-only record of whose families outlast a leap ahead.
     family_watch: FamilyWatch,
     recent_event_pan: f32,
@@ -258,6 +264,7 @@ impl Simulation {
             recent_displays: 0,
             recent_spores: 0,
             rescued_spores: 0,
+            deaths: DeathTally::default(),
             family_watch: FamilyWatch::default(),
             recent_event_pan: 0.0,
             has_recent_event: false,
@@ -317,6 +324,11 @@ impl Simulation {
         } else {
             0.0
         }
+    }
+
+    /// How dark the natural day is, from `0.0` at noon to `1.0` at midnight. Ignores Solar Dim.
+    pub fn night(&self) -> f32 {
+        ((1.0 - crate::habitat::diurnal_factor(self.step)) / 0.8).clamp(0.0, 1.0)
     }
 
     /// Normalized live solar level in `[0.0, 1.0]` (exported in `audio_features[24]`).
@@ -454,10 +466,9 @@ impl Simulation {
         &mut self,
         dead: &Organism,
         rng: &mut FastRng,
-        max_age_lo: u16,
-        max_age_hi: u16,
-        speed_lo: f32,
-        speed_hi: f32,
+        lifetime: Range<u16>,
+        speed: Range<f32>,
+        sinks: bool,
     ) {
         let [r, g, b] = dead.genome.lineage_linear_rgb();
         for ci in 0..dead.cell_hp.len() {
@@ -472,14 +483,14 @@ impl Simulation {
                     let a = rng.random_range(0.0..TAU);
                     (a.cos(), a.sin())
                 };
-                let speed = rng.random_range(speed_lo..speed_hi);
+                let speed = rng.random_range(speed.clone());
                 let bud = dead
                     .cell_bud
                     .get(ci)
                     .copied()
                     .unwrap_or(1.0)
                     .clamp(0.18, 1.0);
-                self.add_debris(DebrisCell {
+                let cell = DebrisCell {
                     prev_x: wx,
                     prev_y: wy,
                     x: wx,
@@ -496,11 +507,13 @@ impl Simulation {
                     cell_type: dead.body.cells[ci].cell_type.as_f32(),
                     seed: org_seed(dead.id.wrapping_mul(31).wrapping_add(ci as u32)),
                     age: 0,
-                    max_age: rng.random_range(max_age_lo..max_age_hi),
+                    max_age: rng.random_range(lifetime.clone()),
                     toxin: dead.genome.toxin,
                     camouflage: dead.genome.camouflage,
                     infection: dead.infection,
-                });
+                    sinks: false,
+                };
+                self.add_debris(if sinks { cell.sinking() } else { cell });
             }
         }
     }
@@ -559,7 +572,7 @@ impl Simulation {
             let (cx, cy) =
                 Habitat::current_raw(world_size, mode, d.x, d.y, flow_phase, current_strength);
             d.vx *= 0.962;
-            d.vy *= 0.962;
+            d.vy = d.vy * 0.962 + if d.sinks { SINK_PULL } else { 0.0 };
             d.omega *= 0.982;
             d.x = (d.x + d.vx + cx).clamp(-lim, lim);
             d.y = (d.y + d.vy + cy).clamp(-lim, lim);

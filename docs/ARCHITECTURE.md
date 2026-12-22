@@ -39,10 +39,11 @@ src/
 │   ├── viewer.rs          # Read-only view for hover labels, the audio chorus, body outlines, and note glow
 │   ├── clades.rs          # CladeRegistry, medoid FossilRecord (cap 6), Shannon H', extinctions
 │   ├── history.rs         # Evolution history from tick 0 to now, thinned as it grows
+│   ├── deaths.rs          # Deaths counted by cause (narration only)
 │   ├── family_watch.rs    # Whose families outlast a leap ahead (narration only)
 │   ├── rng.rs             # SplitMix64 FastRng, mix_seed, deterministic salts
 │   ├── snapshot.rs        # Versioned lossless JSON snapshot export/restore (v2 + v1 backcompat, 8 MB cap)
-│   └── tests.rs           # 35 active tests + 2 #[ignore] soak tests
+│   └── tests.rs           # 39 active tests + 2 #[ignore] soak tests
 ├── web/
 │   ├── mod.rs             # wasm32-only module exports
 │   ├── webgpu.rs          # WebGpuRenderer: scene pipelines, body membranes, static rock cache, growable buffers
@@ -57,10 +58,13 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/audio.js            # Scheduling, space, loudness, event cues
 ├── js/naturalist.js       # What is worth saying about the population (pure)
 ├── js/traits.js           # Whether each new organ spreads or stays rare (pure)
+├── js/days.js             # What a night costs, and today against yesterday (pure)
 ├── js/field-notes.js      # Opening line, notes, band chips, hover label
 ├── js/jump.js             # The leap ahead: pacing, limits and wording (pure)
-└── js/then-now.js         # Generation count and the Then / Now card
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, render/check-diagrams.mjs
+├── js/then-now.js         # Generation count and the Then / Now card
+├── js/viewport.js         # Small-screen framing and drawing resolution (pure)
+└── css/phone.css          # Phone layouts, upright and on their side
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -73,7 +77,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically. A seed replays exactly within one build, but native and WebAssembly builds round some math functions differently and drift apart, so habitat showcase seeds are chosen by running the WebAssembly build.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js` and `jump.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js` and `then-now.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js` and `then-now.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -98,7 +102,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 
 | Buffer | Stride | Layout |
 |--------|--------|--------|
-| `SimulationUniforms` | `128` B (`8 × vec4`) | World/camera/time/habitat/shock params (`0..48`), `vents[4]` (`48..112`), `prev_color_mode`, `color_blend`, `focus_fade`, `px_world` (world units per pixel) (`112..128`) |
+| `SimulationUniforms` | `144` B (`9 × vec4`) | World/camera/time/habitat/shock params (`0..48`), `vents[4]` (`48..112`), `prev_color_mode`, `color_blend`, `focus_fade`, `px_world` (world units per pixel) (`112..128`), `night` (`128..132`) |
 | `CellInstance` | `28` floats (`112 B`) | `prev_pos(2)`, `curr_pos(2)`, `radius(1)`, linear `rgb(3)`, `cell_type(1)`, `world_angle(1)`, `health(1)`, `neural_activity(1)`, `phase_drive(1)`, `birth_progress(1)` (min with `cell_bud`), `highlight(1)`, `ancestor_flag(1)`, `extra(4)` (`age_frac, org_seed, squash, damage/debris`), `traits(4)` (`toxin, camouflage, toxin_resist, voice_glow`), `ecology(4)` (`infection, mating_display, territory, symbiosis`) |
 | `BodyInstance` | `4` floats (`16 B`) | One per organism, from `write_bodies_into`; locates its run of cells so the membrane shader can read them from the cell buffer as storage |
 | `BondInstance` | `12` floats (`48 B`) | `prev_endpoints(4)`, `curr_endpoints(4)`, linear `rgb(3)`, `width_highlight(1)` (`±100` highlight tag; width scaled by birth/bud growth) |
@@ -110,14 +114,14 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 1. **Wake Trail Pass (half-res ping-pong):** `fade_trails` reprojects the previous wake buffer by camera delta with analytic divergence-free curl advection, 5-tap water diffusion, and decay; `wake_pipeline` draws additive flagellar wake ribbons.
 2. **Scene Pass (in draw order):**
-   1. `backdrop_pipeline` — habitat water palettes, light shafts, caustics, parallax ridges and kelp, live `uniforms.vents[0..4]` plumes, smoothed shock tints
+   1. `backdrop_pipeline` — habitat water palettes, light shafts, caustics, parallax ridges and kelp, live `uniforms.vents[0..4]` plumes, night tint, smoothed shock tints
    2. `mote_pipeline` — `240` parallax marine-snow motes, with soft out-of-focus discs
    3. `rock_pipeline` — faceted boulders lit by the habitat's light direction, with algae on lit faces and bioluminescent polyps (premultiplied alpha)
    4. `nutrient_pipeline` — additive plankton, mineral, and carrion droplets with spawn/expiry/absorption envelopes
    5. `composite_trails_pipeline` — hue-preserving shoulder-compressed fluid wakes (additive)
    6. `membrane_pipeline` — one translucent body per organism: a smooth-minimum distance field over its cells, with body-level state (toxin, infection, courtship, territory, symbiosis, birth, selection, ancestor outline, and a glow while the creature sings)
    7. `bond_pipeline` — nerve cords between cells, inside the membrane (premultiplied alpha)
-   8. `cell_pipeline` — organs: nucleus, chloroplast clusters, beating tails, blinking eyes, mandibles, and armor scales, plus tumbling debris (premultiplied alpha)
+   8. `cell_pipeline` — organs: nucleus, chloroplast clusters, beating tails, blinking eyes, mandibles, and armor scales, plus loose cells, torn from the killed or sinking whole from the rest (premultiplied alpha)
    9. `gloss_pipeline` — wet highlights over the organs
    10. `effect_pipeline` — `13` transient effect kinds (`0..12`) with fade-in envelopes, including bites, births, speciation ripples, feeding siphons, lysis, venom mist, spores, and courtship and symbiosis strands
 3. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 0.60`, `knee = 0.42`, full→1/2), 5-tap separable Gaussian H/V blur on `1/2` (`bloom_half_b_view`), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.34 / 0.42 / 0.24 × 0.92`), vignette, adaptive exposure, shadow-preserving AgX Punchy filmic tonemap (`2.2` decode, toe-safe `1.16` punch, linear saturation `1.26`), monochrome optical micro-grain (`~0.35%`), and triangular IGN dither (`0.75 / 255` in sRGB).
@@ -126,14 +130,20 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 The engine starts muted, and `AudioEngine` is created on the first unmute. The app owns the `Score` from the start and calls `learn(chorus)` four times a second, and every frame during `+25 Gen`, so inheritance is complete whenever sound begins. While sound is on, `app.js` polls `get_chorus()` (`9` floats per living organism: `id, clade_id, parent_clade, x, y, hue, voice_role, cell_count, neural_activity`) and `audio_features()` (`35` floats) every `160 ms`.
 
-- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder (parent `0`) gets a motif seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play. The cast is chosen every two phrases, or at the next phrase if a seat is empty, with a `0.12` share bonus for clades already playing; a clade keeps its seat, instrument and register for as long as it plays. Each plays an instrument chosen by its dominant body type, with understudies when two clades share a role; at most one clade runs as a sequence. `MANNERS` stretches the motif per instrument, from an eighth note to a bar per step, and sets how often a part rests. Habitats set tempo (`54–72` bpm) and `bright`/`tense` harmonic fields of `[bass, pad voices, lineage notes]`; a field lasts two four-bar phrases, the foundation drops out in one phrase of four, and smoothed ecosystem tension switches sets with hysteresis at phrase boundaries. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
+- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder (parent `0`) gets a motif seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play. The cast is chosen every two phrases, or at the next phrase if a seat is empty, with a `0.12` share bonus for clades already playing; a clade keeps its seat, instrument and register for as long as it plays. Each plays an instrument chosen by its dominant body type, with understudies when two clades share a role; at most one clade runs as a sequence. `MANNERS` stretches the motif per instrument, from an eighth note to a bar per step, and sets how often a part rests. Habitats set tempo (`54–72` bpm) and `bright`/`tense` harmonic fields of `[bass, pad voices, lineage notes]`; a field lasts two four-bar phrases, the foundation drops out in one phrase of four, and smoothed ecosystem tension switches sets with hysteresis at phrase boundaries. Past `0.6` night only the two leading seats play, over a pad at `0.7` level; the hour never changes the harmony. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
 - **Instruments (`instruments.js`):** Tape flute, tape choir, sequencer, vibraphone, tape cello, and resonator for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
 - **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues.
 - **Space and loudness:** `7.5 s` dark synthesized hall, dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
 
+## Small Screens
+
+`viewport.js` holds two decisions. `viewCentre` says where the middle of the view belongs: an upright phone shows the tank at the top with the notes in the empty water below, and an open inspector moves the centre into the space it leaves. The app adds that offset to the camera it hands the renderer and removes it when it turns a touch into a world position. `Sharpness` averages `90` frames at a time and lowers the canvas scale (`1`, `0.8`, `0.65`) while frames take longer than `1/38 s`. If a step makes frames less than `8%` faster, drawing was not the bottleneck, so it goes back a step and stops.
+
+`css/phone.css` applies below `680px` wide or `480px` high: text is at least `12px`, controls are at least `40px`, and panels are sheets from the bottom edge, or stand at the right edge when the phone is on its side. Opening the inspector on a phone follows the creature, and closing it returns to the earlier view.
+
 ## Field Notes
 
-`naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: new organs and what became of them, first partnerships and courtships, spore rescues, new, returning and extinct lineages, dominance, outbreaks, crashes, and generation milestones. One-off events queue so that none is lost. `traits.js` announces a new organ as a mutation, then says that it spread (`25%` of creatures for `30 s`), stayed rare (under `5%` after `90 s`), or became rare again (under `10%`), using `eyed_share`, `predator_share` and `armored_share` from the payload. Whatever a world contains when first observed counts as its starting state. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
+`naturalist.js` compares each `get_evolution_json` payload and chorus with what it last saw and returns at most one plain-language note every `7 s`: new organs and what became of them, first partnerships and courtships, spore rescues, new, returning and extinct lineages, dominance, outbreaks, crashes, nights, and generation milestones. One-off events queue so that none is lost. `traits.js` announces a new organ as a mutation, then says that it spread (`25%` of creatures for `30 s`), stayed rare (under `5%` after `90 s`), or became rare again (under `10%`), using `eyed_share`, `predator_share` and `armored_share` from the payload. Whatever a world contains when first observed counts as its starting state. `days.js` works in simulation ticks. It explains the night once, when at least `6` sunlight feeders have starved since dusk at `1.5` times the daytime rate, using the `deaths` tally in the payload. Later it recalls a night that cost `30%` of the population, at most every six days. A crash is a population under `60%` of what it was at the same hour yesterday. `field-notes.js` shows the note, the opening line, one chip per lineage now playing, and the hover label from `peek_at`.
 
 ### Leap ahead
 

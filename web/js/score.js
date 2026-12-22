@@ -20,10 +20,14 @@ const PHRASES_PER_BREATH = 4;
 // its place, so a tune is heard long enough to be recognized.
 const PHRASES_PER_CAST = 2;
 const INCUMBENT_BONUS = 0.12;
+// At night the music thins without changing key: fewer lineages play, over a quieter pad.
+const NIGHTFALL = 0.6;
+const NIGHT_PARTS = 2;
+const NIGHT_PAD_LEVEL = 0.7;
 
 // A harmonic field is [bass, pad voices, notes the lineages may sing], all in MIDI. `bright` is
 // heard while the ecosystem photosynthesizes in peace, `tense` while hunters are common or the
-// light fails. Each habitat takes its harmony and pace from one or two released pieces.
+// sun is blotted out. Each habitat takes its harmony and pace from one or two released pieces.
 export const HABITAT_MUSIC = [
   {
     name: "Tidal Pool", // The Lost Signal
@@ -205,6 +209,8 @@ export class Score {
     this.parts = [];
     this.featured = null;
     this.tension = 0;
+    this.night = 0;
+    this.resting = new Set();
     this.mode = "bright";
     this.setHabitat(0);
   }
@@ -229,6 +235,8 @@ export class Score {
     this.parts = [];
     this.featured = null;
     this.tension = 0;
+    this.night = 0;
+    this.resting = new Set();
     this.mode = "bright";
     this.restart();
   }
@@ -252,11 +260,13 @@ export class Score {
 
   /**
    * @param {ArrayLike<number>} chorus flat singer records from `get_chorus()`
-   * @param {number} tension 0 (sunlit peace) to 1 (predators, darkness)
+   * @param {number} tension 0 (peace) to 1 (predators, a blotted-out sun)
    * @param {{cladeId:number, singerId:number}|null} featured inspected creature, given the solo
+   * @param {number} night 0 (noon) to 1 (midnight)
    */
-  listen(chorus, tension, featured = null) {
+  listen(chorus, tension, featured = null, night = 0) {
     this.learn(chorus);
+    this.night = night;
     this.tension += (Math.max(0, Math.min(1, tension)) - this.tension) * 0.08;
     const soloist = this.featured?.cladeId;
     this.featured = featured && this.lineages.some((l) => l.id === featured.cladeId) ? featured : null;
@@ -327,6 +337,9 @@ export class Score {
   nextPhrase(phrase) {
     this.phrase = phrase;
     if (phrase % PHRASES_PER_CAST === 0 || this.parts.length < MAX_PARTS) this.arrange();
+    const isNight = this.night > NIGHTFALL;
+    const bySeat = [...this.parts].sort((a, b) => a.seat - b.seat);
+    this.resting = new Set(isNight ? bySeat.slice(NIGHT_PARTS).map((p) => p.id) : []);
     const before = this.mode;
     if (this.tension > 0.52) this.mode = "tense";
     else if (this.tension < 0.38) this.mode = "bright";
@@ -335,7 +348,8 @@ export class Score {
     this.field = fields[Math.floor(this.phrasesInMode / PHRASES_PER_FIELD) % fields.length];
     const seconds = this.stepSec * STEPS_PER_BAR * BARS_PER_PHRASE;
     const exposed = phrase % PHRASES_PER_BREATH === PHRASES_PER_BREATH - 1;
-    const events = [{ type: "pad", midis: this.field[1], mode: this.mode, seconds, level: exposed ? 0.4 : 1 }];
+    const level = (exposed ? 0.4 : 1) * (isNight ? NIGHT_PAD_LEVEL : 1);
+    const events = [{ type: "pad", midis: this.field[1], mode: this.mode, seconds, level }];
     if (!exposed) events.push({ type: "bass", midi: this.field[0], seconds });
     return events;
   }
@@ -343,6 +357,7 @@ export class Score {
   partNote(part) {
     const solo = part.id === this.featured?.cladeId;
     const { stride, base, rest } = MANNERS[part.instrument];
+    if (!solo && this.resting.has(part.id)) return null;
     // Each lineage withdraws for a phrase now and then, at a different time from the others.
     if (!solo && (this.phrase + part.seat + 1) % (rest + 1) === 0) return null;
     // Seats enter on different eighths, so slow voices overlap instead of striking together.

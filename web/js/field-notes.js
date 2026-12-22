@@ -76,10 +76,10 @@ export class FieldNotes {
   }
 
   /** Called about once a second with the current world. */
-  observe(now, chorus, payload, generation) {
+  observe(now, chorus, payload, generation, tick) {
     if (this.naturalist.known && now < (this.introUntil ?? 0)) return;
     const lineages = gatherLineages(chorus);
-    const note = this.naturalist.observe(now / 1000, { lineages, payload, generation });
+    const note = this.naturalist.observe(now / 1000, { lineages, payload, generation, tick });
     if (note) this.show(note);
   }
 

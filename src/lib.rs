@@ -232,6 +232,11 @@ impl WebSimulation {
         self.simulation.trigger_shock(kind);
     }
 
+    /// How dark the natural day is, `0.0` (noon) to `1.0` (midnight).
+    pub fn get_night(&self) -> f32 {
+        self.simulation.night()
+    }
+
     pub fn get_shock_state(&self) -> Vec<u32> {
         let (s, m) = self.simulation.shock_state();
         vec![s, m]

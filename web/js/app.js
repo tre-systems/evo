@@ -11,6 +11,7 @@ import { FieldNotes } from "./field-notes.js?v=dev";
 import { EvolutionHud } from "./hud.js?v=dev";
 import { describeJump, Jump } from "./jump.js?v=dev";
 import { ThenNow } from "./then-now.js?v=dev";
+import { PHONE_QUERY, Sharpness, viewCentre } from "./viewport.js?v=dev";
 
 const WORLD_SIZE = 800.0;
 const DEFAULT_SEED = 21;
@@ -70,6 +71,7 @@ const LENS_NAMES = ["Anatomy", "Lineage", "Neural", "Energy"];
 const SHOCK_LABELS = ["Solar dimming", "Dropped Gen-0 ancestors", "Mutagen pulse", "Feed plume released"];
 const SIDE_BY_SIDE_MIN_WIDTH = 1360;
 const MOBILE_DRAWER_MAX_WIDTH = 740;
+const FOLLOW_ZOOM = 2.45;
 const NON_UNLOCKING_KEYS = new Set([
   "Escape",
   "Shift",
@@ -178,6 +180,7 @@ class EvoApp {
     this.habitatKey = "tidal";
     this.habitatMode = 0;
     this.seed = DEFAULT_SEED;
+    this.nightVisual = 0;
     this.shockDimVisual = 0;
     this.shockMutagenVisual = 0;
     this.transitionSeq = 0;
@@ -192,6 +195,10 @@ class EvoApp {
     this.toastTimer = null;
     this.pendingFeedTimer = null;
     this.fatalError = false;
+    this.phone = window.matchMedia(PHONE_QUERY);
+    this.centre = null;
+    this.viewBeforeFollow = null;
+    this.sharpness = new Sharpness();
     this.reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
 
     // Zero-chrome mouse-idle hide timer
@@ -226,9 +233,10 @@ class EvoApp {
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) {
           this.hud?.setFossilsOpen(false);
         }
-        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) {
+        if (this.hasRoomForOnePanel()) {
           this.setPanelOpen?.(false);
         }
+        if (this.phone.matches) this.followForNow();
       },
       onSpecimenDied: () => {
         this.pointerOverChrome = false;
@@ -447,7 +455,7 @@ class EvoApp {
 
   resizeCanvas() {
     if (!this.canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.sharpness.scale;
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -457,6 +465,10 @@ class EvoApp {
       this.jumpNeedsFrame = true;
     }
     this.syncDockOverflow();
+  }
+
+  hasRoomForOnePanel() {
+    return window.innerWidth < MOBILE_DRAWER_MAX_WIDTH || this.phone.matches;
   }
 
   syncDockOverflow() {
@@ -555,7 +567,7 @@ class EvoApp {
       toggleBtn.setAttribute("aria-expanded", String(open));
       if (open) {
         this.hud.setFossilsOpen(false);
-        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH && this.hud?.isInspectorOpen()) {
+        if (this.hasRoomForOnePanel() && this.hud?.isInspectorOpen()) {
           this.clearInspection({ restoreFocus: false });
         }
         if (this.simulation) {
@@ -916,11 +928,11 @@ class EvoApp {
         const newZoom = Math.min(Math.max(this.camera.zoom * factor, 0.55), 8.0);
         this.camera.zoom = newZoom;
         this.cameraTarget.zoom = newZoom;
-        const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
+        const { x: scaleX, y: scaleY, rect, centre } = this.getAspectScale();
         const nx = (p.midX - rect.left) / Math.max(rect.width, 1);
         const ny = (p.midY - rect.top) / Math.max(rect.height, 1);
-        const ndcX = nx * 2 - 1;
-        const ndcY = 1 - ny * 2;
+        const ndcX = nx * 2 - 1 - centre.x;
+        const ndcY = 1 - ny * 2 - centre.y;
         const half = WORLD_SIZE * 0.5;
         this.camera.x = ndcX / (newZoom * scaleX) - worldBefore.worldX / half;
         this.camera.y = ndcY / (newZoom * scaleY) + worldBefore.worldY / half;
@@ -975,7 +987,7 @@ class EvoApp {
         this.clearingInspection = false;
         this.renderer?.set_focus_active?.(true);
         if (window.innerWidth < SIDE_BY_SIDE_MIN_WIDTH) this.hud.setFossilsOpen(false);
-        if (window.innerWidth < MOBILE_DRAWER_MAX_WIDTH) setPanelOpen(false, { restoreFocus: false });
+        if (this.hasRoomForOnePanel()) setPanelOpen(false, { restoreFocus: false });
         this.refreshHud(true);
         this.revealUi();
         return;
@@ -1470,6 +1482,8 @@ class EvoApp {
   clearInspection({ restoreFocus = true } = {}) {
     if (!this.simulation) return;
     this.hud?.suppressNextDeathNotice?.();
+    if (this.followInspected && this.viewBeforeFollow) this.cameraTarget = this.viewBeforeFollow;
+    this.viewBeforeFollow = null;
     this.setFollowInspected(false);
     this.pointerOverChrome = false;
     this.audio?.setSolo(null);
@@ -1511,11 +1525,17 @@ class EvoApp {
     this.setFollowInspected(!this.followInspected);
   }
 
+  /** A phone shows a creature from close by, then goes back to where the viewer was. */
+  followForNow() {
+    if (!this.followInspected) this.viewBeforeFollow = { ...this.cameraTarget };
+    this.setFollowInspected(true);
+  }
+
   setFollowInspected(on) {
     this.followInspected = Boolean(on);
     if (this.followInspected) {
       this.setAutoCamera(false, true);
-      if (this.cameraTarget.zoom < 2.2) this.cameraTarget.zoom = 2.45;
+      if (this.cameraTarget.zoom < 2.2) this.cameraTarget.zoom = FOLLOW_ZOOM;
     }
     this.hud.setFollowState(this.followInspected);
   }
@@ -1663,8 +1683,12 @@ class EvoApp {
     if (Math.abs(this.shockDimVisual) < 0.001 && targetDim === 0) this.shockDimVisual = 0;
     if (Math.abs(this.shockMutagenVisual) < 0.001 && targetMutagen === 0) this.shockMutagenVisual = 0;
     this.renderer.set_shock_visuals(this.shockDimVisual, this.shockMutagenVisual);
+    // Eased, so the light never jumps when a leap or a new world lands at another hour.
+    this.nightVisual += (this.simulation.get_night() - this.nightVisual) * damp;
+    this.renderer.set_night(this.nightVisual);
     this.simulation.sync_render_buffers();
     const elapsed = (now - this.startTime) / 1000;
+    const { x: scaleX, y: scaleY, centre } = this.getAspectScale();
     this.renderer.render(
       this.simulation.cell_buffer_ptr(),
       this.simulation.cell_count(),
@@ -1681,8 +1705,8 @@ class EvoApp {
       WORLD_SIZE,
       interp,
       this.camera.zoom,
-      this.camera.x,
-      this.camera.y,
+      this.camera.x + centre.x / (this.camera.zoom * scaleX),
+      this.camera.y + centre.y / (this.camera.zoom * scaleY),
       elapsed
     );
     return shocks;
@@ -1711,7 +1735,8 @@ class EvoApp {
           return;
         }
 
-        const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
+        const sinceLast = (now - this.lastFrameTime) / 1000;
+        const dt = Math.min(sinceLast, 0.1);
         this.lastFrameTime = now;
 
         if (this.jump) {
@@ -1731,6 +1756,7 @@ class EvoApp {
           if (steps > 0) this.simulation.step_many(steps);
         }
 
+        if (this.sharpness.frame(sinceLast)) this.resizeCanvas();
         this.updateCamera(now, dt);
 
         const interp = this.paused ? 1.0 : Math.min(1, this.simAccumulator * this.baseTPS * this.warp);
@@ -1810,6 +1836,8 @@ class EvoApp {
           paused: this.paused || Boolean(this.jump),
           cameraX: -this.camera.x * halfWorld,
           halfWorld,
+          night: this.simulation.get_night(),
+          dimmed: this.simulation.get_shock_state()[0] > 0,
         });
         this.notes.showBand(this.audio.ensemble());
       }
@@ -1829,7 +1857,13 @@ class EvoApp {
       try {
         payload = JSON.parse(this.simulation.get_evolution_json());
       } catch {}
-      this.notes.observe(now, this.simulation.get_chorus(), payload, this.simulation.get_max_generation());
+      this.notes.observe(
+        now,
+        this.simulation.get_chorus(),
+        payload,
+        this.simulation.get_max_generation(),
+        this.simulation.get_step()
+      );
     }
     if (now - this.lastPeek >= 120) {
       this.lastPeek = now;
@@ -1872,6 +1906,17 @@ class EvoApp {
     this.camera.zoom += (this.cameraTarget.zoom - this.camera.zoom) * kZoom;
     this.camera.x += (this.cameraTarget.x - this.camera.x) * kPan;
     this.camera.y += (this.cameraTarget.y - this.camera.y) * kPan;
+    this.updateCentre(kPan);
+  }
+
+  updateCentre(k) {
+    const { width, height } = this.canvas.getBoundingClientRect();
+    const card = this.phone.matches ? document.getElementById("inspector-card") : null;
+    const panel = card && !card.hidden ? card.getBoundingClientRect() : null;
+    const target = viewCentre({ width, height, zoom: this.cameraTarget.zoom, restZoom: DEFAULT_ZOOM, panel });
+    if (!this.centre) this.centre = target;
+    this.centre.x += (target.x - this.centre.x) * k;
+    this.centre.y += (target.y - this.centre.y) * k;
   }
 
   getAspectScale() {
@@ -1881,15 +1926,16 @@ class EvoApp {
       x: Math.min(1, 1 / aspect),
       y: Math.min(1, aspect),
       rect,
+      centre: this.centre ?? { x: 0, y: 0 },
     };
   }
 
   screenToWorld(clientX, clientY) {
-    const { x: scaleX, y: scaleY, rect } = this.getAspectScale();
+    const { x: scaleX, y: scaleY, rect, centre } = this.getAspectScale();
     const nx = (clientX - rect.left) / rect.width;
     const ny = (clientY - rect.top) / rect.height;
-    const ndcX = nx * 2 - 1;
-    const ndcY = 1 - ny * 2;
+    const ndcX = nx * 2 - 1 - centre.x;
+    const ndcY = 1 - ny * 2 - centre.y;
     const half = WORLD_SIZE * 0.5;
     const z = this.camera.zoom;
     return {

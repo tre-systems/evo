@@ -453,7 +453,7 @@ async function checkMobileDock(browser) {
     await page.locator("#controls-close").click();
 
     await holdDock(page);
-    await page.locator("#fossils-btn").click();
+    await page.locator("#dock-status-btn").click();
     const fossilsBox = await page.locator("#fossil-drawer").boundingBox();
     assert.ok(
       fossilsBox && fossilsBox.x >= 0 && fossilsBox.x + fossilsBox.width <= 390,
@@ -604,6 +604,47 @@ async function checkJump(browser, viewport) {
   await context.close();
 }
 
+const boxesOf = (page, selector) =>
+  page.locator(selector).evaluateAll((els) =>
+    els.map((el) => {
+      const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+      return { name: el.id || el.textContent.trim(), left, top, right, bottom, width, height };
+    }).filter((b) => b.width > 0),
+  );
+
+/** On the smallest phones, upright and on their side, every control is on screen and big enough to tap. */
+async function checkSmallPhone(browser, viewport) {
+  const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const { pageErrors } = attachListeners(page, origin);
+  const size = `${viewport.width}x${viewport.height}`;
+  const allFit = (boxes, minSize) => {
+    assert.ok(boxes.length > 0, `no controls found at ${size}`);
+    for (const b of boxes) {
+      const inside = b.left >= 0 && b.top >= 0 && b.right <= viewport.width && b.bottom <= viewport.height;
+      assert.ok(inside && b.width >= minSize && b.height >= minSize, `"${b.name}" at ${size}: ${JSON.stringify(b)}`);
+    }
+  };
+  const spot = await openPausedTank(page);
+  if (spot) {
+    await holdDock(page);
+    allFit(await boxesOf(page, "#dock button"), 40);
+    await page.touchscreen.tap(spot.x, spot.y);
+    assert.equal(await inspectorOpen(page), true, `a tap must open the creature at ${size}`);
+    assert.equal(await page.locator("#inspect-follow-btn").getAttribute("aria-pressed"), "true", "a phone follows it");
+    allFit(await boxesOf(page, "#inspector-card .inspect-actions button"), 36);
+    await page.locator("#inspect-close-btn").click();
+
+    await page.keyboard.press("g");
+    await page.keyboard.press("Escape");
+    await page.locator("#then-now").waitFor({ state: "visible", timeout: 10_000 });
+    allFit(await boxesOf(page, ".then-now-actions button"), 40);
+    assert.deepEqual(pageErrors, [], `small phone page errors: ${pageErrors.join("; ")}`);
+    console.log(`Small phone check passed at ${size} (dock, follow, card buttons).`);
+  }
+  await context.close();
+}
+
 async function checkCompanionPages(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -629,6 +670,8 @@ try {
   await checkWakingTap(browser);
   await checkJump(browser, { width: 1440, height: 900 });
   await checkJump(browser, { width: 390, height: 844 });
+  await checkSmallPhone(browser, { width: 360, height: 560 });
+  await checkSmallPhone(browser, { width: 844, height: 340 });
   await checkNoWebGpuFallback(browser);
   await checkCompanionPages(browser);
 } finally {

@@ -127,11 +127,53 @@ test("an outbreak is reported once until it subsides", () => {
   assert.equal(n.observe(10, world(tank, { infected_count: 14 })), null);
 });
 
-test("a crash compares like with like", () => {
-  const n = new Naturalist();
-  const tank = (size) => world([{ ...lineage(1, size), share: 0.4 }]);
-  for (let t = 0; t <= 14; t++) assert.equal(n.observe(t, tank(100)), null);
-  assert.equal(n.observe(15, tank(50)).text, "The population has crashed from 100 to 50.");
+/** The days as a tank lives them: `size(tick)` creatures, and sunlight feeders starved so far. */
+const days = (n, until, { size = () => 100, starved = () => 0, from = 0 }) => {
+  const said = [];
+  for (let tick = from; tick <= until; tick += 30) {
+    const deaths = { starved_producers: starved(tick) };
+    const tank = { ...world([{ ...lineage(1, size(tick)), share: 0.4 }], { deaths }), tick };
+    const note = n.observe(tick / 30, tank);
+    if (note && /night|crashed/.test(note.text)) said.push([tick, note.text]);
+  }
+  return said;
+};
+const isDark = (tick) => (tick + 1350) % 1800 < 900;
+/** One death every 60 ticks by night, and one every 300 by day. */
+const starvedBy = (tick) => {
+  let n = 0;
+  for (let t = 30; t <= tick; t += 30) n += isDark(t) ? 0.5 : 0.1;
+  return Math.floor(n);
+};
+
+test("the night is explained once, with its measured toll", () => {
+  const said = days(new Naturalist(), 9000, { starved: starvedBy });
+  assert.equal(said.length, 1);
+  const [tick, text] = said[0];
+  assert.ok(isDark(tick));
+  assert.match(text, /^It is night\. \d+ sunlight feeders have starved since dusk, against 1 in the daylight before\./);
+});
+
+test("a night that costs no more than the day goes unexplained", () => {
+  assert.deepEqual(days(new Naturalist(), 9000, { starved: (tick) => Math.floor(tick / 60) }), []);
+  assert.deepEqual(days(new Naturalist(), 9000, {}), []);
+});
+
+test("a hard night is recalled at dawn, long after the explanation", () => {
+  const nightly = (tick) => {
+    const sinceDusk = (tick + 1350) % 1800;
+    return Math.round(sinceDusk <= 900 ? 100 - sinceDusk / 20 : Math.min(100, 55 + (sinceDusk - 900) / 10));
+  };
+  const said = days(new Naturalist(), 18000, { starved: starvedBy, size: nightly }).map(([, text]) => text);
+  assert.equal(said.length, 2);
+  assert.match(said[1], /^Dawn after a hard night\. 100 creatures were alive at dusk, and \d+ are now\.$/);
+});
+
+test("the usual fall at night is not a crash, but a fall since yesterday is", () => {
+  const nightly = (tick) => (isDark(tick) ? 50 : 100);
+  assert.deepEqual(days(new Naturalist(), 7200, { size: nightly }), []);
+  const said = days(new Naturalist(), 4000, { size: (tick) => (tick < 2700 ? 100 : 45) });
+  assert.deepEqual(said.map(([, text]) => text), ["The population has crashed to 45. At this hour yesterday it was 100."]);
 });
 
 test("quiet stretches offer each tip once", () => {
@@ -153,13 +195,20 @@ test("tips on a touchscreen never name a key, a click or a scroll wheel", () => 
   assert.ok(!tips.some((t) => /press|click|scroll/i.test(t)), tips.join("\n"));
 });
 
-test("after a leap, old headcounts are not called a crash and the leap is no longer suggested", () => {
+test("a leap clears yesterday's headcounts", () => {
+  const n = new Naturalist();
+  days(n, 1500, {});
+  n.leaptAhead();
+  assert.deepEqual(days(n, 4000, { from: 3000, size: () => 40 }), []);
+});
+
+test("after a leap, the leap is no longer suggested", () => {
   const n = new Naturalist();
   const tank = (size) => world([{ ...lineage(1, size), share: 0.4 }]);
   for (let t = 0; t <= 14; t++) n.observe(t, tank(100));
   n.leaptAhead();
   const notes = listen(n, 15, 400, tank(50));
-  assert.ok(!notes.some((t) => /crashed|leap ahead/.test(t)), notes.join("\n"));
+  assert.ok(!notes.some((t) => /leap ahead/.test(t)), notes.join("\n"));
   assert.equal(notes.length, 4);
   n.leaptAhead();
   assert.equal(n.tips.length, 4);

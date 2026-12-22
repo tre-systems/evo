@@ -8,10 +8,15 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::deaths::DeathTally;
 use super::history::History;
 
 const MAX_FOSSILS: usize = 6;
 const ESTABLISHED_POP: u32 = 6;
+/// How far a creature's hue may stray from its lineage's.
+const FAMILY_HUE_SPREAD: f32 = 0.02;
+/// Hues compared when a new lineage picks its colour.
+const HUE_CHOICES: u32 = 36;
 
 /// Minimal geometric description of one cell in a preserved fossil miniature.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +156,8 @@ pub struct EvolutionPayload {
     pub armored_share: f32,
     /// Dormant spores hatched by the rescue inflow since this world was opened.
     pub rescued_spores: u32,
+    /// Deaths by cause since this world was opened.
+    pub deaths: DeathTally,
 }
 
 /// Input sample passed from [`super::Simulation`] when recording a telemetry slice.
@@ -288,17 +295,56 @@ impl CladeRegistry {
 
         let diverged = dist > 0.26 || (structural_mutation && dist > 0.20);
         if !diverged {
+            self.keep_to_family_hue(parent_clade_id, child_genome);
             return (parent_clade_id, false);
         }
 
-        // Shift hue cleanly around the colour wheel so the new body plan is
-        // immediately recognizable across the microscope dish.
+        // A new lineage takes the hue furthest from every living one. Hue never affects behaviour.
         let sign = if rng.random::<bool>() { 1.0 } else { -1.0 };
         let shift = sign * rng.random_range(0.11..0.34);
-        child_genome.hue = (child_genome.hue + shift).rem_euclid(1.0);
+        child_genome.hue = self.clearest_hue((child_genome.hue + shift).rem_euclid(1.0));
 
         let new_id = self.register_founder(child_genome.clone(), step, generation, parent_clade_id);
         (new_id, true)
+    }
+
+    /// Creatures vary a little in shade, but never drift out of their lineage's colour.
+    fn keep_to_family_hue(&self, clade_id: u32, genome: &mut Genome) {
+        let Some(clade) = self.clades.get(&clade_id) else {
+            return;
+        };
+        let drift = (genome.hue - clade.founder_hue + 1.5).rem_euclid(1.0) - 0.5;
+        let shade = drift.clamp(-FAMILY_HUE_SPREAD, FAMILY_HUE_SPREAD);
+        genome.hue = (clade.founder_hue + shade).rem_euclid(1.0);
+    }
+
+    /// Of evenly spaced hues starting at `preferred`, the one furthest from any living lineage.
+    pub(super) fn clearest_hue(&self, preferred: f32) -> f32 {
+        let crowd = |hue: f32| {
+            self.live_counts
+                .iter()
+                .filter(|&(_, &alive)| alive > 0)
+                .filter_map(|(id, &alive)| Some((self.clades.get(id)?.founder_hue, alive)))
+                .map(|(other, alive)| {
+                    let apart = Genome::circular_hue_distance(hue, other);
+                    // A lineage of one or two is easy to miss, so it may sit closer.
+                    if alive < 3 {
+                        apart * 2.0
+                    } else {
+                        apart
+                    }
+                })
+                .fold(f32::INFINITY, f32::min)
+        };
+        let mut best = (preferred, crowd(preferred));
+        for i in 1..HUE_CHOICES {
+            let hue = (preferred + i as f32 / HUE_CHOICES as f32).rem_euclid(1.0);
+            let room = crowd(hue);
+            if room > best.1 {
+                best = (hue, room);
+            }
+        }
+        best.0
     }
 
     /// Record one telemetry snapshot, prune extinct unpinned clades, and preserve
@@ -637,6 +683,7 @@ impl CladeRegistry {
             eyed_share: 0.0,
             armored_share: 0.0,
             rescued_spores: 0,
+            deaths: DeathTally::default(),
         }
     }
 

@@ -67,6 +67,7 @@ fn make_debris_cell(
         toxin: org.genome.toxin,
         camouflage: org.genome.camouflage,
         infection: org.infection,
+        sinks: false,
     }
 }
 
