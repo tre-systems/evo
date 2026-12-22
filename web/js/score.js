@@ -1,21 +1,22 @@
 // The score: pure musical decisions with no Web Audio dependency.
 //
-// Every lineage (clade) owns a short looping motif. A daughter lineage inherits its
-// parent's motif with one or two mutations, so related creatures sing related tunes.
-// Motifs are stored as steps on a ladder of notes from the current harmonic field, so every
-// lineage follows the harmony together.
+// Lineages play their own tunes (`motifs.js`) over a shared harmony (`harmony.js`), and the piece
+// moves through long sections with different players (`form.js`). Tunes are steps on a ladder of
+// notes from the current harmonic field, so every lineage follows the harmony together.
 //
 // The writing follows Multivibrator's ambient pieces: long fields with close upper voices over
 // a slow foundation, one running sequence at most, and everything else in augmentation.
 
+import { Form } from "./form.js?v=dev";
+import { HABITAT_MUSIC, ladderNote, transpose } from "./harmony.js?v=dev";
+import { createMotif, mutateMotif } from "./motifs.js?v=dev";
+
 export const SINGER_STRIDE = 9;
 export const ROLE_NAMES = ["grazer", "producer", "swimmer", "sighted", "hunter", "armored"];
 const MAX_PARTS = 4;
-const STEPS_PER_BAR = 8;
+export const STEPS_PER_BAR = 8;
 const BARS_PER_PHRASE = 4;
-const PHRASES_PER_FIELD = 2;
-// The foundation drops out and the pad recedes in one phrase of every four.
-const PHRASES_PER_BREATH = 4;
+const STEPS_PER_PHRASE = STEPS_PER_BAR * BARS_PER_PHRASE;
 // The cast changes only between phrases, and a seated lineage must be clearly outgrown to lose
 // its place, so a tune is heard long enough to be recognized.
 const PHRASES_PER_CAST = 2;
@@ -24,156 +25,30 @@ const INCUMBENT_BONUS = 0.12;
 const NIGHTFALL = 0.6;
 const NIGHT_PARTS = 2;
 const NIGHT_PAD_LEVEL = 0.7;
-
-// A harmonic field is [bass, pad voices, notes the lineages may sing], all in MIDI. `bright` is
-// heard while the ecosystem photosynthesizes in peace, `tense` while hunters are common or the
-// sun is blotted out. Each habitat takes its harmony and pace from one or two released pieces.
-export const HABITAT_MUSIC = [
-  {
-    name: "Tidal Pool", // The Lost Signal
-    bpm: 72,
-    bright: [
-      [38, [57, 62, 65], [50, 57, 60, 62, 65]],
-      [38, [58, 62, 65], [50, 53, 58, 62, 65]],
-      [43, [58, 62, 67], [50, 55, 58, 62, 65]],
-      [41, [57, 60, 65], [48, 53, 57, 60, 65]],
-      [36, [55, 60, 64], [48, 55, 57, 60, 64]],
-      [38, [57, 62, 64], [50, 57, 60, 62, 64]],
-    ],
-    tense: [
-      [45, [57, 60, 64], [52, 57, 60, 64, 67]],
-      [40, [55, 58, 62], [50, 52, 55, 58, 62]],
-      [45, [58, 62, 64], [52, 57, 58, 62, 64]],
-      [38, [58, 62, 65], [50, 53, 58, 62, 65]],
-    ],
-  },
-  {
-    name: "Abyssal Gradient", // Occlusion's open D, then Membrane's semitone and fifth
-    bpm: 60,
-    bright: [
-      [38, [50, 57, 64], [50, 57, 62, 64]],
-      [40, [52, 59, 62], [50, 52, 59, 62]],
-      [38, [50, 57, 61], [50, 57, 61, 64]],
-    ],
-    tense: [
-      [42, [54, 55, 61], [54, 55, 61]],
-      [38, [50, 55, 61], [50, 55, 61]],
-      [37, [49, 50, 56], [49, 50, 56]],
-      [40, [52, 53, 59], [52, 53, 59]],
-    ],
-  },
-  {
-    name: "Open Pelagic", // Ship in Transit
-    bpm: 54,
-    bright: [
-      [38, [50, 57, 64], [50, 52, 57, 62, 64]],
-      [34, [50, 57, 65], [50, 53, 57, 62, 65]],
-      [40, [55, 59, 66], [52, 55, 59, 62, 66]],
-    ],
-    tense: [
-      [43, [58, 62, 69], [50, 55, 58, 62, 69]],
-      [34, [57, 62, 65], [50, 53, 57, 62, 65]],
-      [40, [55, 58, 62], [50, 52, 55, 58, 62]],
-    ],
-  },
-  {
-    name: "Primordial Soup", // Concentric Vibrations, then Valley's Phrygian shadow
-    bpm: 60,
-    bright: [
-      [38, [53, 57, 60, 64], [50, 53, 57, 60, 64]],
-      [41, [55, 57, 60, 64], [48, 53, 55, 57, 60]],
-      [34, [53, 57, 60, 65], [50, 53, 57, 60, 65]],
-      [43, [53, 57, 58, 62], [50, 55, 57, 58, 62]],
-    ],
-    tense: [
-      [40, [52, 55, 59], [52, 55, 57, 59]],
-      [41, [53, 57, 60], [52, 53, 57, 60]],
-      [45, [52, 55, 59], [52, 55, 57, 59]],
-      [47, [54, 57, 60], [52, 54, 57, 60]],
-    ],
-  },
-];
+// Tension and the leading lineage's share are averaged over most of a minute, at about six
+// readings a second, so a single hunt does not turn the harmony.
+const SLOW = 0.0036;
+const TENSE_ABOVE = 0.42;
+const BRIGHT_BELOW = 0.3;
+// A branch is told at most this often: the parent's tune for half a phrase, then the daughter's.
+const BRANCH_EVERY_SEC = 120;
+const BRANCH_INSTRUMENT = 0;
 
 // How each instrument carries a tune, in the order of `INSTRUMENTS`: `stride` stretches the motif
 // to that many eighth notes per step, `base` is its register, and `rest` is how often it falls
 // silent, as one phrase in every `rest`.
 const MANNERS = [
   { stride: 4, base: 57, rest: 2 }, // tape flute
-  { stride: 8, base: 53, rest: 3 }, // tape choir
+  { stride: 4, base: 53, rest: 3 }, // tape choir
   { stride: 1, base: 48, rest: 4 }, // sequencer
   { stride: 3, base: 60, rest: 3 }, // vibraphone
-  { stride: 8, base: 43, rest: 3 }, // tape cello
+  { stride: 6, base: 43, rest: 3 }, // tape cello
   { stride: 4, base: 52, rest: 2 }, // resonator
 ];
 
-// What each role plays when its own instrument is already taken, so lineages that live alike
-// still sound apart. Numbers are instrument indices, in `ROLE_NAMES` order. Nobody stands in for
-// the sequencer, so at most one sequence runs at a time.
+// What each role plays when its own instrument is taken, or is sitting this section out. Numbers
+// are instrument indices, in `ROLE_NAMES` order. The sequence is handed out last.
 const UNDERSTUDIES = [[3, 5, 1], [0, 3, 4], [1, 3, 5], [5, 0, 1], [5, 1, 0], [3, 4, 1]];
-
-export function midiToHz(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
-/** Small deterministic generator so a lineage always sings the same tune. */
-export function seededRandom(seed) {
-  let s = (Math.imul(seed | 0, 0x9e3779b1) ^ 0x5bd1e995) >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s >>>= 0;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    s >>>= 0;
-    return s / 4294967296;
-  };
-}
-
-/** A fresh motif: `null` is a rest, numbers are ladder steps. */
-export function createMotif(seed) {
-  const rnd = seededRandom(seed);
-  const length = [6, 7, 8, 10, 12][Math.floor(rnd() * 5)];
-  const steps = new Array(length).fill(null);
-  let degree = Math.floor(rnd() * 5);
-  steps[0] = degree;
-  for (let i = 1; i < length; i++) {
-    if (rnd() > (i % 2 === 0 ? 0.62 : 0.3)) continue;
-    const leap = rnd() < 0.2 ? 3 : rnd() < 0.55 ? 1 : 2;
-    degree += rnd() < (degree > 4 ? 0.25 : degree < 1 ? 0.8 : 0.5) ? leap : -leap;
-    degree = Math.max(-2, Math.min(8, degree));
-    steps[i] = degree;
-  }
-  if (steps.filter((s) => s !== null).length < 3) {
-    steps[2] = steps[0] + 2;
-    steps[4] = steps[0] + 1;
-  }
-  return steps;
-}
-
-/** The parent's motif with one or two audible changes. */
-export function mutateMotif(parent, seed) {
-  const rnd = seededRandom(seed ^ 0x3c6ef372);
-  const steps = parent.slice();
-  const edits = rnd() < 0.4 ? 2 : 1;
-  for (let e = 0; e < edits; e++) {
-    const i = 1 + Math.floor(rnd() * (steps.length - 1));
-    if (steps[i] === null) {
-      steps[i] = Math.max(-2, Math.min(8, (steps[0] ?? 0) + Math.floor(rnd() * 5) - 1));
-    } else if (rnd() < 0.3 && steps.filter((s) => s !== null).length > 3) {
-      steps[i] = null;
-    } else {
-      steps[i] = Math.max(-2, Math.min(8, steps[i] + (rnd() < 0.5 ? 1 : -1) * (rnd() < 0.6 ? 1 : 2)));
-    }
-  }
-  if (rnd() < 0.22 && steps.length < 12) steps.push(null);
-  return steps;
-}
-
-/** Note `step` rungs up a ladder built from `pitches`, starting near `baseMidi`. */
-export function ladderNote(pitches, baseMidi, step) {
-  const pcs = [...new Set(pitches.map((p) => (((p - baseMidi) % 12) + 12) % 12))].sort((a, b) => a - b);
-  const n = pcs.length;
-  return baseMidi + pcs[((step % n) + n) % n] + Math.floor(step / n) * 12;
-}
 
 /** Summarise the living chorus into one entry per lineage, largest first. */
 export function gatherLineages(chorus) {
@@ -208,24 +83,38 @@ export class Score {
     this.lineages = [];
     this.parts = [];
     this.featured = null;
-    this.tension = 0;
-    this.night = 0;
-    this.resting = new Set();
-    this.mode = "bright";
     this.setHabitat(0);
   }
 
   setHabitat(mode) {
     this.habitat = HABITAT_MUSIC[mode] ?? HABITAT_MUSIC[0];
     this.stepSec = 60 / this.habitat.bpm / 2;
+    this.form = new Form(this.stepSec * STEPS_PER_PHRASE);
     this.restart();
   }
 
+  /** Begin the piece again, from its first section and its first chord. */
   restart() {
     this.step = 0;
     this.phrase = 0;
-    this.phrasesInMode = 0;
-    this.field = this.habitat[this.mode][0];
+    this.form.restart();
+    this.tension = null;
+    this.lead = null;
+    this.night = 0;
+    this.resting = new Set();
+    this.mode = "bright";
+    // Each mood keeps its place, so returning to one carries on from where it stopped.
+    this.places = { bright: 0, tense: 0 };
+    this.field = this.fieldHere();
+    this.met = new Set();
+    this.branch = null;
+    this.lastBranch = -Infinity;
+  }
+
+  /** The field at the current mood's place, in the section's key. */
+  fieldHere() {
+    const fields = this.habitat[this.mode];
+    return transpose(fields[this.places[this.mode] % fields.length], this.habitat.keys[this.form.name]);
   }
 
   /** Forget every lineage, as when a new world is seeded. */
@@ -234,10 +123,6 @@ export class Score {
     this.lineages = [];
     this.parts = [];
     this.featured = null;
-    this.tension = 0;
-    this.night = 0;
-    this.resting = new Set();
-    this.mode = "bright";
     this.restart();
   }
 
@@ -267,7 +152,10 @@ export class Score {
   listen(chorus, tension, featured = null, night = 0) {
     this.learn(chorus);
     this.night = night;
-    this.tension += (Math.max(0, Math.min(1, tension)) - this.tension) * 0.08;
+    const felt = Math.max(0, Math.min(1, tension));
+    const lead = this.lineages[0]?.share ?? 0;
+    this.tension = this.tension === null ? felt : this.tension + (felt - this.tension) * SLOW;
+    this.lead = this.lead === null ? lead : this.lead + (lead - this.lead) * SLOW;
     const soloist = this.featured?.cladeId;
     this.featured = featured && this.lineages.some((l) => l.id === featured.cladeId) ? featured : null;
     this.refresh();
@@ -284,24 +172,33 @@ export class Score {
 
   /** Choose which lineages are heard. A part that stays keeps its seat, instrument and register. */
   arrange() {
+    const size = Math.max(this.form.section.parts, this.featured ? 1 : 0);
     const seated = new Map(this.parts.map((p) => [p.id, p]));
     const rank = (l) =>
       l.share + (seated.has(l.id) ? INCUMBENT_BONUS : 0) + (l.id === this.featured?.cladeId ? 9 : 0);
-    const chosen = [...this.lineages].sort((a, b) => rank(b) - rank(a)).slice(0, MAX_PARTS);
+    const chosen = [...this.lineages].sort((a, b) => rank(b) - rank(a)).slice(0, size);
     const staying = chosen.filter((l) => seated.has(l.id)).map((l) => seated.get(l.id));
-    const freeSeats = Array.from({ length: MAX_PARTS }, (_, i) => i).filter((i) => !staying.some((p) => p.seat === i));
-    const taken = new Set(staying.map((p) => p.instrument));
-    this.parts = chosen.map((l) => {
-      if (seated.has(l.id)) return seated.get(l.id);
-      const instrument = this.castInstrument(l.role, taken);
-      taken.add(instrument);
-      return { ...l, seat: freeSeats.shift(), instrument };
-    });
+    const freeSeats = Array.from({ length: size }, (_, i) => i).filter((i) => !staying.some((p) => p.seat === i));
+    const cast = this.castInstruments(chosen, staying);
+    this.parts = chosen.map((l) => seated.get(l.id) ?? { ...l, seat: freeSeats.shift(), instrument: cast.get(l.id) });
   }
 
-  /** A lineage plays its role's own instrument, or an understudy's if that is taken. */
-  castInstrument(role, taken) {
-    return [role, ...UNDERSTUDIES[role]].find((i) => !taken.has(i)) ?? role;
+  /** Give newcomers instruments: their role's own if it is free, then a relative of it, then any. */
+  castInstruments(chosen, staying) {
+    const { players } = this.form.section;
+    const taken = new Set(staying.map((p) => p.instrument));
+    const cast = new Map(staying.map((p) => [p.id, p.instrument]));
+    const choices = [(l) => [l.role], (l) => UNDERSTUDIES[l.role], () => [...players].reverse()];
+    for (const choose of choices) {
+      for (const l of chosen) {
+        if (cast.has(l.id)) continue;
+        const instrument = choose(l).find((i) => players.includes(i) && !taken.has(i));
+        if (instrument === undefined) continue;
+        cast.set(l.id, instrument);
+        taken.add(instrument);
+      }
+    }
+    return cast;
   }
 
   /** The tunes along one line of descent, given newest first, each varied from the one after it. */
@@ -329,40 +226,98 @@ export class Score {
   /** Advance one eighth-note and return the musical events that fall on it. */
   advance() {
     const events = [];
-    const stepsPerPhrase = STEPS_PER_BAR * BARS_PER_PHRASE;
-    if (this.step % stepsPerPhrase === 0) events.push(...this.nextPhrase(this.step / stepsPerPhrase));
-    for (const part of this.parts) {
-      const note = this.partNote(part);
+    if (this.step % STEPS_PER_PHRASE === 0) events.push(...this.nextPhrase(this.step / STEPS_PER_PHRASE));
+    for (const note of this.branch ? [this.branchNote()] : this.parts.map((p) => this.partNote(p))) {
       if (note) events.push(note);
     }
     this.step += 1;
     return events;
   }
 
-  /** Breathe the pad and foundation again, moving to a new field when one is due. */
+  /** Breathe the pad and foundation again, moving the form, cast and harmony when they are due. */
   nextPhrase(phrase) {
     this.phrase = phrase;
-    if (phrase % PHRASES_PER_CAST === 0 || this.parts.length < MAX_PARTS) this.arrange();
+    const isNewSection = phrase > 0 && this.form.advance(this.slowFacts());
+    if (isNewSection) this.parts = [];
+    if (isNewSection || phrase % PHRASES_PER_CAST === 0 || this.parts.length < this.form.section.parts) this.arrange();
     const isNight = this.night > NIGHTFALL;
+    const heard = Math.min(this.form.entered(), isNight ? NIGHT_PARTS : MAX_PARTS);
     const bySeat = [...this.parts].sort((a, b) => a.seat - b.seat);
-    this.resting = new Set(isNight ? bySeat.slice(NIGHT_PARTS).map((p) => p.id) : []);
-    const before = this.mode;
-    if (this.tension > 0.52) this.mode = "tense";
-    else if (this.tension < 0.38) this.mode = "bright";
-    this.phrasesInMode = this.mode === before && phrase > 0 ? this.phrasesInMode + 1 : 0;
-    const fields = this.habitat[this.mode];
-    this.field = fields[Math.floor(this.phrasesInMode / PHRASES_PER_FIELD) % fields.length];
-    const seconds = this.stepSec * STEPS_PER_BAR * BARS_PER_PHRASE;
-    const exposed = phrase % PHRASES_PER_BREATH === PHRASES_PER_BREATH - 1;
-    const level = (exposed ? 0.4 : 1) * (isNight ? NIGHT_PAD_LEVEL : 1);
+    this.resting = new Set(bySeat.slice(heard).map((p) => p.id));
+    this.branch = this.findBranch();
+    for (const p of this.parts) this.met.add(p.id);
+    this.moveHarmony(phrase > 0, isNewSection);
+
+    const seconds = this.stepSec * STEPS_PER_PHRASE;
+    const level = this.form.padLevel() * (isNight ? NIGHT_PAD_LEVEL : 1);
     const events = [{ type: "pad", midis: this.field[1], mode: this.mode, seconds, level }];
-    if (!exposed) events.push({ type: "bass", midi: this.field[0], seconds });
+    if (!this.form.isExposed()) events.push({ type: "bass", midi: this.field[0], seconds });
     return events;
+  }
+
+  slowFacts() {
+    const bySeat = [...this.parts].sort((a, b) => a.seat - b.seat);
+    return {
+      lead: this.lead ?? 0,
+      tension: this.tension ?? 0,
+      leader: bySeat[0]?.id ?? null,
+      living: new Set(this.lineages.map((l) => l.id)),
+    };
+  }
+
+  /** Settle the mood, and move to its next field when this one has been held long enough. */
+  moveHarmony(started, isNewSection) {
+    const before = this.mode;
+    if (this.tension > TENSE_ABOVE) this.mode = "tense";
+    else if (this.tension < BRIGHT_BELOW) this.mode = "bright";
+    // A branch compares two tunes, so the chord holds still beneath them.
+    if (started && !this.branch && this.form.harmonyIsDue()) this.places[before] += 1;
+    if (isNewSection || !this.branch) this.field = this.fieldHere();
+  }
+
+  /** A lineage that has just joined, whose parent has been heard, if one is due to be introduced. */
+  findBranch() {
+    if (this.form.phase !== "open" || this.featured) return null;
+    if ((this.phrase - this.lastBranch) * STEPS_PER_PHRASE * this.stepSec < BRANCH_EVERY_SEC) return null;
+    const daughter = this.parts.find((p) => !this.met.has(p.id) && p.parent !== p.id && this.met.has(p.parent));
+    if (!daughter) return null;
+    this.lastBranch = this.phrase;
+    return { parent: daughter.parent, daughter: daughter.id, hue: daughter.hue };
+  }
+
+  /** The parent's tune, then the daughter's, on one instrument at one speed over one chord. */
+  branchNote() {
+    const half = STEPS_PER_PHRASE / 2;
+    const at = this.step % STEPS_PER_PHRASE;
+    const cladeId = at < half ? this.branch.parent : this.branch.daughter;
+    const motif = this.motifs.get(cladeId);
+    const degree = motif[at % half];
+    if (degree === null || degree === undefined) return null;
+    const lineage = this.lineages.find((l) => l.id === cladeId);
+    const singer = lineage?.singers[at % lineage.singers.length];
+    return {
+      type: "note",
+      lead: true,
+      branch: at < half ? "parent" : "daughter",
+      cladeId,
+      singerId: singer?.id ?? 0,
+      x: singer?.x ?? null,
+      instrument: BRANCH_INSTRUMENT,
+      midi: ladderNote(this.field[2], MANNERS[BRANCH_INSTRUMENT].base, degree),
+      velocity: at % half === 0 ? 0.85 : 0.72,
+      seconds: this.gapAfter(motif, at % half) * this.stepSec,
+    };
+  }
+
+  /** Whether events in the tank should keep quiet, for a near-silence or a branch. */
+  isHushed() {
+    return this.form.phase === "still" || this.branch !== null;
   }
 
   partNote(part) {
     const solo = part.id === this.featured?.cladeId;
-    const { stride, base, rest } = MANNERS[part.instrument];
+    const { base, rest, ...manner } = MANNERS[part.instrument];
+    const stride = Math.max(1, manner.stride / (this.form.section.pace ?? 1));
     if (!solo && this.resting.has(part.id)) return null;
     // Each lineage withdraws for a phrase now and then, at a different time from the others.
     if (!solo && (this.phrase + part.seat + 1) % (rest + 1) === 0) return null;
@@ -384,6 +339,7 @@ export class Score {
     const accent = index === 0 ? 1 : 0.76 + 0.12 * this.random();
     return {
       type: "note",
+      lead: solo || (!this.featured && part.seat === 0),
       cladeId: part.id,
       singerId: singer.id,
       x: singer.x,

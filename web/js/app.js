@@ -1933,6 +1933,8 @@ class EvoApp {
           dimmed: this.simulation.get_shock_state()[0] > 0,
         });
         this.notes.showBand(this.audio.ensemble());
+        const branch = this.audio.takeBranch();
+        if (branch && !this.isCardOpen()) this.notes.tellBranch(branch, now);
       }
       for (const { id, cladeId, strength } of this.audio.takeSung()) {
         this.simulation.sing(id, strength);

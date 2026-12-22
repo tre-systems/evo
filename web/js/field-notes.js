@@ -77,7 +77,7 @@ export class FieldNotes {
 
   /** Called about once a second with the current world. */
   observe(now, chorus, payload, generation, tick) {
-    if (this.naturalist.known && now < (this.introUntil ?? 0)) return;
+    if (this.naturalist.known && now < Math.max(this.introUntil ?? 0, this.quietUntil ?? 0)) return;
     const lineages = gatherLineages(chorus);
     const note = this.naturalist.observe(now / 1000, { lineages, payload, generation, tick });
     if (note) this.show(note);
@@ -95,6 +95,12 @@ export class FieldNotes {
     this.note.classList.add("is-visible");
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => this.note.classList.remove("is-visible"), NOTE_VISIBLE_MS);
+  }
+
+  /** Say what the two tunes now playing are, and leave the words up while they sound. */
+  tellBranch({ daughter, hue }, now) {
+    this.show({ text: "A lineage has branched. First its parent's tune, then its own.", hue, cladeId: daughter });
+    this.quietUntil = now + NOTE_VISIBLE_MS;
   }
 
   /** List the lineages now playing, one chip each. */

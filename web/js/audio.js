@@ -1,15 +1,17 @@
 // Evo soundscape engine: turns the score into sound, entirely in Web Audio.
 //
 // Signal path:
-//   instruments ─┬─ dry ───────────────┐
-//                ├─ echo (tempo-synced)┤
-//                └─ hall (convolver) ──┴─ tone ─ glue compressor ─ limiter ─ ceiling ─ volume
+//   stage (band, pad, cues) ─┬─ dry ────────────────┐
+//                            ├─ echo (tempo-synced) ┤
+//                            └─ hall (convolver) ───┴─ tone ─ glue compressor ─ limiter ─ ceiling ─ volume
 //   water bed (filtered noise + bubbles) ─ tone
 //
 // The engine owns timing (a look-ahead scheduler on the score's eighth-note grid), space and
 // loudness. `score.js` decides what is played; `instruments.js` decides how it sounds.
 
-import { Score, seededRandom } from "./score.js?v=dev";
+import { seededRandom } from "./motifs.js?v=dev";
+import { Score, STEPS_PER_BAR } from "./score.js?v=dev";
+import { Stage } from "./stage.js?v=dev";
 import { bass, bubble, clack, collapse, INSTRUMENTS, pad, sting } from "./instruments.js?v=dev";
 
 const LOOKAHEAD_SEC = 0.4;
@@ -19,6 +21,7 @@ const CUE_HEADROOM = 6;
 // A family's tune before and after a leap is played on the vibraphone, with a breath between.
 const TUNE_INSTRUMENT = 3;
 const TUNE_GAP_STEPS = 3;
+const ECHO_CLEAR_SEC = 3;
 const HALL_SEC = 7.5;
 
 // Colour of the water in each habitat: bed level, pad brightness, hall wetness, echo share.
@@ -31,8 +34,7 @@ const WATER = [
 
 // Positions in the 35-float vector from `WebSimulation::audio_features()`.
 const F = {
-  population: 0, speed: 8, bites: 9, photo: 12, jaw: 15, eventPan: 18, speciationHue: 19,
-  divisions: 20, lysis: 21, deflect: 22, depth: 23, solar: 24, mutagen: 25, venom: 28,
+  population: 0, speed: 8, bites: 9, photo: 12, jaw: 15, eventPan: 18, lysis: 21, deflect: 22, depth: 23, solar: 24, mutagen: 25, venom: 28,
   mating: 30, spores: 33,
 };
 
@@ -117,6 +119,7 @@ export class AudioEngine {
     this.sung = [];
     this.tunesUntil = 0;
     this.tuneStrip = null;
+    this.branch = null;
     this.cueAt = {};
     this.solo = null;
     this.nextStepTime = 0;
@@ -147,7 +150,6 @@ export class AudioEngine {
     };
 
     this.mix = gain(0.8);
-    this.padBus = gain(1.0);
     this.hallSend = gain(0.9);
     this.echoSend = gain(0.25);
 
@@ -171,8 +173,7 @@ export class AudioEngine {
     merger.connect(this.mix);
     merger.connect(gain(0.3)).connect(this.hallSend);
 
-    this.padBus.connect(this.mix);
-    this.padBus.connect(gain(0.55)).connect(this.hallSend);
+    this.stage = this.newStage();
     this.buildWater(gain, biquad);
 
     const tape = ctx.createWaveShaper();
@@ -209,6 +210,10 @@ export class AudioEngine {
       .connect(ceiling)
       .connect(this.output)
       .connect(ctx.destination);
+  }
+
+  newStage() {
+    return new Stage(this.ctx, { mix: this.mix, hall: this.hallSend, echo: this.echoSend });
   }
 
   /** Endless water: a dark brown-noise bed that swells slowly and brightens with movement. */
@@ -264,14 +269,24 @@ export class AudioEngine {
     if (this.enabled && !this.suspended) glide(this.output.gain, this.volume, this.ctx.currentTime, 0.08);
   }
 
+  /** The band bows out over the old water, and the new music begins a bar later. */
   setHabitat(mode) {
     this.habitatMode = WATER[mode] ? mode : 0;
     this.water = WATER[this.habitatMode];
     this.score.setHabitat(this.habitatMode);
     const now = this.ctx.currentTime;
-    const eighth = this.score.stepSec;
-    this.echoL.delayTime.setTargetAtTime(eighth * 1.5, now, 0.05);
-    this.echoR.delayTime.setTargetAtTime(eighth * 1.5, now, 0.05);
+    this.stage.bow();
+    this.stage = this.newStage();
+    this.voiceEnds = [];
+    this.sung = [];
+    this.tunesUntil = 0;
+    // The very first music has nothing to follow, so it starts at once.
+    this.nextStepTime = now && now + STEPS_PER_BAR * this.score.stepSec;
+    // Retune the echo once it has emptied, or the old notes would slide in pitch.
+    for (const echo of [this.echoL, this.echoR]) {
+      echo.delayTime.cancelScheduledValues(now);
+      echo.delayTime.setValueAtTime(this.score.stepSec * 1.5, now && now + ECHO_CLEAR_SEC);
+    }
     glide(this.hallSend.gain, this.water.hall, now, 0.6);
     glide(this.echoSend.gain, this.water.echo, now, 0.6);
   }
@@ -279,7 +294,7 @@ export class AudioEngine {
   /** A new world: forget its lineages and their tunes. */
   reset() {
     this.score.reset();
-    this.sung.length = 0;
+    this.branch = null;
     this.stopTunes();
     this.solo = null;
   }
@@ -314,7 +329,7 @@ export class AudioEngine {
     glide(this.bedTone.frequency, 170 + 260 * this.light + 220 * f(F.speed), now, 1.2);
 
     this.voiceEnds = this.voiceEnds.filter((end) => end > now);
-    if (!paused && now >= this.tunesUntil) this.answerEvents(f, now);
+    if (!paused && now >= this.tunesUntil && !this.score.isHushed()) this.answerEvents(f, now);
     this.schedule(now, paused, f(F.population));
   }
 
@@ -352,6 +367,7 @@ export class AudioEngine {
       return [start, at - step].map((t) => (t - begin) * 1000);
     });
     this.tunesUntil = at;
+    this.stage.lean(this.nextStepTime, at - this.nextStepTime);
     return spans;
   }
 
@@ -363,17 +379,31 @@ export class AudioEngine {
   }
 
   perform(event, time, paused) {
+    const isOpen = !paused && time >= this.tunesUntil;
     if (event.type === "pad") {
-      pad(this.kit(), this.padBus, time, event.midis, event.seconds, this.light ?? 0.6, event.level);
+      if (isOpen && this.score.branch) this.branch = { time, ...this.score.branch };
+      pad(this.kit(), this.stage.pad, time, event.midis, event.seconds, this.light ?? 0.6, event.level);
     } else if (event.type === "bass") {
-      bass(this.kit(), this.mix, time, event.midi, event.seconds, 0.14);
-    } else if (!paused && time >= this.tunesUntil && this.voiceEnds.length < MAX_VOICES - CUE_HEADROOM) {
-      const instrument = INSTRUMENTS[event.instrument];
-      const human = time + Math.random() * 0.014;
-      const out = this.place(this.worldToPan(event.x) * 0.6, instrument.space, 0.62);
-      this.track(instrument.play(this.kit(), out, human, event.midi, event.velocity, event.seconds));
-      this.sung.push({ time: human, id: event.singerId, cladeId: event.cladeId, strength: event.velocity });
+      bass(this.kit(), this.stage.dry, time, event.midi, event.seconds, 0.14);
+    } else if (isOpen && this.voiceEnds.length < MAX_VOICES - CUE_HEADROOM) {
+      this.performNote(event, time + Math.random() * 0.014);
     }
+  }
+
+  performNote(event, time) {
+    const instrument = INSTRUMENTS[event.instrument];
+    const out = this.place(event.x === null ? 0 : this.worldToPan(event.x) * 0.6, instrument.space, 0.62);
+    this.track(instrument.play(this.kit(), out, time, event.midi, event.velocity, event.seconds));
+    if (event.lead) this.stage.lean(time, event.seconds);
+    this.sung.push({ time, id: event.singerId, cladeId: event.cladeId, strength: event.velocity });
+  }
+
+  /** The branch whose tunes have just begun to sound, once, so the page can say so. */
+  takeBranch() {
+    if (!this.branch || this.branch.time > this.ctx.currentTime) return null;
+    const { branch } = this;
+    this.branch = null;
+    return branch;
   }
 
   /** Creatures whose notes have sounded since the last call, for lighting them up. */
@@ -413,10 +443,9 @@ export class AudioEngine {
     const wet = ctx.createGain();
     wet.gain.value = space;
     strip.connect(panner);
-    panner.connect(this.mix);
+    panner.connect(this.stage.dry);
     panner.connect(wet);
-    wet.connect(this.hallSend);
-    wet.connect(this.echoSend);
+    wet.connect(this.stage.wet);
     return strip;
   }
 
@@ -453,9 +482,6 @@ export class AudioEngine {
     const cue = (name, index, gap, play) => {
       if (f(index) > 0.02 && this.ready(name, gap)) play(clamp01(f(index)));
     };
-    cue("birth", F.divisions, 6, (v) =>
-      this.playCue(3, [3], { pan, velocity: 0.18 + 0.14 * v })
-    );
     cue("death", F.lysis, 9, (v) =>
       this.track(collapse(this.kit(), this.place(pan, 0.4), now + 0.01, 0.24 + 0.24 * v))
     );
@@ -465,7 +491,7 @@ export class AudioEngine {
     cue("venom", F.venom, 5, (v) =>
       this.track(sting(this.kit(), this.place(pan, 0.5), now + 0.01, this.score.cueMidi(3), 0.4 + 0.4 * v))
     );
-    cue("courtship", F.mating, 12, () => {
+    cue("courtship", F.mating, 90, () => {
       const when = this.nextBeat();
       this.playCue(1, [2, 3], { pan: pan - 0.2, velocity: 0.42, spacing: 6, when });
       this.playCue(1, [0, 1], { pan: pan + 0.2, velocity: 0.36, spacing: 6, when });
@@ -473,9 +499,6 @@ export class AudioEngine {
     cue("spores", F.spores, 4, () => {
       for (let i = 0; i < 4; i++) this.oneBubble(now + 0.02 + i * 0.05, pan, 360 + Math.random() * 340, 0.03);
     });
-    if (f(F.speciationHue) >= 0 && this.ready("speciation", 8)) {
-      this.playCue(0, [0, 2, 1], { pan, velocity: 0.62, base: 62, spacing: 3 });
-    }
   }
 
   oneBubble(time, pan, hz, velocity) {

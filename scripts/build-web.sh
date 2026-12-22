@@ -69,7 +69,12 @@ patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\
 patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/field-notes.js
 patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/audio.js
 patch_file "s|from \"\./instruments\.js?v=[^\"]*\"|from \"./instruments.js?v=$CACHE_VERSION\"|g" web/js/audio.js
-patch_file "s|from \"\./score\.js?v=[^\"]*\"|from \"./score.js?v=$CACHE_VERSION\"|g" web/js/instruments.js
+patch_file "s|from \"\./motifs\.js?v=[^\"]*\"|from \"./motifs.js?v=$CACHE_VERSION\"|g" web/js/audio.js
+patch_file "s|from \"\./stage\.js?v=[^\"]*\"|from \"./stage.js?v=$CACHE_VERSION\"|g" web/js/audio.js
+patch_file "s|from \"\./harmony\.js?v=[^\"]*\"|from \"./harmony.js?v=$CACHE_VERSION\"|g" web/js/instruments.js
+patch_file "s|from \"\./form\.js?v=[^\"]*\"|from \"./form.js?v=$CACHE_VERSION\"|g" web/js/score.js
+patch_file "s|from \"\./harmony\.js?v=[^\"]*\"|from \"./harmony.js?v=$CACHE_VERSION\"|g" web/js/score.js
+patch_file "s|from \"\./motifs\.js?v=[^\"]*\"|from \"./motifs.js?v=$CACHE_VERSION\"|g" web/js/score.js
 patch_file "s|from \"\./hud\.js?v=[^\"]*\"|from \"./hud.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./jump\.js?v=[^\"]*\"|from \"./jump.js?v=$CACHE_VERSION\"|g" web/js/app.js
 patch_file "s|from \"\./then-now\.js?v=[^\"]*\"|from \"./then-now.js?v=$CACHE_VERSION\"|g" web/js/app.js

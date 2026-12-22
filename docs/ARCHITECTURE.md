@@ -56,9 +56,13 @@ src/
 web/                       # Cloudflare Pages deploy root (index.html, biology.html, sound.html, css/, js/, sw.js, _headers)
 ├── js/app.js              # Boot, frame loop, input, Lab controls
 ├── js/hud.js              # Specimen inspector, fossil record, Muller ribbon
-├── js/score.js            # What is played: lineage motifs, harmony, arrangement (pure)
+├── js/score.js            # What is played: cast, phrases and branches (pure)
+├── js/form.js             # Long form: sections, near-silences and how long chords hold (pure)
+├── js/harmony.js          # Harmonic fields, keys and tempo of each habitat (pure)
+├── js/motifs.js           # Lineage tunes and their inheritance (pure)
 ├── js/instruments.js      # How it sounds: synthesized voices
 ├── js/audio.js            # Scheduling, space, loudness, event cues
+├── js/stage.js            # The band's shared fade and the pad's dip under a lead
 ├── js/naturalist.js       # What is worth saying about the population (pure)
 ├── js/traits.js           # Whether each new organ spreads or stays rare (pure)
 ├── js/days.js             # What a night costs, and today against yesterday (pure)
@@ -71,7 +75,7 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/viewport.js         # Small-screen framing and drawing resolution (pure)
 ├── css/family.css        # Family notice and trace card
 └── css/phone.css          # Phone layouts, upright and on their side
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, test-family.mjs, render/check-diagrams.mjs
+scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-form.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, test-family.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -84,7 +88,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically. A seed replays exactly within one build, but native and WebAssembly builds round some math functions differently and drift apart, so habitat showcase seeds are chosen by running the WebAssembly build.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js`, `family.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `field-notes.js`, `then-now.js`, `family-notice.js` and `trace-card.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `score.js`, `form.js`, `harmony.js`, `motifs.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js`, `family.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `stage.js`, `field-notes.js`, `then-now.js`, `family-notice.js` and `trace-card.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -137,9 +141,13 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
 
 The engine starts muted, and `AudioEngine` is created on the first unmute. The app owns the `Score` from the start and calls `learn(chorus)` four times a second, and every frame during `+25 Gen`, so inheritance is complete whenever sound begins. While sound is on, `app.js` polls `get_chorus()` (`9` floats per living organism: `id, clade_id, parent_clade, x, y, hue, voice_role, cell_count, neural_activity`) and `audio_features()` (`35` floats) every `160 ms`.
 
-- **Score (`score.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder (parent `0`) gets a motif seeded by its clade id, and a daughter clade mutates one or two steps of its parent's. The four largest clades play. The cast is chosen every two phrases, or at the next phrase if a seat is empty, with a `0.12` share bonus for clades already playing; a clade keeps its seat, instrument and register for as long as it plays. Each plays an instrument chosen by its dominant body type, with understudies when two clades share a role; at most one clade runs as a sequence. `MANNERS` stretches the motif per instrument, from an eighth note to a bar per step, and sets how often a part rests. Habitats set tempo (`54–72` bpm) and `bright`/`tense` harmonic fields of `[bass, pad voices, lineage notes]`; a field lasts two four-bar phrases, the foundation drops out in one phrase of four, and smoothed ecosystem tension switches sets with hysteresis at phrase boundaries. Past `0.6` night only the two leading seats play, over a pad at `0.7` level; the hour never changes the harmony. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
+- **Tunes (`motifs.js`):** Each clade owns a looping motif of ladder steps over the current harmonic field. A founder (parent `0`) gets a motif seeded by its clade id, and a daughter clade mutates one or two steps of its parent's.
+- **Long form (`form.js`):** `Form` moves through four sections (`current`, `open`, `deep`, `alone`), each with its own instruments, number of parts, pad level and use of the bass. A section lasts until the clade leading it at `3 min` dies out, or `5.5 min`, then thins for one phrase; the opening lasts at most `3.75 min`. The next section is the one whose `suits` score fits the leading clade's share and the tension best, plus `0.3` for each section played since it was last heard. A `45 s` near-silence follows any section that ends `8 min` or more after the last one, so none is ever more than `15 min` away.
+- **Harmony (`harmony.js`):** Habitats set tempo (`54–72` bpm), `bright`/`tense` fields of `[bass, pad voices, lineage notes]`, and a key for each section, applied by `transpose`. A field is held for `2–6` four-bar phrases. Tension is averaged over about `45 s` and switches sets at phrase boundaries (`> 0.42` tense, `< 0.30` bright). Each set keeps its place, so returning to one carries on.
+- **Score (`score.js`):** The largest clades play, up to four. The cast is chosen every two phrases, or at the next phrase if a seat is empty, with a `0.12` share bonus for clades already playing; a clade keeps its seat, instrument and register for as long as it plays, until the section changes. Instruments go first to clades whose dominant body type owns one, then to understudies, then to anyone; only `current` has the sequencer. `MANNERS` stretches the motif per instrument, from one to six eighth notes per step, and sets how often a part rests. When a clade joins whose parent has played, the phrase becomes a branch: the parent's motif, then the daughter's, on the flute, at most every `2 min`. Past `0.6` night only the two leading seats play, over a pad at `0.7` level; the hour never changes the harmony. The harmony, pacing, and tone follow Multivibrator's ambient pieces.
 - **Instruments (`instruments.js`):** Tape flute, tape choir, sequencer, vibraphone, tape cello, and resonator for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
-- **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues.
+- **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues. Event cues keep quiet during a branch or a near-silence. `takeBranch()` tells the app when a branch begins to sound, and `FieldNotes.tellBranch` says so on screen.
+- **Stage (`stage.js`):** The band, pad and cues all pass through a `Stage`. A habitat or world change calls `bow()`, which fades the old stage over `2 s`; a new one starts a bar after the change. `lean()` dips the pad `3 dB` under each leading note.
 - **Space and loudness:** `7.5 s` dark synthesized hall, dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
 
 ## Following a Family

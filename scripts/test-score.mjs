@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  createMotif,
-  gatherLineages,
-  HABITAT_MUSIC,
-  ladderNote,
-  mutateMotif,
-  Score,
-  seededRandom,
-  SINGER_STRIDE,
-} from "../web/js/score.js";
+import { HABITAT_MUSIC, ladderNote } from "../web/js/harmony.js";
+import { createMotif, mutateMotif, seededRandom } from "../web/js/motifs.js";
+import { gatherLineages, Score, SINGER_STRIDE } from "../web/js/score.js";
 
 const singer = (id, clade, parent, role = 0, cells = 4) => [id, clade, parent, id, 0, 0.4, role, cells, 0.5];
 const chorusOf = (...singers) => new Float32Array(singers.flat());
@@ -107,13 +100,14 @@ test("pads stay in a close middle register and move gently", () => {
   }
 });
 
-test("harmony answers a change of mood at the next phrase", () => {
+test("harmony answers a lasting change of mood", () => {
   const score = new Score(seededRandom(4));
   score.listen(chorusOf(singer(1, 1, 1)), 0);
   for (let i = 0; i < 40; i++) score.advance();
-  for (let i = 0; i < 90; i++) score.listen(chorusOf(singer(1, 1, 1)), 1);
+  for (let i = 0; i < 400; i++) score.listen(chorusOf(singer(1, 1, 1)), 1);
   for (let i = 0; i < 32; i++) score.advance();
-  assert.equal(score.field, HABITAT_MUSIC[0].tense[0]);
+  assert.equal(score.mode, "tense");
+  assert.ok(HABITAT_MUSIC[0].tense.some((field) => field.join() === score.field.join()));
 });
 
 test("at night fewer lineages play, and the key stays", () => {
