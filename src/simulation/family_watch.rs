@@ -83,8 +83,8 @@ impl FamilyWatch {
         self.elders
     }
 
-    /// The youngest living member of the elder family with the most living members.
-    pub fn member_of_largest(&mut self, living: impl Iterator<Item = u32>) -> Option<u32> {
+    /// The living members of the elder family that has the most of them.
+    pub fn largest_family(&mut self, living: impl Iterator<Item = u32>) -> BTreeSet<u32> {
         self.forget_dead(living);
         let belongs =
             |elder: u32, families: &[u64]| families[elder as usize / 64] >> (elder % 64) & 1 == 1;
@@ -93,8 +93,8 @@ impl FamilyWatch {
             theirs.map(|(&id, _)| id)
         };
         // Ties go to the elder that has been here longest.
-        let largest = (0..self.elders).rev().max_by_key(|&e| members(e).count())?;
-        members(largest).max()
+        let largest = (0..self.elders).rev().max_by_key(|&e| members(e).count());
+        largest.map(|e| members(e).collect()).unwrap_or_default()
     }
 
     /// Elders who are alive or have a living descendant.
@@ -149,15 +149,19 @@ mod tests {
     }
 
     #[test]
-    fn a_survivor_comes_from_the_largest_family() {
+    fn the_largest_family_is_followed_whole() {
         let mut watch = FamilyWatch::default();
         watch.begin(&[1, 2, 3], &Births::default());
         watch.birth(4, &[2]);
         watch.birth(5, &[4]);
         watch.birth(6, &[3]);
-        assert_eq!(watch.member_of_largest([1, 4, 5, 6].into_iter()), Some(5));
-        assert_eq!(watch.member_of_largest([1, 6].into_iter()), Some(1));
-        assert_eq!(watch.member_of_largest([].into_iter()), None);
+        let family = |watch: &mut FamilyWatch, living: &[u32]| {
+            let members = watch.largest_family(living.iter().copied());
+            members.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(family(&mut watch, &[1, 4, 5, 6]), [4, 5]);
+        assert_eq!(family(&mut watch, &[1, 6]), [1]);
+        assert!(family(&mut watch, &[]).is_empty());
     }
 
     #[test]

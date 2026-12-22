@@ -48,7 +48,8 @@ export const describeFamilyFully = ({ living, born }) => `Family: ${living} aliv
 /** Said when the selected creature was the last of its family. */
 export const describeLastDeath = ({ last_fate: fate }) => `It ${fateOf(fate)}, the last of your family.`;
 
-function describeYoung({ born, last_fate: fate }) {
+function describeYoung({ chosen, born, last_fate: fate }) {
+  if (born === 0 && chosen > 1) return `None of its ${chosen} members had young in that time. The last one ${fateOf(fate)}.`;
   if (born === 0) return `It ${fateOf(fate)}, and no young were born to it in that time.`;
   return `${plural(born, "creature was", "creatures were")} born into it. The last one ${fateOf(fate)}.`;
 }

@@ -1943,7 +1943,7 @@ fn test_the_selection_passes_to_the_family_and_then_ends() {
     assert_eq!(sim.inspected_id, Some(child), "its own young first");
     let report = sim.family_report().unwrap();
     assert_eq!(report.selected_fate, Some(DeathCause::Starved));
-    assert!(!report.head_alive && report.direct_heir);
+    assert!(report.direct_heir);
     assert_eq!((report.living, report.born, report.ended), (2, 2, false));
 
     sim.step += 30;
@@ -1960,8 +1960,19 @@ fn test_the_selection_passes_to_the_family_and_then_ends() {
 
     assert!(sim.follow_survivor(), "others are still alive");
     let next = sim.family_report().unwrap();
-    assert_eq!(Some(next.head), sim.inspected_id);
-    assert_eq!((next.living, next.ended), (1, false));
+    assert!(next.living >= 1 && next.living == next.chosen && !next.ended);
+    let everyone = sim.everyone();
+    let largest = everyone
+        .iter()
+        .map(|&id| sim.kin.births.descendants(id))
+        .map(|f| f.iter().filter(|id| everyone.contains(id)).count() as u32)
+        .max();
+    assert!(
+        next.living >= largest.unwrap(),
+        "the whole of the largest family"
+    );
+    let selected = sim.inspected_id.unwrap();
+    assert!(sim.kin.followed.as_ref().unwrap().has(selected));
 }
 
 #[test]

@@ -346,7 +346,7 @@ impl WebSimulation {
         self.simulation.select_kin()
     }
 
-    /// Select a creature whose family outlived the followed one, and follow it instead.
+    /// Follow the largest family that outlived the followed one, and select its youngest member.
     pub fn follow_survivor(&mut self) -> bool {
         self.simulation.follow_survivor()
     }

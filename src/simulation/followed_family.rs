@@ -1,4 +1,4 @@
-//! The family of one creature the viewer chose: who belongs to it, and how it ended.
+//! The family the viewer chose, by one of its members: who belongs to it, and how it ended.
 //!
 //! Narration only: the simulation never reads it, so following cannot change a world.
 
@@ -7,13 +7,13 @@ use super::family_watch::{Births, FamilyWatch};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-/// A chosen creature and everyone who descends from it.
+/// The living members of a chosen family, and everyone born to them.
 #[derive(Debug)]
 pub(crate) struct FollowedFamily {
-    head: u32,
     hue: f32,
-    clade_id: u32,
     began: u32,
+    /// Members alive when the family was chosen.
+    chosen: u32,
     ended: Option<u32>,
     living: BTreeSet<u32>,
     born: u32,
@@ -27,10 +27,9 @@ pub(crate) struct FollowedFamily {
 /// The state of the followed family, for display.
 #[derive(Debug, Clone, Serialize)]
 pub struct FamilyReport {
-    pub head: u32,
     pub hue: f32,
-    pub clade_id: u32,
-    pub head_alive: bool,
+    /// Members alive when the family was chosen.
+    pub chosen: u32,
     /// How the most recent member to die did so.
     pub last_fate: Option<DeathCause>,
     /// How the last member to die while selected did so.
@@ -38,13 +37,13 @@ pub struct FamilyReport {
     /// Whether the member selected in its place descends from it.
     pub direct_heir: bool,
     pub living: u32,
-    /// Descendants born since the creature was chosen.
+    /// Born into it since then.
     pub born: u32,
     pub population: u32,
     /// Ticks from the choice until now, or until the last member died.
     pub ticks: u32,
     pub ended: bool,
-    /// Creatures alive when this one was chosen, itself included.
+    /// Creatures alive when the family was chosen, its own members included.
     pub elders: u32,
     /// How many of those are alive or have a living descendant.
     pub surviving: u32,
@@ -52,8 +51,7 @@ pub struct FamilyReport {
 
 impl FollowedFamily {
     pub fn begin(
-        head: u32,
-        clade_id: u32,
+        living: BTreeSet<u32>,
         hue: f32,
         step: u32,
         everyone: &[u32],
@@ -61,13 +59,10 @@ impl FollowedFamily {
     ) -> Self {
         let mut crowd = FamilyWatch::default();
         crowd.begin(everyone, births);
-        let mut living = births.descendants(head);
-        living.retain(|id| everyone.contains(id));
         Self {
-            head,
             hue,
-            clade_id,
             began: step,
+            chosen: living.len() as u32,
             ended: None,
             living,
             born: 0,
@@ -125,10 +120,8 @@ impl FollowedFamily {
 
     pub fn report(&mut self, step: u32, everyone: &[u32]) -> FamilyReport {
         FamilyReport {
-            head: self.head,
             hue: self.hue,
-            clade_id: self.clade_id,
-            head_alive: self.has(self.head),
+            chosen: self.chosen,
             last_fate: self.last_fate,
             selected_fate: self.selected_fate,
             direct_heir: self.direct_heir,

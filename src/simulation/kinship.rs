@@ -7,6 +7,7 @@ use super::family_watch::{Births, FamilyWatch};
 use super::followed_family::{FamilyReport, FollowedFamily};
 use super::Simulation;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// Everything the simulation notes about who descends from whom.
 #[derive(Debug, Default)]
@@ -64,20 +65,29 @@ impl Simulation {
         Some(org.clade_id)
     }
 
-    /// Follow the selected creature's family, unless it already belongs to the one followed.
+    /// Follow the selected creature and its descendants, unless its family is already followed.
     pub fn follow_family(&mut self) {
         let Some(id) = self.inspected_id else { return };
         if self.kin.followed.as_ref().is_some_and(|f| f.has(id)) {
             return;
         }
-        let Some(org) = self.organisms.iter().find(|o| o.id == id) else {
+        let family = self.kin.births.descendants(id);
+        self.follow(family);
+    }
+
+    /// Follow the living members of a family, in the selected creature's colour.
+    fn follow(&mut self, mut family: BTreeSet<u32>) {
+        let selected = self
+            .organisms
+            .iter()
+            .find(|o| Some(o.id) == self.inspected_id);
+        let Some(hue) = selected.map(|o| o.genome.hue) else {
             return;
         };
-        let (clade_id, hue) = (org.clade_id, org.genome.hue);
         let everyone = self.everyone();
+        family.retain(|id| everyone.contains(id));
         self.kin.followed = Some(FollowedFamily::begin(
-            id,
-            clade_id,
+            family,
             hue,
             self.step,
             &everyone,
@@ -104,16 +114,16 @@ impl Simulation {
         youngest.is_some_and(|id| self.select(id))
     }
 
-    /// Select someone from the most numerous family that outlived the followed one, and follow it.
+    /// Follow the most numerous family that outlived the followed one, and select its youngest.
     pub fn follow_survivor(&mut self) -> bool {
         let everyone = self.everyone();
         let Some(followed) = self.kin.followed.as_mut() else {
             return false;
         };
-        let survivor = followed.crowd().member_of_largest(everyone.into_iter());
-        let found = survivor.is_some_and(|id| self.select(id));
+        let family = followed.crowd().largest_family(everyone.into_iter());
+        let found = family.last().is_some_and(|&id| self.select(id));
         if found {
-            self.follow_family();
+            self.follow(family);
         }
         found
     }

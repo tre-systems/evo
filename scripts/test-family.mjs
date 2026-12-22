@@ -10,7 +10,7 @@ import {
 } from "../web/js/family.js";
 
 const reportOf = (over) => ({
-  hue: 0.4, living: 0, born: 6, ticks: 1230, ended: true, elders: 42, surviving: 3,
+  hue: 0.4, chosen: 1, living: 0, born: 6, ticks: 1230, ended: true, elders: 42, surviving: 3,
   last_fate: "starved", selected_fate: "starved", ...over,
 });
 const cells = (...types) => types.map((cell_type) => ({ lx: 0, ly: 0, r: 3, cell_type, angle: 0 }));
@@ -30,6 +30,7 @@ test("the end is told truthfully at its edges", () => {
   assert.equal(alone.story, "It was eaten, and no young were born to it in that time.");
   assert.match(alone.others, /, 1 is still here or has living descendants\.$/);
   assert.match(describeEnd(reportOf({ surviving: 0 })).others, /^None of the 42/);
+  assert.match(describeEnd(reportOf({ born: 0, chosen: 3 })).story, /^None of its 3 members had young/);
   assert.match(describeEnd(reportOf({ born: 1 })).story, /^1 creature was born into it\./);
   assert.equal(spokenTime(30 * 95), "1 min 35 s");
 });
