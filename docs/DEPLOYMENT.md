@@ -69,7 +69,8 @@ This project uses multi-threading (`rayon`), which requires `SharedArrayBuffer`.
 
 The live site sends errors to the `evo` project in Sentry (`web/js/sentry.js`), including fatal ones the page catches in
 order to explain them. Each report holds the error, the page address, the browser and version, the build, and recent
-clicks and console messages. Visits, timings and recordings are not sent, and Sentry is told not to store the IP address.
+clicks and console messages. Visits, timings and recordings are not sent. Sentry
+is told not to store the IP address, but it does add the approximate city it works out from the connection.
 
 CI passes the repository variables `SENTRY_DSN` and `SENTRY_ENVIRONMENT` to the build. Without a DSN, or on any host
 outside `tre.systems`, the script does nothing, so local and CI runs report nothing. To turn reporting off, delete the
