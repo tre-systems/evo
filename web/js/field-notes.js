@@ -1,8 +1,8 @@
 // On-screen narration: the opening line, the naturalist's running notes, the band now
 // playing, and the label that follows the pointer.
 
-import { Naturalist } from "./naturalist.js?v=dev";
-import { gatherLineages } from "./score.js?v=dev";
+import { Naturalist } from "./naturalist.js";
+import { gatherLineages } from "./score.js";
 
 const NOTE_VISIBLE_MS = 11_000;
 const INTRO_MS = 16_000;

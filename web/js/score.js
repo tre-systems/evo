@@ -7,9 +7,9 @@
 // The writing follows Multivibrator's ambient pieces: long fields with close upper voices over
 // a slow foundation, one running sequence at most, and everything else in augmentation.
 
-import { Form } from "./form.js?v=dev";
-import { HABITAT_MUSIC, ladderNote, transpose } from "./harmony.js?v=dev";
-import { createMotif, mutateMotif } from "./motifs.js?v=dev";
+import { Form } from "./form.js";
+import { HABITAT_MUSIC, ladderNote, transpose } from "./harmony.js";
+import { createMotif, mutateMotif } from "./motifs.js";
 
 export const SINGER_STRIDE = 9;
 export const ROLE_NAMES = ["grazer", "producer", "swimmer", "sighted", "hunter", "armored"];

@@ -3,8 +3,8 @@
 // Pure logic, no DOM. Each `observe` call compares the world with what was last seen and may
 // return one note `{ text, hue?, cladeId? }`. Notes only ever state measured facts.
 
-import { DayWatch } from "./days.js?v=dev";
-import { TraitWatch } from "./traits.js?v=dev";
+import { DayWatch } from "./days.js";
+import { TraitWatch } from "./traits.js";
 
 const MIN_GAP_SEC = 7;
 const TIP_AFTER_SEC = 24;

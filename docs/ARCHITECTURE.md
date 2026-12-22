@@ -11,9 +11,9 @@
 | Language | Rust (edition 2021) | Plain `Vec<Organism>` storage — no external ECS crate |
 | Parallelism | `rayon` 1.8 | Parallel read-only sensory & CTRNN evaluation per tick |
 | Rendering | `wgpu` 29 (`BROWSER_WEBGPU`) | 10 HDR scene pipelines, one wake pipeline → trails → 3-tier bloom → AgX Punchy |
-| In-browser threads | `wasm-bindgen-rayon` 1.2 + `SharedArrayBuffer` | Requires COOP/COEP cross-origin isolation |
+| In-browser threads | `wasm-bindgen-rayon` 1.2 + `SharedArrayBuffer` | Two to four threads; requires COOP/COEP cross-origin isolation |
 | Toolchain | `nightly-2026-05-01` | Required for `-Z build-std=std,panic_abort` atomics |
-| Host | Cloudflare Pages | Static `web/` directory served with `_headers` |
+| Host | Cloudflare Pages | Static `dist/` directory, assembled from `web/` and `pkg/`, served with `_headers` |
 
 ## Repo Layout
 
@@ -53,8 +53,20 @@ src/
 │   └── postprocess.rs     # Rgba16Float HDR targets, ping-pong wake trails, 3-tier bloom pyramid
 ├── shader.wgsl            # Water, rocks, motes, nutrients, wakes, membranes, nerve cords, organs, 13 effect kinds
 └── post.wgsl              # Reprojected trails, Karis bright-pass, Jimenez tent, Gaussian blur, AgX, IGN dither
-web/                       # Cloudflare Pages deploy root (index.html, biology.html, sound.html, css/, js/, sw.js, _headers)
-├── js/app.js              # Boot, frame loop, input, Lab controls
+web/                       # The page as written (index.html, biology.html, sound.html, css/, fonts/, js/, sw.js, _headers)
+├── js/app.js              # Boot, frame loop, and what joins the parts below
+├── js/screen.js           # Draws the world, and rebuilds itself after a lost graphics device (pure)
+├── js/camera.js           # Where the view points, and how it moves (pure)
+├── js/worlds.js           # The four habitats as they ship, and world links (pure)
+├── js/threads.js          # How many threads to simulate with (pure)
+├── js/pointer.js          # Drag, pinch, zoom, and what a tap means
+├── js/keys.js             # Keyboard shortcuts
+├── js/chrome.js           # When the controls hide, the Lab drawer, the dock
+├── js/lab.js              # The Lab's sliders and buttons (sliders.js, tabs.js)
+├── js/snapshots.js        # Bookmarks and snapshot files
+├── js/sound-switch.js     # Sound on and off, and volume
+├── js/notice.js           # The toast, and the notice when the tank cannot run
+├── js/wake-lock.js        # Keeps the screen awake
 ├── js/hud.js              # Specimen inspector, fossil record, Muller ribbon
 ├── js/score.js            # What is played: cast, phrases and branches (pure)
 ├── js/form.js             # Long form: sections, near-silences and how long chords hold (pure)
@@ -62,6 +74,7 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/motifs.js           # Lineage tunes and their inheritance (pure)
 ├── js/instruments.js      # How it sounds: synthesized voices
 ├── js/audio.js            # Scheduling, space, loudness, event cues
+├── js/hall.js             # The hall's ring, worked out in hall-worker.js
 ├── js/stage.js            # The band's shared fade and the pad's dip under a lead
 ├── js/naturalist.js       # What is worth saying about the population (pure)
 ├── js/traits.js           # Whether each new organ spreads or stays rare (pure)
@@ -75,7 +88,7 @@ web/                       # Cloudflare Pages deploy root (index.html, biology.h
 ├── js/viewport.js         # Small-screen framing and drawing resolution (pure)
 ├── css/family.css        # Family notice and trace card
 └── css/phone.css          # Phone layouts, upright and on their side
-scripts/                   # build-web.sh, wasm-pack.mjs, check-routing.mjs, smoke-test.mjs, test-score.mjs, test-form.mjs, test-naturalist.mjs, test-jump.mjs, test-viewport.mjs, test-family.mjs, render/check-diagrams.mjs
+scripts/                   # build-web.sh, wasm-pack.mjs, assemble.mjs, stamp.mjs, sentry-config.mjs, check-routing.mjs, smoke-test.mjs, test-*.mjs, render/check-diagrams.mjs
 examples/headless.rs       # Native fixed-seed profiling/telemetry CLI
 benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ```
@@ -121,11 +134,12 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 | `NutrientInstance` | `4` floats (`16 B`) | `x, y, r_vis, kind + intensity` (`0`=plankton, `1`=mineral, `2`=carrion; scaled by `visual_envelope()`) |
 | `EffectInstance` | `8` floats (`32 B`) | `x, y, aux_x, aux_y, life, life_step, kind, hue` (`kind 0..12`) |
 
-Every frame executes three GPU command passes (`Rgba16Float` HDR):
+Every frame executes four GPU command passes (`Rgba16Float` HDR):
 
 1. **Wake Trail Pass (half-res ping-pong):** `fade_trails` reprojects the previous wake buffer by camera delta with analytic divergence-free curl advection, 5-tap water diffusion, and decay; `wake_pipeline` draws additive flagellar wake ribbons.
-2. **Scene Pass (in draw order):**
-   1. `backdrop_pipeline` — habitat water palettes, light shafts, caustics, parallax ridges and kelp, live `uniforms.vents[0..4]` plumes, night tint, smoothed shock tints
+2. **Backdrop Pass (half-res):** `backdrop_pipeline` — habitat water palettes, light shafts, caustics, parallax ridges and kelp, live `uniforms.vents[0..4]` plumes, night tint, smoothed shock tints. Everything in it is soft, so half the resolution looks the same and nearly halves the cost of a frame
+3. **Scene Pass (in draw order):**
+   1. `enlarge_backdrop_pipeline` — the backdrop, enlarged with linear filtering
    2. `mote_pipeline` — `240` parallax marine-snow motes, with soft out-of-focus discs
    3. `rock_pipeline` — faceted boulders lit by the habitat's light direction, with algae on lit faces and bioluminescent polyps (premultiplied alpha)
    4. `nutrient_pipeline` — additive plankton, mineral, and carrion droplets with spawn/expiry/absorption envelopes
@@ -135,7 +149,11 @@ Every frame executes three GPU command passes (`Rgba16Float` HDR):
    8. `cell_pipeline` — organs: nucleus, chloroplast clusters, beating tails, blinking eyes, mandibles, and armor scales, plus loose cells, torn from the killed or sinking whole from the rest (premultiplied alpha)
    9. `gloss_pipeline` — wet highlights over the organs
    10. `effect_pipeline` — `13` transient effect kinds (`0..12`) with fade-in envelopes, including bites, births, speciation ripples, feeding siphons, lysis, venom mist, spores, and courtship and symbiosis strands
-3. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 0.60`, `knee = 0.42`, full→1/2), 5-tap separable Gaussian H/V blur on `1/2` (`bloom_half_b_view`), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.34 / 0.42 / 0.24 × 0.92`), vignette, adaptive exposure, shadow-preserving AgX Punchy filmic tonemap (`2.2` decode, toe-safe `1.16` punch, linear saturation `1.26`), monochrome optical micro-grain (`~0.35%`), and triangular IGN dither (`0.75 / 255` in sRGB).
+4. **Post-Process Pass:** 5-tap Karis soft-knee bright-pass (`threshold = 0.60`, `knee = 0.42`, full→1/2), 5-tap separable Gaussian H/V blur on `1/2` (`bloom_half_b_view`), 9-tap Jimenez radial tent downsamples (1/2→1/4, 1/4→1/8) with 5-tap Gaussian H/V blur at 1/4, 3-tier bloom combine (`0.34 / 0.42 / 0.24 × 0.92`), vignette, adaptive exposure, shadow-preserving AgX Punchy filmic tonemap (`2.2` decode, toe-safe `1.16` punch, linear saturation `1.26`), monochrome optical micro-grain (`~0.35%`), and triangular IGN dither (`0.75 / 255` in sRGB).
+
+### A lost graphics device
+
+A driver reset, sleep or GPU crash takes the device away, but the world is in WASM memory and is not touched. `Screen` remembers the habitat, vents, lens, focus and optics it was given, so it can free the old renderer and build a new one that shows the same thing. It tries at once, then after `0.4`, `1.2` and `3 s`. After a fourth loss within a minute, or when no attempt works, the page shows its notice instead. A timer looks for the loss every `250 ms`, because Firefox can stop giving out animation frames once the device behind the canvas is gone.
 
 ## Audio Engine
 
@@ -148,7 +166,7 @@ The engine starts muted, and `AudioEngine` is created on the first unmute. The a
 - **Instruments (`instruments.js`):** Tape flute, tape choir, sequencer, vibraphone, tape cello, and resonator for the clades; pad and bass for harmony; bubble, collapse, clack, and sting for events. Voices are built from oscillators and noise when a note starts.
 - **Performance (`audio.js`):** A `0.4 s` look-ahead scheduler on an eighth-note grid. Notes are panned by the singer's position on screen and reported through `takeSung()`, and the app calls `sing(id, strength)` to light that creature's body. Up to `26` voices, `6` of them reserved for cues. Event cues keep quiet during a branch or a near-silence. `takeBranch()` tells the app when a branch begins to sound, and `FieldNotes.tellBranch` says so on screen.
 - **Stage (`stage.js`):** The band, pad and cues all pass through a `Stage`. A habitat or world change calls `bow()`, which fades the old stage over `2 s`; a new one starts a bar after the change. `lean()` dips the pad `3 dB` under each leading note.
-- **Space and loudness:** `7.5 s` dark synthesized hall, dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
+- **Space and loudness:** `7.5 s` dark synthesized hall (`hall.js`, worked out in a worker so the picture does not wait), dotted-eighth ping-pong echo, looping brown-noise water bed, tape saturation, a slowly breathing `2.6 kHz` lowpass, glue compressor (`1.8:1`), limiter, `0.95` ceiling, then volume.
 
 ## Following a Family
 
@@ -182,8 +200,11 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-- `npm run build` (`scripts/build-web.sh`) compiles WASM via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), patches `?v=<sha>` URLs inside `pkg/` before copying to `web/pkg/`, updates `web/index.html`, `web/biology.html`, `web/sound.html`, the modules in `web/js/`, and `web/sw.js`, and writes `web/js/sentry-config.js`.
-- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run test:web`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `web/` to Cloudflare Pages.
+- `simulationThreads` in `threads.js` takes half the cores, from two to four. On a ten-core machine three or four threads step the tank fastest, and one per core is nearly three times slower. The number never changes a run.
+- `npm run build` (`scripts/build-web.sh`) compiles WASM to `pkg/` via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), then runs `scripts/assemble.mjs`.
+- `scripts/assemble.mjs` (`npm run assemble`, well under a second) copies `web/` and `pkg/` into `dist/`, and `scripts/stamp.mjs` adds `?v=<version>` to every import, worker, WASM and page reference between them. It follows the imports from `js/app.js` and announces every module in the page's head, so they load together. The version is the commit, plus the time when the tree has changes. Nothing under `web/` is rewritten.
+- A script in `index.html` covers the moment after a deploy when a page can arrive before its files: if any stamped file is missing it asks again until it is there, then starts the page over.
+- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run test:web`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `dist/` to Cloudflare Pages.
 
 ## Deliberate Scope Limits
 

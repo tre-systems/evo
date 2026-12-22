@@ -33,8 +33,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
 ```
 
-- Web build: `npm run build` (wasm-pack + cache-busting; see ARCHITECTURE).
-- Local run: `npm run dev` (Wrangler on port 8788; honors `web/_headers` so threads work).
+- Web build: `npm run build` (wasm-pack into `pkg/`, then the site into `dist/`; see ARCHITECTURE). After editing only `web/`, `npm run assemble` is enough.
+- Local run: `npm run dev` (assembles, then serves `dist/` with Wrangler on port 8788; honors `_headers` so threads work).
 - Never bypass the hook with `--no-verify` unless explicitly asked.
 
 ## Architecture Rules
@@ -54,8 +54,9 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 - Genomes (bilateral body plans, organ expression, mutation): `src/genes/mod.rs`.
 - Config / tunable parameters & habitat presets: `src/config/mod.rs`.
 - Renderer + shaders (`wasm32`-only deps): `src/web/webgpu.rs` + `src/web/postprocess.rs` (half-res bloom + AgX tone mapping), `src/shader.wgsl` + `src/post.wgsl`.
-- Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/{app,hud}.js`.
-- Sound: `web/js/{score,form,harmony,motifs}.js` (what is played, pure), `web/js/instruments.js` (voices), `web/js/{audio,stage}.js` (scheduling, space, cues).
+- Frontend & companion essays: `web/{index,biology,sound}.html`, `web/js/app.js` (boot, frame loop, joining the parts), `web/js/{screen,camera,worlds,threads}.js` (pure), `web/js/{pointer,keys,chrome,lab,sliders,tabs}.js` (input and controls), `web/js/{hud,snapshots,notice}.js`.
+- Site assembly: `scripts/assemble.mjs` (files), `scripts/stamp.mjs` (versions, pure). Write imports without `?v=`; never edit `dist/`.
+- Sound: `web/js/{score,form,harmony,motifs}.js` (what is played, pure), `web/js/instruments.js` (voices), `web/js/{audio,stage}.js` (scheduling, space, cues), `web/js/hall.js` (reverb, in a worker), `web/js/sound-switch.js` (on, off, volume).
 - Narration: `web/js/naturalist.js` (what to say, pure), `web/js/traits.js` (whether a new organ spreads, pure), `web/js/days.js` (nights and crashes, pure), `web/js/field-notes.js` (DOM).
 - Leap ahead: `web/js/jump.js` (running it and what to say, pure), `web/js/then-now.js` (DOM), `src/simulation/family_watch.rs` (whose families last).
 - Followed family: `web/js/family.js` (what to say, pure), `web/js/family-notice.js` and `web/js/trace-card.js` (DOM), `web/css/family.css`, `src/simulation/kinship.rs` (selection and succession), `followed_family.rs` (membership), `pedigree.rs` (lineages back to a founder).
@@ -65,8 +66,8 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 
 - Tests are co-located with the code they cover: `src/<module>/tests.rs` declared via `#[cfg(test)] mod tests;`.
 - `cargo test` runs the full suite (61 active unit tests + 2 ignored soak tests, covering determinism, v2 snapshot round-trips + v1 compatibility, rock occlusion, strict mitosis & sexual crossover conservation, grappling/debris, toxin/resistance & camouflage coevolution, disease/aging/immunity, causes of death, followed families and ancestry, territorial displays, cross-species mutualism, organic transitions, and plume stability).
-- `npm run test:web` runs the Node tests for the score and its long form, the naturalist, the leap ahead, followed families and small-screen framing (`scripts/test-score.mjs`, `scripts/test-form.mjs`, `scripts/test-naturalist.mjs`, `scripts/test-jump.mjs`, `scripts/test-viewport.mjs`, `scripts/test-family.mjs`).
-- `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`), configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
+- `npm run test:web` runs every `scripts/test-*.mjs` Node test: the score and its long form, the naturalist, the leap ahead, followed families, framing, the camera, world links, rebuilding a lost screen, and version stamping.
+- `npm run test:smoke` runs the Playwright browser smoke test (`scripts/smoke-test.mjs`) against a running server, three checks at a time on macOS and one at a time on CI, configured with Linux SwiftShader Vulkan flags (`--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`).
 
 ## Commits
 

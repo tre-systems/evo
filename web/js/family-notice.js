@@ -1,6 +1,6 @@
 // The followed family on screen: a standing line while it lives, and a short notice when it ends.
 
-import { describeEnd, describeFamily, describeFamilyFully } from "./family.js?v=dev";
+import { describeEnd, describeFamily, describeFamilyFully } from "./family.js";
 
 const el = (id) => document.getElementById(id);
 

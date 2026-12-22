@@ -1,5 +1,5 @@
 // Evo offline app-shell service worker.
-// Revision token is stamped at build time by scripts/build-web.sh.
+// scripts/assemble.mjs writes the version of the build in place of "dev".
 const CACHE = "evo-vdev";
 const SHELL = [
   "/",
@@ -12,6 +12,9 @@ const SHELL = [
   "/icon-maskable.png",
   "/apple-touch-icon.png",
   "/css/article.css",
+  "/css/fonts.css",
+  "/fonts/inter-latin-wght-normal.woff2",
+  "/fonts/jetbrains-mono-latin-wght-normal.woff2",
 ];
 
 self.addEventListener("install", (event) => {

@@ -1,4 +1,4 @@
-//! HDR scene target + ping-pong world-reprojected half-res wake trails +
+//! HDR scene target + half-res backdrop + ping-pong world-reprojected half-res wake trails +
 //! 3-tier multi-scale bloom + AgX Punchy filmic post-processing.
 
 use wgpu::util::DeviceExt;
@@ -7,6 +7,8 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 struct Targets {
     scene_view: wgpu::TextureView,
+    backdrop_view: wgpu::TextureView,
+    backdrop_bg: wgpu::BindGroup,
     trail_a_view: wgpu::TextureView,
     trail_b_view: wgpu::TextureView,
     bloom_half_view: wgpu::TextureView,
@@ -30,6 +32,7 @@ pub struct PostProcess {
     sampler: wgpu::Sampler,
     fade_trails_pipeline: wgpu::RenderPipeline,
     composite_trails_pipeline: wgpu::RenderPipeline,
+    enlarge_backdrop_pipeline: wgpu::RenderPipeline,
     bright_pipeline: wgpu::RenderPipeline,
     downsample_pipeline: wgpu::RenderPipeline,
     blur_h_pipeline: wgpu::RenderPipeline,
@@ -181,6 +184,7 @@ impl PostProcess {
         let fade_trails_pipeline = pipeline("fade_trails", &fade_trails_pl, HDR_FORMAT, None);
         let composite_trails_pipeline =
             pipeline("composite_trails", &blur_pl, HDR_FORMAT, additive);
+        let enlarge_backdrop_pipeline = pipeline("enlarge_backdrop", &blur_pl, HDR_FORMAT, None);
         let bright_pipeline = pipeline("bright_pass", &blur_pl, HDR_FORMAT, None);
         let downsample_pipeline = pipeline("downsample", &blur_pl, HDR_FORMAT, None);
         let blur_h_pipeline = pipeline("blur_h", &blur_pl, HDR_FORMAT, None);
@@ -206,6 +210,7 @@ impl PostProcess {
             sampler,
             fade_trails_pipeline,
             composite_trails_pipeline,
+            enlarge_backdrop_pipeline,
             bright_pipeline,
             downsample_pipeline,
             blur_h_pipeline,
@@ -300,6 +305,7 @@ impl PostProcess {
         };
 
         let scene_view = target(size.0, size.1, "Scene HDR");
+        let backdrop_view = target(size.0.div_ceil(2), size.1.div_ceil(2), "Backdrop HDR");
         let trail_a_view = target(size.0 / 2, size.1 / 2, "Trail HDR A");
         let trail_b_view = target(size.0 / 2, size.1 / 2, "Trail HDR B");
         let bloom_half_view = target(size.0 / 2, size.1 / 2, "Bloom Half A");
@@ -346,6 +352,8 @@ impl PostProcess {
 
         Targets {
             scene_bg: blur_bg(&scene_view, "Scene BG"),
+            backdrop_bg: blur_bg(&backdrop_view, "Backdrop BG"),
+            backdrop_view,
             trail_a_bg: blur_bg(&trail_a_view, "Trail A BG"),
             trail_b_bg: blur_bg(&trail_b_view, "Trail B BG"),
             bloom_half_bg: blur_bg(&bloom_half_view, "Bloom Half A BG"),
@@ -378,6 +386,18 @@ impl PostProcess {
 
     pub fn scene_view(&self) -> &wgpu::TextureView {
         &self.targets.scene_view
+    }
+
+    /// Half-resolution target for the backdrop.
+    pub fn backdrop_view(&self) -> &wgpu::TextureView {
+        &self.targets.backdrop_view
+    }
+
+    /// Enlarge the backdrop to fill the active scene pass.
+    pub fn draw_backdrop_into_scene<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>) {
+        render_pass.set_pipeline(&self.enlarge_backdrop_pipeline);
+        render_pass.set_bind_group(0, &self.targets.backdrop_bg, &[]);
+        render_pass.draw(0..3, 0..1);
     }
 
     /// Current destination wake-trail view (after `advance_trails` flips).

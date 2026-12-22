@@ -40,5 +40,5 @@ temp/
 .wrangler/
 
 # Build output
-pkg/
-web/pkg/
+/pkg/
+/dist/

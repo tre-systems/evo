@@ -32,15 +32,11 @@
       content="Watch primitive protocells evolve bilateral organs and neural brains in real time."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
-    />
-    <link rel="stylesheet" href="css/style.css?v=44ce2d7-1797873364" />
-    <link rel="stylesheet" href="css/family.css?v=44ce2d7-1797873364" />
-    <link rel="stylesheet" href="css/phone.css?v=44ce2d7-1797873364" />
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/family.css" />
+    <link rel="stylesheet" href="/css/phone.css" />
   </head>
   <body class="ui-idle">
     <div id="container">
@@ -768,9 +764,42 @@
       </main>
     </div>
 
-    <script src="js/sentry-config.js?v=44ce2d7-1797873364"></script>
-    <script src="js/sentry.js?v=44ce2d7-1797873364" defer></script>
-    <script type="module" src="js/app.js?v=44ce2d7-1797873364"></script>
+    <script>
+      // A page can arrive moments before its files do, just after a new version is published. Fetch
+      // whatever is missing until it is there, then start again.
+      (() => {
+        const KEY = "evo:boot-attempts";
+        const attempts = Number(sessionStorage.getItem(KEY) || 0);
+        const files = () => [
+          ...new Set([
+            ...[...document.querySelectorAll("link[href], script[src]")].map((node) => node.href || node.src),
+            ...performance.getEntriesByType("resource").map((entry) => entry.name),
+          ]),
+        ].filter((url) => url.startsWith(location.origin) && url.includes("?v="));
+        const isMissing = (url, cache) => fetch(url, { cache }).then((res) => !res.ok, () => true);
+        const missing = async (urls, cache) => {
+          const answers = await Promise.all(urls.map((url) => isMissing(url, cache)));
+          return urls.filter((_, i) => answers[i]);
+        };
+        /** @returns {Promise<boolean>} whether files were missing and the page is starting again */
+        window.evoFetchMissing = async () => {
+          let urls = await missing(files(), "default");
+          if (!urls.length || attempts >= 4) return false;
+          document.querySelector(".loader-label").textContent = "Fetching the latest version…";
+          for (let tries = 0; urls.length && tries < 20; tries++) {
+            if (tries) await new Promise((resolve) => setTimeout(resolve, 5000));
+            urls = await missing(urls, "reload");
+          }
+          if (urls.length) return false;
+          sessionStorage.setItem(KEY, String(attempts + 1));
+          location.reload();
+          return true;
+        };
+      })();
+    </script>
+    <script src="/js/sentry-config.js"></script>
+    <script src="/js/sentry.js" defer></script>
+    <script type="module" src="/js/app.js" onerror="evoFetchMissing()"></script>
     <script>
       if (location.hostname.endsWith("tre.systems")) {
         const beacon = document.createElement("script");

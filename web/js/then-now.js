@@ -1,7 +1,7 @@
 // The leap ahead on screen: a dimmed tank with a running count, then a card that sets the
 // founder beside its typical descendant today.
 
-import { drawSpecimenAnatomy } from "./hud.js?v=dev";
+import { drawSpecimenAnatomy } from "./hud.js";
 
 const SPECIMEN_SIZE = { w: 180, h: 168 };
 // Tails reach beyond the body, so leave room for them.

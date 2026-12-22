@@ -24,7 +24,7 @@ Requires a WebGPU-capable browser (Chrome, Edge, Safari, or WebGPU-enabled Firef
 - **Phones** ([`web/js/viewport.js`](web/js/viewport.js), [`web/css/phone.css`](web/css/phone.css)): Upright, the tank sits above the notes. Tapping a creature follows it in the space its panel leaves free. Resolution drops only when that makes frames faster.
 - **Leap ahead** ([`web/js/jump.js`](web/js/jump.js)): `+25 Gen` dims the tank, counts generations, then shows a founder beside its typical descendant, how many of the creatures alive at the start still have family, and the lineage's tune before and after.
 - **Follow a family** ([`web/js/family.js`](web/js/family.js), [`src/simulation/kinship.rs`](src/simulation/kinship.rs)): Clicking a creature follows it and its descendants. When it dies the view moves to a relative, and when the last one dies a notice says how long the family lasted and how many of the others alive at the start still have a line. **Trace back** lays out a creature's lineages to its founder and plays the tune at each step.
-- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `63` Rust `#[test]` functions (`61` active under `cargo test`, including a `proptest` structural-invariant check, plus `2` `#[ignore]` soak tests), Node tests for the score, narration, leap ahead, followed families and small-screen framing, `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright Vulkan/SwiftShader WebGPU smoke tests (`scripts/smoke-test.mjs`).
+- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `63` Rust `#[test]` functions (`61` active under `cargo test`, including a `proptest` structural-invariant check, plus `2` `#[ignore]` soak tests), Node tests for the score, narration, leap ahead, followed families, camera, screen recovery and build scripts, `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright Vulkan/SwiftShader WebGPU smoke tests (`scripts/smoke-test.mjs`).
 
 ## Controls
 
@@ -63,8 +63,9 @@ npm run dev
 | Command | Description |
 |---------|-------------|
 | `npm run dev` | Start local Cloudflare Pages dev server (`127.0.0.1:8788`) |
-| `npm run build` | Compile threaded WASM and stamp cache-busting versions |
-| `npm run test:web` | Run Node tests for the score and the field notes |
+| `npm run build` | Compile threaded WASM and put the site together in `dist/` |
+| `npm run assemble` | Rebuild `dist/` after editing `web/` only |
+| `npm run test:web` | Run Node tests for the score, narration, camera, screen recovery and build scripts |
 | `npm run test:smoke` | Run Playwright live WebGPU + fallback + companion-page smoke tests |
 | `npm run diagrams` | Render `docs/diagrams/*.dot` to PNG via Graphviz `dot` |
 | `npm run check:diagrams` | Verify DOT diagrams render cleanly and committed PNGs exist |

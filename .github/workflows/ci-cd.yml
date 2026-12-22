@@ -47,7 +47,7 @@ jobs:
       - name: Run tests
         run: cargo test
 
-      - name: Test score and field notes
+      - name: Test the page and the build scripts
         run: npm run test:web
 
       - name: Check docs
@@ -104,7 +104,7 @@ jobs:
 
       - name: Check Pages routing, WASM isolation, and browser smoke test
         run: |
-          npx --no-install wrangler pages dev web --ip 127.0.0.1 --port 8788 &
+          npx --no-install wrangler pages dev dist --ip 127.0.0.1 --port 8788 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl -fsS --retry 60 --retry-connrefused --retry-delay 1 http://127.0.0.1:8788/ > /dev/null
           node scripts/check-routing.mjs
@@ -115,4 +115,4 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_DEPLOY_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy web --project-name=evo
+          command: pages deploy dist --project-name=evo

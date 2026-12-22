@@ -1,7 +1,7 @@
 // The trace card: a creature's line laid out from itself back to its founder. Each step can be
 // heard alone, or the whole line in order.
 
-import { drawSpecimenAnatomy } from "./hud.js?v=dev";
+import { drawSpecimenAnatomy } from "./hud.js";
 
 const SPECIMEN_SIZE = { w: 116, h: 108 };
 // Tails reach beyond the body, so leave room for them.

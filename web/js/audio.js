@@ -9,10 +9,11 @@
 // The engine owns timing (a look-ahead scheduler on the score's eighth-note grid), space and
 // loudness. `score.js` decides what is played; `instruments.js` decides how it sounds.
 
-import { seededRandom } from "./motifs.js?v=dev";
-import { Score, STEPS_PER_BAR } from "./score.js?v=dev";
-import { Stage } from "./stage.js?v=dev";
-import { bass, bubble, clack, collapse, INSTRUMENTS, pad, sting } from "./instruments.js?v=dev";
+import { ringHall } from "./hall.js";
+import { seededRandom } from "./motifs.js";
+import { Score, STEPS_PER_BAR } from "./score.js";
+import { Stage } from "./stage.js";
+import { bass, bubble, clack, collapse, INSTRUMENTS, pad, sting } from "./instruments.js";
 
 const LOOKAHEAD_SEC = 0.4;
 const START_DELAY_SEC = 0.12;
@@ -22,7 +23,6 @@ const CUE_HEADROOM = 6;
 const TUNE_INSTRUMENT = 3;
 const TUNE_GAP_STEPS = 3;
 const ECHO_CLEAR_SEC = 3;
-const HALL_SEC = 7.5;
 
 // Colour of the water in each habitat: bed level, pad brightness, hall wetness, echo share.
 const WATER = [
@@ -65,24 +65,6 @@ function noiseBuffer(ctx, seconds, brown) {
       const k = i / fade;
       const tail = data.length - fade + i;
       data[tail] = data[tail] * (1 - k) + data[i] * k;
-    }
-  }
-  return buffer;
-}
-
-/** Decorrelated stereo tail that darkens as it decays, like a flooded cavern. */
-function hallImpulse(ctx) {
-  const length = Math.floor(ctx.sampleRate * HALL_SEC);
-  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = buffer.getChannelData(ch);
-    const rnd = seededRandom(101 + ch * 37);
-    let low = 0;
-    for (let i = 0; i < length; i++) {
-      const t = i / length;
-      const damping = 0.62 - 0.52 * Math.sqrt(t);
-      low += (rnd() * 2 - 1 - low) * damping;
-      data[i] = low * Math.exp(-6.6 * t) * Math.min(1, i / (ctx.sampleRate * 0.012));
     }
   }
   return buffer;
@@ -154,7 +136,11 @@ export class AudioEngine {
     this.echoSend = gain(0.25);
 
     const hall = ctx.createConvolver();
-    hall.buffer = hallImpulse(ctx);
+    ringHall(ctx.sampleRate).then((channels) => {
+      const response = ctx.createBuffer(channels.length, channels[0].length, ctx.sampleRate);
+      channels.forEach((channel, ear) => response.copyToChannel(channel, ear));
+      hall.buffer = response;
+    });
     const preDelay = ctx.createDelay(0.1);
     preDelay.delayTime.value = 0.028;
     this.hallSend.connect(preDelay).connect(biquad("highpass", 140, 0.6)).connect(hall).connect(biquad("lowpass", 1900, 0.5)).connect(this.mix);

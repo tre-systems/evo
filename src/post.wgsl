@@ -55,6 +55,12 @@ fn karis_weight(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + luma(max(c, vec3<f32>(0.0))));
 }
 
+// The backdrop is all soft light, so it is drawn at half resolution and enlarged into the scene.
+@fragment
+fn enlarge_backdrop(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSampleLevel(src, samp, in.uv, 0.0).rgb, 1.0);
+}
+
 // World-anchored wake trail reprojection + gentle water diffusion + decay.
 // Uses explicit LOD (`textureSampleLevel`) and branchless bounds masking so
 // WGSL uniformity validation succeeds across all WebGPU drivers.

@@ -12,11 +12,12 @@
   "license": "MIT",
   "scripts": {
     "build": "./scripts/build-web.sh",
-    "dev": "wrangler pages dev web",
-    "deploy": "npm run build && wrangler pages deploy web --project-name evo",
+    "assemble": "node scripts/assemble.mjs",
+    "dev": "npm run assemble && wrangler pages dev dist",
+    "deploy": "npm run build && wrangler pages deploy dist --project-name evo",
     "diagrams": "node scripts/render-diagrams.mjs",
     "check:diagrams": "node scripts/check-diagrams.mjs",
-    "test:web": "node --test scripts/test-score.mjs scripts/test-form.mjs scripts/test-naturalist.mjs scripts/test-jump.mjs scripts/test-viewport.mjs scripts/test-family.mjs",
+    "test:web": "node --test \"scripts/test-*.mjs\"",
     "test:smoke": "node scripts/smoke-test.mjs",
     "setup": "./scripts/setup.sh",
     "prepare": "husky"

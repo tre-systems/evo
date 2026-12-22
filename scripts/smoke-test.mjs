@@ -117,9 +117,7 @@ async function checkPrimaryBoot(browser) {
   }
 
   const noticeHidden = await page.locator("#status-notice").evaluate((el) => el.hidden);
-  const webgpuReady = consoleLogs.some((line) =>
-    line.includes("WebGPU renderer initialized successfully!"),
-  );
+  const webgpuReady = await page.evaluate(() => document.body.dataset.evoReady === "1");
 
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
   assert.deepEqual(failedRequests, [], `failed same-origin requests: ${failedRequests.join("; ")}`);
@@ -388,9 +386,7 @@ async function checkMobileDock(browser) {
     .catch(() => null);
   if (!settled) await page.waitForTimeout(1500);
 
-  const webgpuReady = consoleLogs.some((line) =>
-    line.includes("WebGPU renderer initialized successfully!"),
-  );
+  const webgpuReady = await page.evaluate(() => document.body.dataset.evoReady === "1");
   assert.deepEqual(pageErrors, [], `mobile page errors: ${pageErrors.join("; ")}`);
   assert.deepEqual(failedRequests, [], `mobile failed requests: ${failedRequests.join("; ")}`);
 
@@ -560,7 +556,7 @@ async function checkSelection(browser) {
 }
 
 /** Choose a creature, trace its line, let its family end, then follow one that outlived it. */
-async function checkFamily(browser, viewport) {
+async function checkFamily(browser, viewport, attempts = 6) {
   const phone = viewport.width < 700;
   const context = await browser.newContext({ viewport, hasTouch: phone, isMobile: phone });
   const page = await context.newPage();
@@ -581,7 +577,11 @@ async function checkFamily(browser, viewport) {
     await page.locator("#family-visit").click();
     assert.equal(await inspectorOpen(page), true, "the family line must lead back to a member");
 
-    await endFamily(page);
+    if (!(await endFamily(page))) {
+      await context.close();
+      assert.ok(attempts > 1, "a family must end after its bottlenecks");
+      return checkFamily(browser, viewport, attempts - 1);
+    }
     assert.match(await page.locator("#family-title").textContent(), /^Your family lasted \d/);
     assert.match(await page.locator("#family-others").textContent(), /^Of the \d+ creatures alive when you chose it, \d+/);
     await page.locator("#family-next").click();
@@ -593,17 +593,14 @@ async function checkFamily(browser, viewport) {
   await context.close();
 }
 
-/** Bottlenecks end most families at once. A lucky one is left to run its course. */
+/** Bottlenecks end most families at once. @returns {Promise<boolean>} false for a lucky one */
 async function endFamily(page) {
   const ended = page.locator("#family-ended:not([hidden])");
-  for (let i = 0; i < 6 && !(await ended.count()); i++) {
+  for (let i = 0; i < 6; i++) {
+    if (await ended.count()) return true;
     await page.locator("#cull").evaluate((el) => el.click());
   }
-  if (!(await ended.count())) {
-    await page.locator('#warp-toolbar button[data-warp="4"]').evaluate((el) => el.click());
-    await page.keyboard.press("Space");
-  }
-  await ended.waitFor({ state: "visible", timeout: 60_000 });
+  return (await ended.count()) > 0;
 }
 
 async function checkWakingTap(browser) {
@@ -692,6 +689,135 @@ async function checkSmallPhone(browser, viewport) {
   await context.close();
 }
 
+/** The graphics device is destroyed under the running page: it must draw the same world on a new one. */
+async function checkLostDevice(browser) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  const { pageErrors, consoleErrors } = attachListeners(page, origin);
+  await page.addInitScript(() => {
+    window.devices = [];
+    if (typeof GPUAdapter !== "function") return;
+    const { requestDevice } = GPUAdapter.prototype;
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const device = await requestDevice.apply(this, args);
+      window.devices.push(device);
+      return device;
+    };
+  });
+  if (await openPausedTank(page)) {
+    const before = await page.evaluate(() => window.devices.length);
+    await page.evaluate(() => window.devices.at(-1).destroy());
+    await page.waitForFunction((n) => window.devices.length > n, before, { timeout: 20_000 });
+    await page.waitForFunction(() => /Graphics restarted/.test(document.getElementById("status-toast").textContent), null, {
+      timeout: 20_000,
+    });
+    // The world goes on: a leap still runs, and shows its card.
+    await page.keyboard.press("g");
+    await page.keyboard.press("Escape");
+    await page.locator("#then-now").waitFor({ state: "visible", timeout: 10_000 });
+    assert.equal(await page.locator("#status-notice").isHidden(), true, "a lost device must not end the page");
+    assert.deepEqual(pageErrors, [], `lost device page errors: ${pageErrors.join("; ")}`);
+    const others = consoleErrors.filter((line) => !line.includes("WebGPU device lost"));
+    assert.deepEqual(others, [], `lost device console errors: ${others.join("; ")}`);
+    console.log("Lost graphics device check passed (rebuilt, same world).");
+  }
+  await context.close();
+}
+
+/** Just after a deploy a new file can be missing for a moment: the page must wait for it and start. */
+async function checkMissingFile(browser) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, serviceWorkers: "block" });
+  const page = await context.newPage();
+  let refusals = 0;
+  await page.route(/\/js\/camera\.js/, (route) => {
+    refusals += 1;
+    return refusals <= 3 ? route.fulfill({ status: 404, body: "" }) : route.continue();
+  });
+  await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 20_000 });
+  await page.waitForFunction(
+    () => document.body.dataset.evoReady === "1" || document.getElementById("status-notice").hidden === false,
+    null,
+    { timeout: 45_000 },
+  );
+  assert.ok(refusals > 3, "the missing file must be asked for again");
+  console.log("Missing file check passed (the page waits, then starts).");
+  await context.close();
+}
+
+/** Everything in the Lab, and every way of moving about, does what it says. */
+async function checkControls(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+  const page = await context.newPage();
+  const { pageErrors, consoleErrors } = attachListeners(page, origin);
+  if (!(await openPausedTank(page))) return context.close();
+  const press = (id) => page.locator(id).evaluate((el) => el.click());
+  const says = (pattern) => async () => assert.match(await toastText(page), pattern);
+  const valueOf = (id) => page.locator(id).evaluate((el) => Number(el.value));
+  const setSlider = (id, value) => page.locator(id).evaluate((el, v) => {
+    el.value = v;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+  const picture = async () => (await page.locator("#simulation-canvas").screenshot()).toString("base64");
+
+  for (const [id, readout, value] of [["#param-sunlight", "#val-sunlight", "1.8"], ["#glow", "#glow-value", "0.6"], ["#volume-slider", "#volume-value", "20"]]) {
+    const start = await valueOf(id);
+    await setSlider(id, value);
+    assert.match(await page.locator(readout).textContent(), new RegExp(value));
+    await page.locator(id).evaluate((el) => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    assert.equal(await valueOf(id), start, `a double-click must reset ${id}`);
+    await says(/reset to/)();
+  }
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await valueOf("#volume-slider"), 55, "the up arrow must raise the volume");
+
+  await press("#color-mode");
+  assert.equal(await page.locator("#color-mode-badge").textContent(), "Lineage");
+  await press(".shock-btn[data-shock='2']");
+  await says(/Mutagen pulse/)();
+  await page.keyboard.press("4");
+  await says(/warp 4/)();
+  await page.keyboard.press("a");
+  assert.equal(await page.locator("#autopilot-toggle").isChecked(), true, "A must start the autopilot");
+
+  await page.mouse.move(640, 300);
+  await page.mouse.wheel(0, -400);
+  assert.equal(await page.locator("#autopilot-toggle").isChecked(), false, "zooming by hand must stop the autopilot");
+  await page.waitForTimeout(300);
+  const before = await picture();
+  await page.mouse.down();
+  await page.mouse.move(500, 420, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.notEqual(await picture(), before, "dragging must move the water");
+  assert.equal(await inspectorOpen(page), false, "a drag is not a tap");
+
+  await press("#snapshot-save-btn");
+  assert.equal(await page.locator(".snapshot-item").count(), 1, "a bookmark must be listed");
+  const download = page.waitForEvent("download");
+  await press("#snapshot-export-btn");
+  const file = await (await download).path();
+  await page.locator("#scenario-select").evaluate((el) => {
+    el.value = "abyss";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.waitForFunction(() => /habitat=abyss/.test(location.search));
+  for (const restore of [() => press(".snapshot-load-btn"), () => page.locator("#snapshot-import-input").setInputFiles(file)]) {
+    await page.waitForTimeout(400);
+    await restore();
+    await page.waitForFunction(() => /^Restored/.test(document.getElementById("status-toast").textContent));
+    assert.match(page.url(), /habitat=tidal&seed=21/);
+    assert.equal(await page.locator("#scenario-select").inputValue(), "tidal");
+    await page.locator("#new-seed").evaluate((el) => el.click());
+  }
+  await press(".snapshot-del-btn");
+  assert.equal(await page.locator(".snapshot-item").count(), 0, "a deleted bookmark must go");
+
+  assert.deepEqual(pageErrors, [], `controls page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(consoleErrors, [], `controls console errors: ${consoleErrors.join("; ")}`);
+  console.log("Controls check passed (sliders, lens, pressures, camera, bookmarks, files).");
+  await context.close();
+}
+
 async function checkCompanionPages(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -709,20 +835,33 @@ async function checkCompanionPages(browser) {
   await context.close();
 }
 
+const CHECKS = [
+  (browser) => checkFamily(browser, { width: 1440, height: 900 }),
+  (browser) => checkFamily(browser, { width: 390, height: 844 }),
+  (browser) => checkJump(browser, { width: 1440, height: 900 }),
+  (browser) => checkJump(browser, { width: 390, height: 844 }),
+  checkMissingFile,
+  checkControls,
+  checkMobileDock,
+  checkSelection,
+  checkWakingTap,
+  (browser) => checkSmallPhone(browser, { width: 360, height: 560 }),
+  (browser) => checkSmallPhone(browser, { width: 844, height: 340 }),
+  checkLostDevice,
+  checkNoWebGpuFallback,
+  checkCompanionPages,
+];
+// CI draws on the processor, where two tanks at once would run each other late.
+const LANES = process.platform === "darwin" ? 3 : 1;
+
 const browser = await launchBrowser();
 try {
   await checkPrimaryBoot(browser);
-  await checkMobileDock(browser);
-  await checkSelection(browser);
-  await checkFamily(browser, { width: 1440, height: 900 });
-  await checkFamily(browser, { width: 390, height: 844 });
-  await checkWakingTap(browser);
-  await checkJump(browser, { width: 1440, height: 900 });
-  await checkJump(browser, { width: 390, height: 844 });
-  await checkSmallPhone(browser, { width: 360, height: 560 });
-  await checkSmallPhone(browser, { width: 844, height: 340 });
-  await checkNoWebGpuFallback(browser);
-  await checkCompanionPages(browser);
+  const waiting = [...CHECKS];
+  const lane = async () => {
+    while (waiting.length) await waiting.shift()(browser);
+  };
+  await Promise.all(Array.from({ length: LANES }, lane));
 } finally {
   await browser.close();
 }

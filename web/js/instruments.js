@@ -3,7 +3,7 @@
 // Each instrument returns the time its last source stops, which the engine uses for
 // polyphony accounting. Sources free themselves once stopped.
 
-import { midiToHz } from "./harmony.js?v=dev";
+import { midiToHz } from "./harmony.js";
 
 const SILENCE = 0.0001;
 

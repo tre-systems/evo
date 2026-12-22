@@ -2,7 +2,7 @@
 //
 // Pure logic, no DOM. Every sentence states something the simulation measured.
 
-import { tankTime } from "./jump.js?v=dev";
+import { tankTime } from "./jump.js";
 
 const FATES = {
   eaten: "was eaten",

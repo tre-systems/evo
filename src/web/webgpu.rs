@@ -1033,7 +1033,30 @@ impl WebGpuRenderer {
             trail_pass.draw(0..6, 0..cell_count);
         }
 
-        // Pass 2: Full-resolution HDR dark-field microscopy scene.
+        // Pass 2: Half-resolution habitat backdrop (light shafts, caustics, ridges, live vent plumes).
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Backdrop Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.postprocess.backdrop_view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.backdrop_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        // Pass 3: Full-resolution HDR dark-field microscopy scene.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Microscopy Scene Pass"),
@@ -1052,12 +1075,11 @@ impl WebGpuRenderer {
                 multiview_mask: None,
             });
 
+            // 1) Aquatic habitat backdrop, enlarged (uses PostProcess group 0 layout).
+            self.postprocess.draw_backdrop_into_scene(&mut pass);
+
             // Bind shared simulation uniforms once for all scene pipelines sharing this layout.
             pass.set_bind_group(0, &self.bind_group, &[]);
-
-            // 1) Aquatic habitat backdrop (volumetric light shafts, optical wave caustics, live vent plumes).
-            pass.set_pipeline(&self.backdrop_pipeline);
-            pass.draw(0..3, 0..1);
 
             // 2) Parallax marine snow.
             pass.set_pipeline(&self.mote_pipeline);
@@ -1120,7 +1142,7 @@ impl WebGpuRenderer {
             }
         }
 
-        // Pass 3: 3-tier multi-scale bloom + AgX Punchy filmic tonemap.
+        // Pass 4: 3-tier multi-scale bloom + AgX Punchy filmic tonemap.
         self.postprocess.run(&mut encoder, &view);
 
         self.queue.submit(std::iter::once(encoder.finish()));
