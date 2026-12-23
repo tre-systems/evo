@@ -1,90 +1,88 @@
-# Evo — Evo-Devo & Neuroevolution Artificial Life
+# Evo
 
 [![CI/CD](https://github.com/tre-systems/evo/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/tre-systems/evo/actions/workflows/ci-cd.yml)
-[![Live Demo](https://img.shields.io/badge/live-evo.tre.systems-4de3a7)](https://evo.tre.systems)
+[![Live](https://img.shields.io/badge/live-evo.tre.systems-4de3a7)](https://evo.tre.systems)
 [![License: MIT](https://img.shields.io/badge/license-MIT-7aa2f7)](LICENSE)
 
-A real-time artificial-life simulation written in **Rust**, compiled to **multi-threaded WebAssembly** (`rayon` + `SharedArrayBuffer`), rendered on **WebGPU** with custom WGSL shaders, and scored by a **zero-sample Web Audio engine** — running entirely in the browser.
+Evo is a tank of small creatures that evolve while you watch. Each one grows its body from inherited genes and steers with its own small neural network. Nobody tells them how to swim, feed or flee: young differ slightly from their parents, and the ones that eat and breed pass their differences on.
 
-**Live:** [evo.tre.systems](https://evo.tre.systems) · **Essays:** [Biology &amp; Evo-Devo](https://evo.tre.systems/biology) · [Generative Soundscape](https://evo.tre.systems/sound)
+**[Open the tank](https://evo.tre.systems)** · [How the biology works](https://evo.tre.systems/biology) · [How the sound works](https://evo.tre.systems/sound)
 
-Requires a WebGPU-capable browser (Chrome, Edge, Safari, or WebGPU-enabled Firefox) and cross-origin isolation headers. Primitive 2- to 3-cell protocells develop bilateral multi-cell bodies, wire 10-6-3 recurrent neural brains through evolution, navigate basalt reefs via vision and diffusing chemical plumes, and play a live score in which every lineage has its own inherited tune. Installable as an offline-capable PWA.
+![Many-celled creatures with eyes, jaws, armor and tails among reef rocks and glowing vents](screenshot.png)
 
-![Evo Artificial Life Simulation](screenshot.png)
+It runs in the browser: a Rust simulation compiled to multi-threaded WebAssembly, drawn with WebGPU, with music synthesized live in Web Audio. You need a browser with WebGPU, such as current Chrome, Edge or Safari, or Firefox where WebGPU is enabled. It can be installed and used offline.
 
-## Engineering Highlights
+## What to try
 
-- **Bilateral Evo-Devo morphology** ([`src/genes/mod.rs`](src/genes/mod.rs)): Heritable `BodyPlan` trees (up to `10` modules, `16` expressed physical cells) unfold into `Core`, `Photo`, `Flagellum`, `Eye`, `Jaw`, and `Armor` organs, re-centered on true center of mass with exact moment of inertia, streamlining aspect ratio, and self-shading.
-- **Unscripted 10-6-3 CTRNN controllers** ([`src/brain.rs`](src/brain.rs)): `144` synaptic weights combining leaky recurrent interneurons (`w_hh`), internal CPG oscillator, and direct Braitenberg skip links (`w_io`) — zero hardcoded steering, chasing, or fleeing functions.
-- **Deterministic hybrid parallel tick** ([`src/simulation/mod.rs`](src/simulation/mod.rs), [`src/simulation/ecology.rs`](src/simulation/ecology.rs)): Parallel `rayon` sensory/neural evaluation (`sense_eval.rs`) over immutable snapshots (with precomputed sunlight per proxy), followed by deterministic serial integration, `24×24` rock-masked bilinear Eulerian plume diffusion, rock ray-occlusion, sustained mandible grapple predation (`9`-tick jaw cooldown, `cell_hp` dismemberment, `cell_bud` regrowth, tumbling `DebrisCell` pool `DEBRIS_CAP = 260`), **strain-based aging & disease/immunity** Red Queen cycles, **biparental courtship rituals & energy-conserving sexual crossover** with heterosis immunity boost, **territorial home anchoring & standoff displays**, **cross-species mutualistic symbiosis** (energy buffering, cleaner immunity, defense links), gestation-deferred energy-conserving mitosis, and organic nutrient envelopes (`ABSORB_TICKS = 12`). Lossless v2 snapshots (backward-compatible with v1) and SplitMix64 per-entity RNG (`mix_seed`) guarantee bit-exact replays.
-- **Living HDR bodies on WebGPU** ([`src/web/webgpu.rs`](src/web/webgpu.rs), [`src/shader.wgsl`](src/shader.wgsl), [`src/post.wgsl`](src/post.wgsl)): Each organism is one translucent membrane, a smooth-minimum distance field over its cells, with working organs inside: beating tails, blinking eyes, mandibles, chloroplasts, armor scales, and a nucleus that brightens with neural activity. Zero-allocation WASM buffers feed ten HDR scene pipelines covering light shafts, caustics, faceted reefs, vent plumes, half-res wakes, and 13 transient effects, followed by 3-tier bloom and AgX tone mapping.
-- **A score that evolves** ([`web/js/score.js`](web/js/score.js), [`web/js/instruments.js`](web/js/instruments.js), [`web/js/audio.js`](web/js/audio.js)): Each lineage owns a melody that mutates when it splits, so relatives sound related. Body type picks the instrument, position on screen sets the pan, the singing creature glows, the harmony darkens as predation rises, and fewer lineages play at night. The piece moves through sections of three to six minutes, chosen by the state of the tank, with near-silences between, and when a lineage branches you hear its parent's tune and then its own. The writing follows Multivibrator's ambient pieces: slow fields, tape-like voices and a dark hall. Everything is synthesized in Web Audio, and sound starts muted.
-- **Field notes** ([`web/js/naturalist.js`](web/js/naturalist.js)): Plain-language notes report measured changes as they happen, such as a mutation that gives the first creature eyes, whether eyes then spread or stay rare, new and extinct lineages, outbreaks, partnerships, and what a night costs the sunlight feeders.
-- **Day and night** ([`src/habitat.rs`](src/habitat.rs), [`web/js/days.js`](web/js/days.js)): The light falls and returns every minute, and the tank dims toward indigo with it. Creatures that starve turn pale and sink, while those that are killed burst.
-- **Phones** ([`web/js/viewport.js`](web/js/viewport.js), [`web/css/phone.css`](web/css/phone.css)): Upright, the tank sits above the notes. Tapping a creature follows it in the space its panel leaves free. Resolution drops only when that makes frames faster.
-- **Leap ahead** ([`web/js/jump.js`](web/js/jump.js)): `+25 Gen` dims the tank, counts generations, then shows a founder beside its typical descendant, how many of the creatures alive at the start still have family, and the lineage's tune before and after.
-- **Follow a family** ([`web/js/family.js`](web/js/family.js), [`src/simulation/kinship.rs`](src/simulation/kinship.rs)): Clicking a creature follows it and its descendants. When it dies the view moves to a relative, and when the last one dies a notice says how long the family lasted and how many of the others alive at the start still have a line. **Trace back** lays out a creature's lineages to its founder and plays the tune at each step.
-- **Verification & CI** ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)): `63` Rust `#[test]` functions (`61` active under `cargo test`, including a `proptest` structural-invariant check, plus `2` `#[ignore]` soak tests), Node tests for the score, narration, leap ahead, followed families, camera, screen recovery, error reporting and build scripts, `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `wasm32` `build-std` check, plus Wrangler routing (`scripts/check-routing.mjs`) and Playwright Vulkan/SwiftShader WebGPU smoke tests (`scripts/smoke-test.mjs`).
+- **Follow a family.** Click a creature. The view stays with it and its descendants, and tells you when the last one dies. **Trace back** lays out its line to the founder.
+- **Leap ahead.** Press **G** to run 25 generations at full speed, then compare a founder with its typical descendant.
+- **Listen.** Press **M**. Each lineage has its own melody, and a new branch inherits its parent's with a note or two changed. Body type picks the instrument, and the state of the tank picks the harmony.
+- **Interfere.** Open the Lab with **H** to dim the sun, raise the mutation rate, halve the population or bring back the first ancestors.
+- **Change the world.** There are four habitats: Tidal Pool, [Abyssal Gradient](https://evo.tre.systems/?habitat=abyss&seed=24), [Open Pelagic](https://evo.tre.systems/?habitat=pelagic&seed=4) and [Primordial Soup](https://evo.tre.systems/?habitat=soup&seed=29). The same habitat and seed always start the same world.
+
+## What evolves, and what does not
+
+Creatures have up to 16 cells of six kinds: core, sunlight, tail, eye, jaw and armor. A recurrent network with 10 senses, 6 hidden neurons and 3 outputs drives them. Bodies, brains, toxins, camouflage, immunity and social traits are all inherited and all mutate.
+
+Natural selection is measured here, not assumed. In 24 test worlds, creatures around generation 50 carried more sunlight cells and stronger immunity than lineages that only mutate, and fewer eyes. Bodies do not reliably grow beyond what chance alone gives, and no steady cycle of predators and prey has been found. The [Biology page](https://evo.tre.systems/biology) gives the figures and lists every place where the model is helped along or simplified.
+
+## How it is built
+
+- **Simulation** ([`src/simulation/`](src/simulation), [`src/genes/`](src/genes), [`src/brain.rs`](src/brain.rs), [`src/habitat.rs`](src/habitat.rs)). Up to 120 creatures, 30 ticks a second. Senses and brains are evaluated in parallel with `rayon` against a read-only copy of the world, then every change is applied in a fixed order, so a seed replays bit for bit.
+- **Drawing** ([`src/web/`](src/web), [`src/shader.wgsl`](src/shader.wgsl), [`src/post.wgsl`](src/post.wgsl)). Each creature is one translucent membrane, a smooth distance field over its cells, with working organs inside. HDR bloom and AgX tone mapping finish the picture.
+- **Sound** ([`web/js/score.js`](web/js/score.js), [`web/js/instruments.js`](web/js/instruments.js)). Melodies, long sections and harmony are decided in plain JavaScript with no audio dependency, so they are tested in Node. There are no recordings.
+- **Page** ([`web/js/`](web/js)). Vanilla JavaScript modules, with no framework and no bundler.
+
+![System overview](docs/diagrams/system-overview.png)
+
+## Run it locally
+
+You need [rustup](https://rustup.rs/) and [Node.js](https://nodejs.org/) 22 or newer.
+
+```bash
+npm run setup    # pinned Rust nightly, WebAssembly target, npm packages
+npm run build    # compile to WebAssembly and put the site together in dist/
+npm run dev      # http://127.0.0.1:8788
+```
+
+| Command | What it does |
+|---------|--------------|
+| `npm run assemble` | Rebuild `dist/` after editing only `web/` |
+| `cargo test` | Rust tests, including replays compared bit for bit |
+| `npm run test:web` | Node tests for the score, the notes, the camera and the build scripts |
+| `npm run test:smoke` | Browser tests against a running server |
+| `cargo run --release --example headless -- [ticks] [seed] [habitat]` | Run a world without a browser and print its statistics |
+| `cargo bench` | Time one simulation tick |
+| `npm run diagrams` | Redraw the diagrams (needs Graphviz) |
+
+CI runs the full set of checks on every push to `main` and then deploys the site.
 
 ## Controls
 
-The dock starts hidden (`ui-idle`) and reveals on pointer or keyboard activity. Sound starts muted until you click the speaker button or press `M`.
+The controls appear when you move the pointer or touch the screen.
 
-- **Canvas:** **Hover** names a creature and says what it is doing; **Click organism** opens the Microscope Specimen Inspector (anatomy + live 10-6-3 neural graph including `w_hh` arcs) and follows the creature's family; **Click water** clears a selection, or drops 14 plankton droplets if nothing is selected; **Shift+Click / Double-click** seeds 8 protocells; **Drag** pans; **Scroll / Pinch** zooms toward the pointer.
-- **Dock & Hotkeys:** **1 / 4** warp (`1×` / `4×`) · **G** leap ahead `+25 Gen` (**Esc** stops early) · **B** drop 14 Gen-0 ancestors · **E** toggle Fossil Record &amp; Muller ribbon · **Space** pause/resume · **A** autopilot microscope · **F** frame habitat · **N** new random world in the same habitat · **R** restart habitat · **M** mute/unmute · **↑ / ↓** volume · **H / L** toggle lab drawer · **Esc** close the active overlay.
-- **Left-Docked Tabbed Lab (`World` / `Optics` / `About`):** Switch habitats (**Tidal Pool**, **Abyssal Gradient**, **Open Pelagic**, **Primordial Soup**, or a **New random world** in the current one), run **Pause / Bottleneck / Lens** (`Anatomy`, `Lineage`, `Neural`, `Energy` with smooth crossfade), trigger **Selection Experiments** (**Solar Dim**, **Ancestors**, **Mutagen**, **Feed Plume**), tune **Habitat Physics** (`Sunlight`, `Nutrients`, `Mutation`, `Jaw Power`, `Currents`) and **Optics** (`Bioluminescence`, `Fluid Wakes`, `Magnification`, `Exposure`, `Keep screen awake`), **Share**, **Poster**, or open **Shortcuts**.
-
-Try reproducible seeds directly:
-- [`?habitat=abyss&seed=24`](https://evo.tre.systems/?habitat=abyss&seed=24) — Abyssal Gradient (single ancestor across a barrier ridge)
-- [`?habitat=soup&seed=29`](https://evo.tre.systems/?habitat=soup&seed=29) — Primordial Soup (2-cell single ancestor)
-
-## Quick Start
-
-### Prerequisites
-
-1. **Rust Nightly**: `rustup toolchain install nightly-2026-05-01 --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown`
-2. **Node.js & npm**: [Install Node.js](https://nodejs.org/) (Node 22+)
-3. **WebGPU-capable browser**: Chrome, Edge, Safari, or WebGPU-enabled Firefox
-
-### Installation & Local Dev
-
-```bash
-# Install toolchain components + npm dependencies
-npm run setup
-
-# Build threaded WASM + start local dev server (with COOP/COEP headers)
-npm run build
-npm run dev
-# Open http://127.0.0.1:8788
-```
-
-## Key Commands
-
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Start local Cloudflare Pages dev server (`127.0.0.1:8788`) |
-| `npm run build` | Compile threaded WASM and put the site together in `dist/` |
-| `npm run assemble` | Rebuild `dist/` after editing `web/` only |
-| `npm run test:web` | Run Node tests for the score, narration, families, camera, screen recovery, error reporting and build scripts |
-| `npm run test:smoke` | Run Playwright live WebGPU + fallback + companion-page smoke tests |
-| `npm run diagrams` | Render `docs/diagrams/*.dot` to PNG via Graphviz `dot` |
-| `npm run check:diagrams` | Verify DOT diagrams render cleanly and committed PNGs exist |
-| `npm run deploy` | Build and deploy to Cloudflare Pages |
-| `cargo test` | Run Rust unit, property (`proptest`), and determinism tests (`61` active, `2` ignored soaks) |
-| `cargo clippy --all-targets -- -D warnings` | Run strict Rust linter across lib, tests, examples, and benches |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` | Build API docs with zero warnings |
-| `cargo run --release --example headless -- [ticks] [seed] [habitat]` | Run fixed-seed native headless profiling/stats |
-| `cargo bench` | Run Criterion `evo_devo_tick` benchmark |
+| Input | Action |
+|-------|--------|
+| Hover · click a creature | Name it · inspect it and follow its family |
+| Click water | Clear the selection, or drop food if nothing is selected |
+| Double-click or Shift+click water | Add a cluster of 8 simple cells |
+| Drag · scroll or pinch | Move the view · zoom |
+| **Space** · **1** / **4** | Pause · normal or 4× speed |
+| **G** | Leap ahead 25 generations (**Esc** stops early) |
+| **E** | Fossil record and lineage history |
+| **B** | Bring back 14 copies of the first ancestor |
+| **A** · **F** | Automatic camera · show the whole tank |
+| **N** · **R** | New random world · restart this one |
+| **M** · **↑** / **↓** | Sound on or off · volume |
+| **H** or **L** · **?** | Lab · list of shortcuts |
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — module layout, tick pipeline, GPU ABI, post-processing, audio graph, and CI gates
-- [Diagrams](docs/diagrams/README.md) — Graphviz architecture diagrams (system overview, simulation tick)
-- [Simulation System](docs/SIMULATION_SYSTEM.md) — bilateral Evo-Devo, CTRNN brains, chemical plumes, predation, and conservation
-- [Deployment](docs/DEPLOYMENT.md) — Cloudflare Pages and Cross-Origin Isolation headers
-- [Backlog](BACKLOG.md) — ordered next work and known constraints
-- [Agent Notes](AGENTS.md) — workflow, verification, and architecture rules
+- [Architecture](docs/ARCHITECTURE.md): code layout, one tick, GPU buffers and passes, the audio engine, build and CI
+- [Simulation mechanics](docs/SIMULATION_SYSTEM.md): genes, brains, habitats, feeding, predation, reproduction and lineages
+- [Diagrams](docs/diagrams/README.md) · [Deployment](docs/DEPLOYMENT.md) · [Backlog](BACKLOG.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Agent notes](AGENTS.md)
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+[MIT](LICENSE). Evo is part of [Total Reality Engineering](https://tre.systems).
