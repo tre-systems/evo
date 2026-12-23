@@ -239,7 +239,7 @@ class EvoApp {
       bloom: (worldX, worldY, size) => {
         this.simulation.bloom_at(worldX, worldY, size);
         this.audio?.bloomChime(this.audio.worldToPan(worldX));
-        showToast("Seeded protocell cluster");
+        showToast("Added a cluster of simple cells");
         this.refreshHud(true);
       },
     };

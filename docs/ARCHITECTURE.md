@@ -8,7 +8,7 @@
 
 | Layer | Choice | Notes |
 |-------|--------|-------|
-| Language | Rust (edition 2021) | Plain `Vec<Organism>` storage — no external ECS crate |
+| Language | Rust (edition 2021) | Organisms are plain structs in a `Vec<Organism>` |
 | Parallelism | `rayon` 1.8 | Parallel read-only sensory & CTRNN evaluation per tick |
 | Rendering | `wgpu` 29 (`BROWSER_WEBGPU`) | 10 HDR scene pipelines, one wake pipeline → trails → 3-tier bloom → AgX Punchy |
 | In-browser threads | `wasm-bindgen-rayon` 1.2 + `SharedArrayBuffer` | Two to four threads; requires COOP/COEP cross-origin isolation |
@@ -100,7 +100,7 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 
 ## Core Patterns
 
-- **Flat domain storage (no `hecs` / no spatial grid).** Live organisms sit in `Simulation::organisms: Vec<Organism>` with default population cap `120` (`MAX_POPULATION_LIMIT = 1000`). Broadphase checks test bounding radii directly against a contiguous read-only `Vec<OrgSenseProxy>` snapshot — fast, simple, cache-friendly, and free of grid rebuild overhead or hash-map ordering nondeterminism.
+- **Flat domain storage.** Live organisms sit in `Simulation::organisms: Vec<Organism>` with default population cap `120` (`MAX_POPULATION_LIMIT = 1000`). Broadphase checks test bounding radii directly against a contiguous read-only `Vec<OrgSenseProxy>` snapshot — fast enough at this population, and always visited in the same order.
 - **Read–Evaluate–Commit tick.** Sensory evaluation, eye ray-occlusion against basalt rocks, plume sampling, CTRNN stepping, flagellar force/torque math, and photosynthesis run in parallel via `self.organisms.par_iter().map(evaluate_organism).collect_into_vec(&mut self.evals_buf)`. Integration, nutrient intake, collisions/predation, ecology, deterministically shuffled mitosis, carrion reaping, and rescue inflow commit serially in canonical order.
 - **Zero steady-state scratch allocations.** `Simulation` owns reusable buffers (`proxies_buf`, `evals_buf`, `consumed_buf`, `bite_events_buf`, `repro_order_buf`, `newborns_buf`, `new_effects_buf`). `WebSimulation` owns reusable GPU export vectors (`cell_buffer`, `body_buffer`, `bond_buffer`, `rock_buffer`, `nutrient_buffer`, `effect_buffer`) filled in place by `sync_render_buffers()`.
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically. A seed replays exactly within one build, but native and WebAssembly builds round some math functions differently and drift apart, so habitat showcase seeds are chosen by running the WebAssembly build.

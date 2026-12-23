@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Evo — Artificial Life &amp; Evo-Devo Simulation</title>
+    <title>Evo — Artificial Life in Your Browser</title>
     <meta
       name="description"
-      content="Watch multicellular marine life evolve bodies and neural brains from primitive protocells by natural selection. Built in Rust, WebAssembly, WebGPU, and generative Web Audio."
+      content="Watch creatures evolve bodies and brains by natural selection, live in your browser, with music that each lineage inherits. Built with Rust, WebAssembly and WebGPU."
     />
     <link rel="canonical" href="https://evo.tre.systems/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -17,19 +17,19 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Total Reality Engineering" />
     <meta property="og:url" content="https://evo.tre.systems/" />
-    <meta property="og:title" content="Evo — Artificial Life &amp; Evo-Devo Simulation" />
+    <meta property="og:title" content="Evo — Artificial Life in Your Browser" />
     <meta
       property="og:description"
-      content="Multicellular organisms evolving physical organs and unscripted neural brains in real time (Rust + WASM + WebGPU + Web Audio)."
+      content="Watch creatures evolve bodies and brains by natural selection, live in your browser, with music that each lineage inherits. Built with Rust, WebAssembly and WebGPU."
     />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Evo — Artificial Life &amp; Evo-Devo Simulation" />
+    <meta name="twitter:title" content="Evo — Artificial Life in Your Browser" />
     <meta
       name="twitter:description"
-      content="Watch primitive protocells evolve bilateral organs and neural brains in real time."
+      content="Watch creatures evolve bodies and brains by natural selection, live in your browser, with music that each lineage inherits. Built with Rust, WebAssembly and WebGPU."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
@@ -49,7 +49,7 @@
       </div>
 
       <main id="canvas-container">
-        <canvas id="simulation-canvas" aria-label="Interactive Evo-Devo artificial life simulation"></canvas>
+        <canvas id="simulation-canvas" aria-label="Interactive artificial life simulation"></canvas>
         <div id="transition-veil" class="transition-veil" aria-hidden="true"></div>
 
         <!-- Persistent error/unsupported WebGPU or device-lost recovery notice -->
@@ -266,7 +266,7 @@
                   </span>
                 </div>
                 <div class="brain-stage">
-                  <canvas id="brain-canvas" width="216" height="148" aria-label="Live CTRNN neural network activations. Hover neurons for live values."></canvas>
+                  <canvas id="brain-canvas" width="216" height="148" aria-label="The creature's brain as it fires. Hover over a neuron for its value."></canvas>
                   <div id="brain-tooltip" class="canvas-tooltip brain-tooltip" hidden aria-hidden="true"></div>
                 </div>
               </div>
@@ -447,7 +447,7 @@
           <div class="drawer-sheet-head panel-head">
             <div class="brand-group">
               <h2 class="brand">Evo</h2>
-              <span class="subtitle">Evo-Devo Lab</span>
+              <span class="subtitle">The Lab</span>
             </div>
             <div class="panel-head-actions">
               <button id="new-seed" class="icon-mini" type="button" aria-label="New random seed" title="New seed (N)">
@@ -526,7 +526,7 @@
                         <span>Ancestors</span>
                       </span>
                     </button>
-                    <button type="button" class="btn shock-btn" data-shock="2" title="3.2× Evo-Devo &amp; neural mutation pulse for 12 s">
+                    <button type="button" class="btn shock-btn" data-shock="2" title="3.2× mutation of bodies and brains for 12 s">
                       <span class="shock-fill" aria-hidden="true"></span>
                       <span class="shock-content">
                         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5c2 2.5 6 2.5 8 5s-2 2.5-8 6M12 2.5c-2 2.5-6 2.5-8 5s2 2.5 8 6" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /></svg>
@@ -687,13 +687,13 @@
             <div id="panel-about" role="tabpanel" aria-labelledby="tab-about" data-panel="about" hidden>
               <div class="tab-panel-inner">
                 <p class="about-copy">
-                  Multicellular marine organisms evolve physical organs and recurrent CTRNN neural brains from primitive protocells by natural selection. It runs live in your browser, built with Rust, WebAssembly, WebGPU, and generative Web Audio.
+                  Creatures here inherit their bodies and brains with small mistakes, and natural selection does the rest. It runs live in your browser, built with Rust, WebAssembly, WebGPU and Web Audio.
                 </p>
 
                 <div class="about-essays">
                   <a class="essay-link" href="/biology">
-                    <span class="essay-title">Biology &amp; Evolution</span>
-                    <span class="essay-desc">Evo-devo body plans, energy budget, CTRNN brains, and speciation.</span>
+                    <span class="essay-title">Biology</span>
+                    <span class="essay-desc">How bodies and brains grow from genes, and what selection favors.</span>
                   </a>
                   <a class="essay-link" href="/sound">
                     <span class="essay-title">Generative Sound</span>
@@ -748,7 +748,7 @@
           <div class="shortcuts-list">
             <kbd>Click creature</kbd><span>Inspect anatomy, live neural net &amp; clade</span>
             <kbd>Click water</kbd><span>Seed organic nutrient droplets</span>
-            <kbd>Shift+Click / Double-click</kbd><span>Seed a small cluster of protocells</span>
+            <kbd>Shift+Click / Double-click</kbd><span>Add a cluster of simple cells</span>
             <kbd>Drag / Scroll</kbd><span>Pan and magnify the microscope view</span>
             <kbd>G</kbd><span>Leap ahead 25 generations</span>
             <kbd>B</kbd><span>Drop Gen-0 ancestors back into the tank</span>

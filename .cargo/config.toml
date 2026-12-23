@@ -1,7 +1,7 @@
 [target.wasm32-unknown-unknown]
 # wasm threads (rayon + SharedArrayBuffer) need an imported *shared* memory and the
 # TLS-init symbols exported so wasm-bindgen's threading transform can find them.
-# On current nightlies lld no longer auto-exports these, so request them explicitly.
+# On current nightlies lld does not export these by itself, so request them explicitly.
 # This flag set mirrors wasm-bindgen's own threading reference build. `-Z build-std`
 # (atomics-enabled std) is supplied via CARGO_UNSTABLE_BUILD_STD in the build script/CI.
 rustflags = [

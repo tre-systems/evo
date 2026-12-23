@@ -2,7 +2,7 @@
 name = "evo"
 version = "0.1.0"
 edition = "2021"
-description = "Browser artificial-life simulation: gene-carrying creatures evolving by natural selection, rendered with WebGPU and a live Web Audio soundscape (Rust + WASM)."
+description = "Artificial life in the browser: creatures whose bodies and brains evolve by natural selection, with music that each lineage inherits."
 license = "MIT"
 homepage = "https://evo.tre.systems/"
 repository = "https://github.com/tre-systems/evo"

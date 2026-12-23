@@ -4,9 +4,9 @@ Forward-looking work, roughly ordered by what unblocks or de-risks the most. Pre
 
 ## Known constraint — nightly toolchain pin for WASM threads
 
-The toolchain is pinned to `nightly-2026-05-01` (rustc 1.97). atomics + `-Z build-std` are nightly-only (still true in 2026 — unavoidable, not debt), so a nightly pin is required. (The dep stack — flat `Vec<Organism>` with no external ECS crate, `rand` 0.9, `wgpu` 29, `wasm-bindgen` 0.2.122, `wasm-bindgen-rayon` 1.2, `rayon` 1.8 — is current; see `Cargo.toml`.)
+The toolchain is pinned to `nightly-2026-05-01` (rustc 1.97). atomics + `-Z build-std` are nightly-only (still true in 2026 — unavoidable, not debt), so a nightly pin is required. Dependency versions are in `Cargo.toml`.
 
-**WASM threads on this nightly require the full link-arg set in `.cargo/config.toml`.** lld no longer auto-exports the TLS-init symbols, and wasm-bindgen-rayon needs an imported *shared* memory. The wasm target therefore builds with `target-feature=+atomics,+bulk-memory` plus link args `--shared-memory --max-memory=1073741824 --import-memory` and explicit `--export=` of `__heap_base`, `__wasm_init_tls`, `__tls_size`, `__tls_align`, `__tls_base` — mirroring wasm-bindgen's own threading reference build. Without the `--export=__wasm_init_tls` family, `wasm-bindgen` fails with `failed to find __wasm_init_tls`; without `--import-memory`/`--shared-memory`, `initThreadPool` fails at load (`DataCloneError: #<Memory> could not be cloned`). The CI workflow's pinned nightly must stay in sync with `rust-toolchain.toml`: the workflow installs rustfmt/clippy/wasm components for its own pinned value, so a mismatch fails the build.
+**WASM threads on this nightly require the full link-arg set in `.cargo/config.toml`.** lld does not export the TLS-init symbols by itself, and wasm-bindgen-rayon needs an imported *shared* memory. The wasm target therefore builds with `target-feature=+atomics,+bulk-memory` plus link args `--shared-memory --max-memory=1073741824 --import-memory` and explicit `--export=` of `__heap_base`, `__wasm_init_tls`, `__tls_size`, `__tls_align`, `__tls_base` — mirroring wasm-bindgen's own threading reference build. Without the `--export=__wasm_init_tls` family, `wasm-bindgen` fails with `failed to find __wasm_init_tls`; without `--import-memory`/`--shared-memory`, `initThreadPool` fails at load (`DataCloneError: #<Memory> could not be cloned`). The CI workflow's pinned nightly must stay in sync with `rust-toolchain.toml`: the workflow installs rustfmt/clippy/wasm components for its own pinned value, so a mismatch fails the build.
 
 ## P2 — GPU compute for scale (100K–1M entities)
 
@@ -18,7 +18,7 @@ Reaching 100K–1M is a **separate GPU-compute engine**, not an optimization of 
 
 ## P2 — Deploy URL
 
-The public URL is the custom domain `https://evo.tre.systems` (in the README). The underlying Cloudflare Pages project is `evo-dgc` (Cloudflare suffixed `evo` because the name was taken) and `evo-dgc.pages.dev` also serves the app. Optional cleanup: rename the Pages project to reclaim `evo.pages.dev`, or leave it — the custom domain is the canonical entry point.
+The public URL is the custom domain `https://evo.tre.systems` (in the README). The Cloudflare Pages project is `evo`, and its built-in address `evo-dgc.pages.dev` also serves the app (the plain `evo.pages.dev` name was taken). Optional: redirect the built-in address to the custom domain.
 
 ## P3 — Frontend
 

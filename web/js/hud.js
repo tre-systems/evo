@@ -25,7 +25,7 @@ const NEURON_INFO = {
     "Plume — which side the scent of wounded creatures comes from",
     "CPG — rhythmic central pattern generator oscillator",
   ],
-  1: Array.from({ length: 6 }, (_, i) => `Hidden H${i + 1} — recurrent CTRNN memory interneuron`),
+  1: Array.from({ length: 6 }, (_, i) => `Hidden H${i + 1} — hidden neuron that can hold a short memory`),
   2: [
     "Drive — forward flagellar thrust output",
     "Turn — left/right steering torque output",
@@ -193,7 +193,7 @@ export function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius
 }
 
 /**
- * Draw the live firing 10→6→3 CTRNN + Braitenberg skip-connection neural network,
+ * Draw the brain as it fires: 10 senses, 6 hidden neurons, 3 outputs and the direct links between them,
  * with boosted hidden→hidden recurrent arcs, self-loops, and node hit targets for hover tooltips.
  */
 function drawLiveBrain(canvas, brain, { size = null, hoveredNode = null } = {}) {

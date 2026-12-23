@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Evo — Artificial Life Simulation",
   "short_name": "Evo",
-  "description": "Real-time artificial-life evolution simulation in Rust, multi-threaded WebAssembly, and WebGPU with a live generative soundscape.",
+  "description": "Watch creatures evolve bodies and brains by natural selection, with music that each lineage inherits.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

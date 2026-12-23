@@ -41,7 +41,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo clippy --target wasm32-unknown-un
 ## Architecture Rules
 
 - Separate evolution logic from rendering and UI.
-- Keep organism data compact and flat in `Vec<Organism>` (no external ECS crate).
+- Keep organism data compact and flat in `Vec<Organism>`.
 - Use `rayon` for CPU-intensive sensory evaluation; prefer `par_iter` over manual threads.
 - The per-tick pattern is build immutable `OrgSenseProxy` snapshots → run `evaluate_organism` in parallel via `par_iter()` → apply physics, feeding, predation, ecology, mitosis, debris, and rescue inflow serially. Never mutate `organisms` from inside a parallel pass.
 - Keep simulation parameters adjustable and hot-swappable via `update_param` and preserve bit-exact seeded determinism.

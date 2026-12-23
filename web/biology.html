@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Biology &amp; Evo-Devo - Evo</title>
+    <title>Biology - Evo</title>
     <meta
       name="description"
-      content="How Evo evolves multicellular organisms from 2- to 3-cell protocells: bilateral developmental body plans, 10-6-3 CTRNN brains with Braitenberg skip links, Eulerian chemical plumes, strict mitosis energy conservation, and rock-occluded vision."
+      content="How creatures in Evo grow bodies from inherited plans, steer with small neural networks, feed, fight and pair up. What selection favors, measured in 24 worlds, and where the model is helped."
     />
     <link rel="canonical" href="https://evo.tre.systems/biology" />
     <meta property="og:type" content="article" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="From Protocell to Reef: How Evo Evolves Bodies and Brains" />
     <meta
       property="og:description"
-      content="Bilateral developmental genomes, 10-6-3 CTRNN controllers, strict mitosis energy conservation, and rock-occluded vision running in Rust, WASM, and WebGPU."
+      content="How creatures in Evo grow bodies and brains from inherited genes, what natural selection favors, and where the model is helped."
     />
     <meta property="og:url" content="https://evo.tre.systems/biology" />
     <meta property="og:image" content="https://evo.tre.systems/og-card.png" />
@@ -24,7 +24,7 @@
     <meta name="twitter:title" content="From Protocell to Reef: How Evo Evolves Bodies and Brains" />
     <meta
       name="twitter:description"
-      content="Bilateral developmental genomes, 10-6-3 CTRNN controllers, strict mitosis energy conservation, and rock-occluded vision in the browser."
+      content="How creatures in Evo grow bodies and brains from inherited genes, what natural selection favors, and where the model is helped."
     />
     <meta name="twitter:image" content="https://evo.tre.systems/og-card.png" />
     <meta name="theme-color" content="#030711" />
@@ -153,32 +153,26 @@
     </nav>
 
     <header class="hero">
-      <p class="eyebrow">Evo-Devo &amp; Neuroevolution</p>
+      <p class="eyebrow">How the biology works</p>
       <h1>From Protocell to Reef</h1>
       <p class="lede">
-        Every lineage in Evo goes back to a founder with a 2- or 3-cell body and small random synaptic weights. Bodies unfold from a
-        heritable developmental tree; motion, foraging, and evasion run through a 10-6-3 recurrent neural network with
-        zero scripted steering rules.
+        Every lineage in Evo goes back to a founder with two or three cells and a brain wired at random. Its descendants inherit
+        its body plan and brain with small mistakes, and the ones that feed, survive and breed pass those mistakes on. No one
+        scripts how they move.
       </p>
     </header>
 
     <main class="content">
       <section>
-        <h2><span class="num">01</span>Bilateral developmental genomes (Evo-Devo)</h2>
+        <h2><span class="num">01</span>Bodies grow from genes</h2>
         <p>
-          An organism's morphology is encoded as a rooted <code>BodyPlan</code> tree of up to <code>10</code> child
-          <code>CellModule</code> entries attached to a central <code>Core</code> soma (module <code>0</code>). Each
-          module stores a <code>parent</code> slot, attachment <code>angle</code> in <code>[0, &pi;]</code>,
-          <code>radius</code>, oscillation <code>phase</code>, functional <code>cell_type</code>, and a boolean
-          <code>mirror</code> flag.
+          A creature inherits a plan for growing a body, not the body itself. The plan starts from one core cell and lists up
+          to 10 more parts: what kind of cell each is, how big, which part it is attached to, and at what angle.
         </p>
         <p>
-          During embryogenesis (<code>BodyPlan::express</code>), a mirrored module placed outside the midline deadzone
-          (<code>MIRROR_DEADZONE = 0.22</code> rad, roughly 12.6&deg; from dead ahead or dead astern) expresses as both
-          a starboard (<code>+angle</code>) and port (<code>-angle</code>) cell. Total expressed anatomy is capped at
-          <code>16</code> physical cells. Once cells are placed, the body re-centers around its true center of mass
-          (CG) and computes total mass, moment of inertia, streamlining aspect ratio (<code>elongation</code>), and
-          sibling-occlusion exposure.
+          A part can be marked as mirrored. It then grows on both sides, so one inherited eye becomes a pair. The grown body
+          has at most 16 cells. Its weight, balance and drag follow from where those cells ended up, so its shape decides how
+          it swims.
         </p>
 
         <figure class="diagram">
@@ -327,28 +321,25 @@
             </svg>
           </div>
           <figcaption>
-            Left: A heritable <code>BodyPlan</code> tree (<a href="https://github.com/tre-systems/evo/blob/main/src/genes/mod.rs" target="_blank" rel="noopener noreferrer"><code>src/genes/mod.rs</code></a>).
-            Modules outside <code>MIRROR_DEADZONE</code> (<code>0.22</code> rad) with <code>mirror = true</code> duplicate
-            across the anterior-posterior midline. Right: Expressed rigid body re-centered on its physical center of mass
-            (CG). Each flagellum pushes along its negative attachment angle, creating real torque
-            <code>0.56 &middot; (r &times; F)</code> (counter-clockwise on screen for port thrust); each <code>Eye</code>
-            opens a ~104&deg; sightline cone (drawn schematically wider and clipped to panel bounds) occluded by basalt
-            rocks via <code>line_occluded_by_rock</code>.
+            Left: an inherited body plan, as <a href="https://github.com/tre-systems/evo/blob/main/src/genes/mod.rs" target="_blank" rel="noopener noreferrer"><code>src/genes/mod.rs</code></a> stores it. Parts marked
+            <code>mirror=true</code> grow on both sides, unless they sit within 0.22 radians of the midline. Right: the
+            body it grows into, balanced on its center of mass (CG). A tail pushes along its own axis, so one on the side
+            also turns the body. An eye sees through a cone of about 104&deg;, drawn wider here, and rocks block the view.
           </figcaption>
         </figure>
 
         <p class="swipe-hint" aria-hidden="true">Swipe table &rarr;</p>
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cell-types-caption">
           <table class="spec">
-            <caption id="cell-types-caption" class="sr-only">Evo organism cell types, densities, upkeep, energy caps, build costs, and physical roles</caption>
+            <caption id="cell-types-caption" class="sr-only">The six kinds of cell: density, upkeep, energy store, build cost and what each does</caption>
             <thead>
               <tr>
-                <th>Cell Type</th>
+                <th>Cell</th>
                 <th>Density</th>
                 <th>Upkeep / tick</th>
-                <th>Energy cap</th>
+                <th>Energy store</th>
                 <th>Build cost</th>
-                <th>Primary physical role</th>
+                <th>What it does</th>
               </tr>
             </thead>
             <tbody>
@@ -358,7 +349,7 @@
                 <td class="num">0.068</td>
                 <td class="num">62.0</td>
                 <td class="num">24.0</td>
-                <td>Metabolic soma, mitosis origin, 0.58&times; plankton &amp; 1.0&times; mineral uptake</td>
+                <td>The middle of the body. Losing it is fatal. Absorbs minerals well and plankton fairly well</td>
               </tr>
               <tr>
                 <td><strong>Photo</strong></td>
@@ -366,7 +357,7 @@
                 <td class="num">0.044</td>
                 <td class="num">24.0</td>
                 <td class="num">9.5</td>
-                <td>Chloroplast harvesting sunlight; self-shaded when stacked (<code>exp 1.14</code> upkeep)</td>
+                <td>Makes energy from sunlight. Several on one body shade each other</td>
               </tr>
               <tr>
                 <td><strong>Flagellum</strong></td>
@@ -374,7 +365,7 @@
                 <td class="num">0.036</td>
                 <td class="num">18.0</td>
                 <td class="num">8.5</td>
-                <td>Applies thrust &amp; torque; burns linear + quadratic energy on drive</td>
+                <td>A tail that pushes and turns. Swimming hard costs far more than swimming gently</td>
               </tr>
               <tr>
                 <td><strong>Eye</strong></td>
@@ -382,7 +373,7 @@
                 <td class="num">0.030</td>
                 <td class="num">16.0</td>
                 <td class="num">9.0</td>
-                <td>Extends sensing from <code>48</code> u (blind) up to <code>235</code> u in ~104&deg; rock-occluded cones</td>
+                <td>Sees up to 235 units away, where a blind body feels only 48. The tank is 800 across</td>
               </tr>
               <tr>
                 <td><strong>Jaw</strong></td>
@@ -390,7 +381,7 @@
                 <td class="num">0.064</td>
                 <td class="num">20.0</td>
                 <td class="num">10.5</td>
-                <td>Grapple predation &amp; 1.0&times; carrion scavenging (9-tick cooldown per cell)</td>
+                <td>Bites and holds prey, and eats remains</td>
               </tr>
               <tr>
                 <td><strong>Armor</strong></td>
@@ -398,38 +389,36 @@
                 <td class="num">0.046</td>
                 <td class="num">24.0</td>
                 <td class="num">11.0</td>
-                <td>Cool slate-silver/teal hexagonal chitin plate cutting incoming jaw bite damage by 80%</td>
+                <td>Cuts the damage of a bite by 80%, but is heavy</td>
               </tr>
             </tbody>
           </table>
         </div>
 
         <p>
-          In <code>TidalPool</code>, <code>AbyssalGradient</code>, and <code>OpenPelagic</code>, Gen-0 founders have 3
-          cells (<code>Core</code>, one posterior <code>Flagellum</code>, one <code>Photo</code>). In
-          <code>PrimordialSoup</code>, founders start with just 2 cells (<code>Core</code> and <code>Flagellum</code>).
-          On mutation (scaled by <code>mutation_scale</code>), modules morph in radius/angle/phase (0.24&times;/0.24&times;/0.16&times;),
-          differentiate into another organ type (0.11&times;), toggle <code>mirror</code> (0.10&times;), bud new modules
-          (0.10&times;), or lose a module along with everything attached to it (0.10&times;).
+          Upkeep is the energy a cell uses 30 times a second, just to stay alive. A bigger body pays a little less per cell, until
+          it passes 11 cells. The build cost is paid once, by the parent.
+        </p>
+        <p>
+          In three of the habitats the founders have three cells: a core, a tail and a sunlight cell. In Primordial Soup they have
+          only the core and the tail. When a creature is born, its plan can change. At the normal mutation rate, each part has a 24% chance of
+          a small change in size and the same chance of a small change in angle. There is an 11% chance that one part turns into a different organ, and a
+          10% chance each that the body gains a part, loses one with everything attached to it, or switches one between single and
+          mirrored.
         </p>
       </section>
 
       <section>
-        <h2><span class="num">02</span>Neuroevolution: 10-6-3 CTRNN + Braitenberg skip links</h2>
+        <h2><span class="num">02</span>Brains are inherited too</h2>
         <p>
-          There is no <code>seek_food()</code>, <code>chase_prey()</code>, or <code>flee_predator()</code> function in
-          <code>src/</code>. Each organism runs a continuous-time recurrent neural network (CTRNN) in
-          <a href="https://github.com/tre-systems/evo/blob/main/src/brain.rs" target="_blank" rel="noopener noreferrer"><code>src/brain.rs</code></a>: <strong>10 inputs</strong>, <strong>6 leaky recurrent interneurons</strong>, and
-          <strong>3 motor outputs</strong> (<code>144</code> synaptic weights total: <code>60</code> in
-          <code>w_ih</code>, <code>36</code> in <code>w_hh</code>, <code>18</code> in <code>w_ho</code>, and
-          <code>30</code> direct Braitenberg skip weights in <code>w_io</code>).
+          Nothing in the code tells a creature to seek food, chase prey or avoid a hunter. Each has a small neural network
+          (<a href="https://github.com/tre-systems/evo/blob/main/src/brain.rs" target="_blank" rel="noopener noreferrer"><code>src/brain.rs</code></a>) with 10 senses, 6 hidden neurons and 3 outputs: swim, turn and sprint. The
+          strengths of its 144 connections are inherited, with small changes. In the founders they are weak and random.
         </p>
         <p>
-          Direct <code>w_io</code> skip synapses let a single mutation wire left-right food, rock, or threat contrast
-          straight to turning torque. Meanwhile, the 6 hidden neurons carry leaky membrane state
-          (<code>leak &isin; [0.15, 0.94]</code>) and <code>w_hh</code> recurrence (mutated at <code>0.65&times;</code>
-          the feedforward rate so temporal motifs stay intact), which gives lineages room to evolve memory and
-          rhythmic gait timing synced to the internal central-pattern-generator (CPG) oscillator.
+          Some connections run straight from a sense to an output, so one mutation can be enough to turn a body toward food. The
+          hidden neurons also feed back into themselves and each other, and they fade slowly. That gives a lineage room to
+          evolve a short memory, or a swimming rhythm set by its internal clock.
         </p>
 
         <figure class="diagram">
@@ -563,138 +552,111 @@
             </svg>
           </div>
           <figcaption>
-            Live topology exported by <code>BrainState::snapshot</code> (synapses with <code>|w| &gt; 0.22</code>),
-            including recurrent <code>w_hh</code> arcs and self-loops. Click any swimming organism in the dish to
-            inspect its real-time activations and active synapse count (<code>|w| &gt; 0.08</code>).
+            Labels starting with <code>w_</code> are the names of the weights in the code. Click a swimming creature
+            to see its own brain firing. The drawing there shows only the stronger connections, with a weight above
+            <code>0.22</code>.
           </figcaption>
         </figure>
 
         <p>
-          Note one strict sensory constraint: predator threat classification (<code>S3</code>) requires visual
-          sighting inside an expressed <code>Eye</code> cone, unoccluded by basalt rocks, with the target carrying a
-          <code>Jaw</code> and at least <code>85%</code> of the viewer's mass. Blind organisms feel only short-range
-          contact within <code>48</code> world units and diffuse chemical plumes.
+          Eyes matter most for danger. A creature can tell that another is a threat only by seeing it, and only if the other has jaws and
+          at least 85% of its own weight. Without eyes it feels its neighbors within 48 units, and follows scents in the water.
         </p>
       </section>
 
       <section>
-        <h2><span class="num">03</span>Habitats, chemical plumes, predation, and energy conservation</h2>
-        <p>
-          Each habitat runs a <strong>24&times;24 rock-masked Eulerian diffusion grid</strong> for two chemical
-          fields: <code>food_plume</code> (decay factor <code>0.985</code> per tick, fed by plankton, minerals, and
-          carrion) and <code>alarm_plume</code> (decay factor <code>0.955</code>, spiked strictly on wounds and lysis,
-          separate from edible carrion). Bilinear gradient sampling lets organisms steer smoothly around basalt
-          outcrops toward distant blooms and vents even when line of sight is blocked.
-        </p>
-        <p>
-          Sunlight oscillates on a gentle diurnal sine cycle (<code>DIURNAL_PERIOD_TICKS = 1800</code>, multiplying
-          irradiance between <code>0.20</code> and <code>1.0</code>). As live solar irradiance dips (or under Solar
-          Dim), hydrothermal vent upwelling scales upward (<code>1.0&ndash;1.75&times;</code>) to shift energy toward
-          the reef floor while photosynthesis is weak. The tank darkens on screen too, though less than it does for the
-          creatures, so that you can still follow them.
-        </p>
+        <h2><span class="num">03</span>Living in the tank</h2>
         <ul>
           <li>
-            <strong>Nutrient specialization:</strong> Every organ absorbs a little of each food, but some are much better at it.
-            Plankton droplets (emerald, base energy <code>24</code> scaled by sun) feed mainly <code>Photo</code>
-            (<code>1.0&times;</code>), <code>Core</code> (<code>0.58&times;</code>), and <code>Flagellum</code>
-            (<code>0.45&times;</code>).
-            Hydrothermal mineral droplets (amber-gold, base energy <code>28</code> scaled by vent strength and upwelling)
-            feed mainly <code>Core</code> (<code>1.0&times;</code>), <code>Armor</code> (<code>0.85&times;</code>), and
-            <code>Flagellum</code> (<code>0.55&times;</code>). Carrion detritus (lavender-pearl) feeds <code>Jaw</code>
-            (<code>1.0&times;</code>) and every other organ at <code>0.30&times;</code> or less.
+            <strong>Scent.</strong> Food gives off a scent that spreads through the water and flows around rocks, so a creature can follow it to a
+            meal it cannot see. Wounds and kills give off a second scent, which fades faster.
           </li>
           <li>
-            <strong>Predation mechanics:</strong> A <code>Jaw</code> hitting a non-kin cell deals
-            <code>(5.4 + r &middot; 0.90 + rel_speed &middot; 1.3) &middot; predation</code> damage, costs
-            <code>0.9</code> energy to bite, and enters a <strong>9-tick per-cell cooldown</strong>
-            (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/contact.rs" target="_blank" rel="noopener noreferrer"><code>contact.rs</code></a> and
+            <strong>Day and night.</strong> A day lasts one minute at normal speed. At midnight sunlight is a fifth of its noon strength, and the
+            vents give out more minerals to make up for part of it. The picture darkens less than the creatures' world does, so
+            you can still follow them.
+          </li>
+          <li>
+            <strong>Three foods.</strong> Green plankton feeds sunlight cells best, amber minerals from the vents feed the core and
+            armor, and pale remains of the dead feed jaws. Most other cells absorb a little too, but eyes absorb nothing.
+          </li>
+          <li>
+            <strong>Bites.</strong> A jaw that touches another creature bites, unless the two are close kin. A starving attacker is less
+            choosy. A bigger jaw and a faster collision do more damage. The jaw then holds on for up to 22 ticks, less than a second, pulling and shaking, and can
+            bite again every 9 (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/contact.rs" target="_blank" rel="noopener noreferrer"><code>contact.rs</code></a>,
             <a href="https://github.com/tre-systems/evo/blob/main/src/simulation/predation.rs" target="_blank" rel="noopener noreferrer"><code>predation.rs</code></a>).
-            Continuous genetic distance (<code>BITE_MIN_GENETIC_DIST = 0.05</code>) stops immediate mother-daughter
-            matricide, relaxing to <code>0.02</code> when an attacker drops below 25% energy. Incoming hits on
-            <code>Armor</code> (rendered as an iridescent cool slate-silver/teal hexagonal chitin plate) are cut by
-            <strong>80%</strong> and emit a crystalline deflection crescent.
           </li>
           <li>
-            <strong>Sustained grapple &amp; dismemberment:</strong>
-            Unblocked bites lock the predator's <code>Jaw</code> onto the struck prey cell for up to <code>22</code>
-            ticks (<code>GRAPPLE_HOLD_TICKS</code>), pulling and thrashing both bodies while chewing on cooldown. Each
-            bite chips away at that cell's structural integrity (<code>cell_hp</code>), and when a peripheral cell hits
-            zero it dismembers the cell and any downstream branch into tumbling ruptured <code>DebrisCell</code> corpses
-            before retargeting inward toward <code>Core</code> (while well-fed survivors slowly heal cracked cells and
-            regrow severed organs).
+            <strong>Torn cells.</strong> Each bite weakens the cell it lands on. When that cell gives way it tears off, along with
+            everything that grew from it. If the core goes, the creature dies. Survivors heal, and grow lost parts back if they are well fed.
           </li>
           <li>
-            <strong>Trophic transfer &amp; lysis:</strong> Successful bites transfer <strong>68%</strong>
-            (<code>TROPHIC_TRANSFER = 0.68</code>) of stolen energy to the attacker, less if the prey is toxic. The other 32% spills into the water as carrion when it
-            comes to at least <code>3.2</code> energy, and is lost otherwise. Each bite spawns a live-tracked cytoplasmic feeding siphon plus puncture
-            micro-spray. Fatal strikes shatter every remaining intact cell outward into tumbling <code>DebrisCell</code>
-            fragments alongside cellular lysis wisps.
+            <strong>What a meal is worth.</strong> The attacker keeps 68% of the energy a bite takes, or less if the prey is
+            toxic. The rest spills into the water as food, or is lost if there is too little to form a drop.
           </li>
           <li>
-            <strong>Coevolutionary defense &amp; ecological dynamics:</strong> Alongside organs, genomes carry continuous
-            <strong>Toxin</strong>, <strong>Resistance</strong>, and <strong>Stealth (camouflage)</strong> defense traits
-            plus <strong>Immunity</strong>, <strong>Longevity</strong>, <strong>Sexual Affinity</strong>,
-            <strong>Display</strong>, <strong>Aggression</strong>, and <strong>Symbiosis</strong>. Toxic prey recoil
-            biting predators (scaled by <code>max(0, toxin &minus; 0.88&middot;resist)</code>), reduce trophic gain,
-            break grapples above <code>0.28</code>, and display aposematic vesicles; predators counter-adapt with
-            <code>toxin_resist</code>. Camouflage shrinks sighted <code>Eye</code> range (by up to about half, enhanced in dim
-            water, broken by speed and bright courtship display) while dimming photosynthesis up to 28%. Strain-based
-            pathogens spread via contact (stronger between kin) and bites, hitting senescent organisms harder; fertile
-            conspecifics orbit along pearl-rose courtship strands for energy-conserving biparental crossover with
-            heterosis immunity; anchored defenders show a quiet amber edge tint and push intruders away non-lethally; and complementary unrelated clades
-            form golden-teal mutualistic bridges exchanging energy (<code>88%</code> efficiency) and cleaner immunity.
+            <strong>Defenses.</strong> Toxic prey hurts whatever bites it, and strong toxin makes the attacker let go. Resistance to
+            toxin is inherited as well. Camouflage shortens the distance at which others see a creature by up to about half. It works
+            best in dim water, fails when the creature swims fast or displays to a mate, and costs up to 28% of the energy from sunlight.
           </li>
           <li>
-            <strong>Strict mitosis energy conservation:</strong> A parent may divide only when off cooldown with at
-            least <code>repro_cost + p_reserve + c_reserve</code> energy (and &ge;56% capacity), where reserves scale
-            with upkeep (<code>55&times;</code> / <code>45&times; base_upkeep</code>, floors <code>14.0</code> /
-            <code>10.0</code>). It pays the mutated daughter's exact structural <code>build_cost</code> before splitting
-            the surplus; oversized upward growth mutations defer as a <code>PendingChild</code>
-            (<code>MAX_GESTATION_TICKS = 140</code>) while the parent accumulates reserves, reverting to a faithful
-            body-plan copy only if near capacity (&ge;90%) or timed out.
+            <strong>Illness.</strong> Three strains spread by touch and by biting, more easily between relatives. Old creatures
+            recover more slowly, and immunity helps but costs energy.
+          </li>
+          <li>
+            <strong>Getting along, or not.</strong> Similar creatures can pair up, circle each other and have young that mix both
+            parents' genes. Unrelated lineages with different strengths can become partners, sharing energy and clearing each
+            other's infections. Aggressive, well-fed creatures hold a patch of water and push others out without hurting them.
           </li>
         </ul>
+        <p>
+          <strong>Dividing.</strong> A creature can also have young alone. It divides once it has enough energy to build the daughter's body and leave
+          both of them with a reserve. If a mutation makes the daughter too costly, the parent saves up for it. It gives up and makes a daughter with its own body plan if
+          that takes more than 140 ticks, or if it is nearly full and still cannot afford it. No energy appears or vanishes when a creature divides:
+        </p>
         <div class="eq">
-          parent<sub>after</sub> + child<sub>energy</sub> + child<sub>build_cost</sub> = parent<sub>before</sub>
-          <span class="where">Exact conservation enforced inside <code>run_reproduction</code>; Kleiber-like scaling (<code>(n/3)<sup>&minus;0.18</sup></code>) discounts resting upkeep only, never structural build cost.</span>
+          parent<sub>after</sub> + child<sub>energy</sub> + child<sub>build cost</sub> = parent<sub>before</sub>
         </div>
       </section>
 
       <section>
-        <h2><span class="num">04</span>What evolves and what is scaffolded</h2>
+        <h2><span class="num">04</span>What evolves, and where the model is helped</h2>
+        <p>
+          To see what selection does, 24 worlds (six seeds in each habitat) were compared with lineages that only mutate, where nothing
+          dies or competes. All were measured at around generation 50.
+        </p>
+        <ul>
+          <li><strong>Favored: sunlight cells and immunity.</strong> Creatures averaged <code>2.4</code> sunlight cells against <code>0.9</code> from mutation alone, and were above it in 23 of the 24 worlds. Immunity averaged <code>0.65</code> against <code>0.26</code>, above in 22. Part of that may come from the extra immunity given to young with two different parents.</li>
+          <li><strong>Usually selected against: eyes.</strong> They cost energy. Creatures averaged <code>0.5</code> against <code>0.9</code>, and carried fewer in 23 of the 24 worlds.</li>
+          <li><strong>Not shown: bigger bodies.</strong> Bodies grow from their first two or three cells, but not reliably beyond what mutation alone gives. They were bigger in 18 of the worlds and smaller in 6.</li>
+          <li><strong>Not shown: an arms race.</strong> Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
+        </ul>
         <div class="note info">
-          <span class="tag">Honesty box · Implementation disclosures</span>
-          <p>
-            Evo avoids hardcoded AI behaviors, but an interactive browser ecosystem still relies on deliberate
-            engineering priors to stay legible and keep lineages from collapsing silently:
-          </p>
+          <span class="tag">Where the model is helped</span>
+          <p>Some rules are there to keep the tank alive and readable, not because nature works that way:</p>
           <ul>
-            <li><strong>Selected, by measurement:</strong> In 24 test worlds (six seeds per habitat), creatures around generation 50 carried an average of <code>2.4</code> sunlight cells and an immunity of <code>0.65</code>. Lineages that only mutate, with nothing dying or competing, reach <code>0.9</code> and <code>0.26</code>. Sunlight cells were above that baseline in 23 of the worlds and immunity in 22. Part of the immunity gain may come from the built-in boost for young of two different parents.</li>
-            <li><strong>Usually selected against:</strong> Eyes. They cost energy, and creatures carried fewer than mutation alone would give them in 23 of the 24 worlds (<code>0.5</code> against <code>0.9</code> on average).</li>
-            <li><strong>Not shown:</strong> Bodies grow from their first two or three cells, but not reliably beyond what mutation alone gives: they were bigger in 18 of these worlds and smaller in 6. Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
-            <li><strong>Scaffolded priors:</strong> Newly budded organs have soft initial attachment-angle ranges (Eyes forward <code>0.12..1.30</code> rad, Jaws <code>0..1.05</code> rad, Flagella rear <code>1.65..&pi;</code> rad) before mutating freely across <code>[0, &pi;]</code>; <code>MIRROR_DEADZONE = 0.22</code> rad keeps near-midline organs single.</li>
-            <li><strong>Single-tail turning assist:</strong> Midline-only flagella (<code>side == 0</code>) get a steering torque term proportional to <code>turn_cmd</code> so Gen-0 protocells can steer before evolving paired fins.</li>
-            <li><strong>Baseline energy &amp; rescue inflow:</strong> Every organism absorbs a trickle of dissolved food (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code>, or <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
-            <li><strong>Energy that is not conserved:</strong> Metabolic upkeep, swimming, bite costs (<code>0.9</code>), senescence drain, and spills too small to form a droplet leave the system as waste heat. Only about half of a body (52%) returns as carrion on death. In the other direction, tearing off a cell pays the attacker a fixed <code>3.8</code> energy per cell, up to <code>12</code>, and drops a carrion droplet for each, whatever the prey had left.</li>
+            <li><strong>New organs start in likely places.</strong> New eyes and jaws appear toward the front and tails toward the back. After that, mutation can move them anywhere.</li>
+            <li><strong>One tail can steer.</strong> A single tail on the midline gets extra turning force, so that founders can steer before paired tails evolve.</li>
+            <li><strong>Everyone gets a trickle of food.</strong> Each creature absorbs a little energy from the water, less when the tank is crowded.</li>
+            <li><strong>Empty tanks are refilled.</strong> When fewer than 18 creatures are left, or 6 in Primordial Soup, new ones drift in. In that habitat and Abyssal Gradient they always come from the same ancestor as everyone else.</li>
+            <li><strong>Energy leaks.</strong> Living, swimming, biting and old age all use energy up, and only about half of a dead body (52%) returns to the water as food. In the other direction, tearing off a cell pays the attacker a fixed <code>3.8</code> energy per cell, up to <code>12</code>, and drops a piece of food for each, whatever the prey had left.</li>
           </ul>
         </div>
       </section>
 
       <section>
-        <h2><span class="num">05</span>Tracking change: medoid fossils, +25 Gen, and 14 Gen-0 ancestors</h2>
+        <h2><span class="num">05</span>Seeing the change</h2>
         <p>
-          Watching gradual adaptation in real time invites change blindness. Four tools are
-          built on the clade registry (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/clades.rs" target="_blank" rel="noopener noreferrer"><code>src/simulation/clades.rs</code></a>):
+          Slow change is hard to notice while you watch. Four tools help:
         </p>
         <ul>
-          <li><strong>+25 Gen (G):</strong> Runs the same simulation as fast as your device allows until the longest family line is 25 generations further on, or stops early if that takes too long. A card then sets the founder of today's largest lineage beside its most typical living member, and counts how many of the creatures alive when you jumped are still alive or have living descendants, through either parent.</li>
-          <li><strong>A family (click a creature):</strong> Follows that creature and all its descendants, through either parent. When the last one dies, a notice says how long the family lasted, how its last member died, and how many of the creatures alive when you chose it still have a line. <strong>Trace back</strong> shows the first member of each lineage it came through, back to the founder, with the organs gained and lost at each step.</li>
-          <li><strong>Fossil Record (E):</strong> Stores up to 6 snapshots starting from the pinned Gen-0 ancestor, plus an interactive Muller lineage ribbon that reaches back to the first tick. Each fossil is a lineage's <strong>medoid</strong> (the organism closest to its mean 6D organ/cell vector), taken from the largest established lineage whose body differs from the fossils already kept, or from the largest of all if none differs for long enough. Telemetry reports <strong>Shannon diversity</strong> (<code>H&prime;</code> in nats), cumulative established clade <strong>extinctions</strong>, and <strong>mean hunting score</strong> (share of energy gained from bites).</li>
-          <li><strong>Ancestors (B):</strong> Reintroduces <strong>14</strong> clones of the preserved Gen-0 founder (marked with a dashed pale-gold ring) back into the evolved tank so you can compare baseline and evolved morphologies side by side.</li>
+          <li><strong>+25 Gen (G).</strong> Runs the same simulation as fast as your device allows until the longest family line is 25 generations further on, or stops early if that takes too long. A card then sets the founder of today's largest lineage beside its most typical living member. It also counts how many of the creatures alive when you jumped are still alive or have living descendants.</li>
+          <li><strong>A family (click a creature).</strong> Follows that creature and all its descendants, through either parent. When the last one dies, a notice says how long the family lasted, how its last member died, and how many of the creatures alive when you chose it still have a line. <strong>Trace back</strong> shows the first member of each lineage it came through, back to the founder, with the organs gained and lost at each step.</li>
+          <li><strong>Fossil Record (E).</strong> Keeps up to 6 bodies, starting with the first ancestor. Each is the most typical member of a large lineage, chosen to differ from the fossils already kept. Below them, a ribbon shows how large each lineage has been since the start.</li>
+          <li><strong>Ancestors (B).</strong> Puts 14 copies of the first ancestor back into the tank, marked with a dashed gold ring, so you can compare them with what has evolved.</li>
         </ul>
 
-        <p>Try jumping straight into reproducible seeds using URL parameters:</p>
+        <p>These links open a habitat at a particular seed:</p>
         <div class="seed-links">
           <a class="seed-link" href="/?habitat=abyss&amp;seed=24">Abyssal Gradient <code>?habitat=abyss&amp;seed=24</code></a>
           <a class="seed-link" href="/?habitat=soup&amp;seed=29">Primordial Soup <code>?habitat=soup&amp;seed=29</code></a>
@@ -704,30 +666,23 @@
       </section>
 
       <section>
-        <h2><span class="num">06</span>Deterministic compute and WebGPU microscopy</h2>
+        <h2><span class="num">06</span>How it runs</h2>
         <p>
-          Sensory evaluation and CTRNN stepping execute in parallel across Web Workers via
-          <code>wasm-bindgen-rayon</code> and <code>SharedArrayBuffer</code>, while integration, ingestion, predation,
-          deterministically shuffled mitosis, and speciation commit serially. All RNG streams derive from a single
-          <code>u64</code> seed via SplitMix64 (<code>mix_seed</code>), so the same habitat and seed replay bit-for-bit for as long as nobody
-          intervenes. A shared link carries only those two values: it starts the world from the beginning, with the habitat's own settings.
+          The simulation is written in Rust and runs in your browser as WebAssembly, on two to four threads. Thirty times a second, every
+          creature senses and thinks at the same time, looking at one frozen copy of the world. Then all movement, feeding, bites and births
+          are applied in a fixed order. All chance comes from a single seed, so the same habitat and seed give exactly the same
+          history until somebody intervenes. A shared link carries only those two values and starts the world from the beginning.
         </p>
         <p>
-          On the GPU (<a href="https://github.com/tre-systems/evo/blob/main/src/shader.wgsl" target="_blank" rel="noopener noreferrer"><code>src/shader.wgsl</code></a>),
-          each creature is drawn as one translucent body. The shader blends its cells with a smooth-minimum distance field,
-          so organs share a single membrane that bends and stretches as the animal swims. Inside it you can see working
-          parts: a nucleus that brightens with brain activity, nerve cords, chloroplasts, beating tails, eyes that blink,
-          mandibles, and armor scales. Body-wide states show on the membrane, including infection, venom, courtship,
-          territory, symbiosis, and birth. Around them are habitat-specific water, light shafts, caustics, faceted rocks,
-          hydrothermal plumes, drifting motes, fluid wakes, and 13 kinds of transient effect.
+          The graphics card draws each creature as one translucent body, blending its cells into a single skin that bends as it
+          swims (<a href="https://github.com/tre-systems/evo/blob/main/src/shader.wgsl" target="_blank" rel="noopener noreferrer"><code>src/shader.wgsl</code></a>). Its organs work inside: a nucleus that brightens with brain activity, beating
+          tails, blinking eyes and jaws. Infection, venom, courtship and partnership show on the skin. A last pass adds the glow and
+          the film-like color (<a href="https://github.com/tre-systems/evo/blob/main/src/post.wgsl" target="_blank" rel="noopener noreferrer"><code>src/post.wgsl</code></a>).
         </p>
         <p>
-          A dedicated post-processing pass (<a href="https://github.com/tre-systems/evo/blob/main/src/post.wgsl" target="_blank" rel="noopener noreferrer"><code>src/post.wgsl</code></a>)
-          runs three-tier multi-scale bloom (Karis soft-knee threshold <code>0.60</code>, knee <code>0.42</code>,
-          half-res Gaussian blur, Jimenez tent downsamples), feeding shadow-preserving AgX Punchy filmic tone mapping
-          (<code>2.2</code> display decode, toe-safe <code>1.16</code> punch, <code>1.26</code> saturation), subtle
-          optical micro-grain, and triangular IGN dithering, while lens switches, selection reticles, ecological shocks,
-          and habitat resets crossfade smoothly rather than snapping.
+          For exact formulas and every constant, read
+          <a href="https://github.com/tre-systems/evo/blob/main/docs/SIMULATION_SYSTEM.md" target="_blank" rel="noopener noreferrer">the simulation guide</a> and
+          <a href="https://github.com/tre-systems/evo/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">the architecture guide</a> on GitHub.
         </p>
       </section>
     </main>
