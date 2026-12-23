@@ -6,6 +6,8 @@
 //! (`BrainState` + `BrainGenome`) with zero hardcoded steering or AI rules.
 
 pub mod clades;
+mod contact;
+mod courtship;
 mod deaths;
 mod ecology;
 pub mod export;
@@ -16,10 +18,12 @@ mod kinship;
 pub mod organism;
 mod pedigree;
 mod physics;
+mod predation;
 mod reproduction;
 pub mod rng;
 mod sense_eval;
 pub mod snapshot;
+mod symbiosis;
 pub mod viewer;
 
 use crate::config::{HabitatMode, SimulationConfig, MAX_WORLD_SIZE, MIN_WORLD_SIZE};
@@ -43,7 +47,7 @@ pub use organism::{
     RenderNutrient, RenderRock,
 };
 pub(crate) use organism::{DebrisCell, Effect, BIRTH_ANIM_TICKS};
-use physics::BiteEvent;
+use predation::BiteEvent;
 pub use rng::FastRng;
 use rng::{mix_seed, DEFAULT_SEED};
 use sense_eval::{evaluate_organism, OrgSenseProxy, ParallelEval};

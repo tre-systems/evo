@@ -608,7 +608,8 @@
             <strong>Predation mechanics:</strong> A <code>Jaw</code> hitting a non-kin cell deals
             <code>(5.4 + r &middot; 0.90 + rel_speed &middot; 1.3) &middot; predation</code> damage, costs
             <code>0.9</code> energy to bite, and enters a <strong>9-tick per-cell cooldown</strong>
-            (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/physics.rs" target="_blank" rel="noopener noreferrer"><code>src/simulation/physics.rs</code></a>).
+            (<a href="https://github.com/tre-systems/evo/blob/main/src/simulation/contact.rs" target="_blank" rel="noopener noreferrer"><code>contact.rs</code></a> and
+            <a href="https://github.com/tre-systems/evo/blob/main/src/simulation/predation.rs" target="_blank" rel="noopener noreferrer"><code>predation.rs</code></a>).
             Continuous genetic distance (<code>BITE_MIN_GENETIC_DIST = 0.05</code>) stops immediate mother-daughter
             matricide, relaxing to <code>0.02</code> when an attacker drops below 25% energy. Incoming hits on
             <code>Armor</code> (rendered as an iridescent cool slate-silver/teal hexagonal chitin plate) are cut by

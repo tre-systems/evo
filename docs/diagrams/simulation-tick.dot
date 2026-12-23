@@ -13,7 +13,7 @@ digraph SimulationTick {
     fontname="Avenir",
     label=<
       <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0">
-        <TR><TD><FONT POINT-SIZE="34"><B>Evo v2 Simulation Tick: Parallel Eval &#8594; Serial Commit</B></FONT></TD></TR>
+        <TR><TD><FONT POINT-SIZE="34"><B>Evo Simulation Tick: Parallel Evaluate &#8594; Serial Commit</B></FONT></TD></TR>
       </TABLE>
     >,
     labelloc=t,
@@ -98,7 +98,7 @@ digraph SimulationTick {
     C1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>integrate_physics()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">prev cells · bud/heal · drag · currents</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
     C2 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>consume_nutrients()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">organ-specialized · 12-tick absorb pull</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
     C3 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>resolve_collisions_and_predation()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">grapple &#183; 9-tick cd &#183; 0.68 &#183; dismember</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
-    CE [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>ecology.rs</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">disease + aging · territory · symbiosis · mating</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
+    CE [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Ecology</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">disease + aging · territory · symbiosis · mating</FONT></TD></TR></TABLE>>, fillcolor="#e6fffb:#ffffff", color="#0f766e"];
     DQ1 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>eligible for</B></TD></TR><TR><TD><B>mitosis?</B></TD></TR></TABLE>>, shape=diamond, style=filled, width=2.5, height=1.22, fillcolor="#ffffff", color="#1f2f46", penwidth=2.4];
     C4 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>run_reproduction()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">shuffled · gestation · build_cost conserved</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     C5 [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>reap_dead() + rescue_inflow()</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">debris + lysis · 52% carrion · spores</FONT></TD></TR></TABLE>>, fillcolor="#e0e7ef:#ffffff", color="#5b6b80"];

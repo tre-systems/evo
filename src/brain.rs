@@ -96,7 +96,7 @@ impl BrainGenome {
         }
 
         // Slight random forward bias and weak random turning drift — zero
-        // hardcoded food-seeking or evasion!
+        // hardcoded food-seeking or evasion.
         let b_o = [
             rng.random_range(-0.15..0.45),
             rng.random_range(-0.22..0.22),

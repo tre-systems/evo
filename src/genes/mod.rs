@@ -118,7 +118,7 @@ pub struct CellModule {
     /// Attachment angle in `[0, PI]` relative to the parent's anterior axis
     /// (`0` = dead ahead, `PI/2` = lateral right, `PI` = tail/posterior).
     /// When `mirror = true` and `MIRROR_DEADZONE < angle < PI - MIRROR_DEADZONE`,
-    /// embryogenesis expresses BOTH `+angle` (right) and `-angle` (left) bilaterally!
+    /// embryogenesis expresses BOTH `+angle` (right) and `-angle` (left).
     pub angle: f32,
     /// Physical cell radius in world units (`[2.8, 7.2]`).
     pub radius: f32,
@@ -445,7 +445,7 @@ impl BodyPlan {
         }
 
         // Kleiber-like allometric economy of scale on resting upkeep only;
-        // structural construction cost (`repro_cost`) stays strictly conserved!
+        // structural construction cost (`repro_cost`) stays conserved.
         let kleiber = (n as f32 / 3.0).max(1.0).powf(-0.18);
         base_upkeep *= kleiber;
         if n > 11 {

@@ -5,8 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -47,15 +50,20 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
       - name: Test the page and the build scripts
         run: npm run test:web
 
       - name: Check docs
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
-      - name: Check WASM build
-        # Coordinator can add wasm32 clippy once unified wasm32 checks are green.
-        run: CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
+      - name: Lint the WebAssembly build
+        # The renderer only compiles for wasm32, so the native clippy step never sees it.
+        run: CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo clippy --target wasm32-unknown-unknown -- -D warnings
 
   deploy:
     name: Deploy

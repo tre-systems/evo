@@ -1,4 +1,4 @@
-# Evo v2 — Architecture
+# Evo — Architecture
 
 > Scope: crate layout, tick execution, GPU ABI, rendering passes, audio pipeline, and deployment. For biological and physical rules — body plans, CTRNN inputs, plumes, predation, energy conservation — see [SIMULATION_SYSTEM.md](SIMULATION_SYSTEM.md).
 
@@ -32,8 +32,12 @@ src/
 │   ├── mod.rs             # Simulation struct, constructor, update() orchestrator, inspection
 │   ├── organism.rs        # Organism state, RenderCell/Bond/Rock/Nutrient, Effect, InspectedSpecimen
 │   ├── sense_eval.rs      # Rayon-parallel directional Eye vision, plume chemotaxis, CTRNN, propulsion
-│   ├── physics.rs         # Anisotropic drag, walls/rocks, nutrient intake, collisions, contagion & predation
-│   ├── ecology.rs         # Aging & disease/immunity, courtship crossover, territory displays & symbiosis
+│   ├── physics.rs         # Anisotropic drag, walls/rocks, nutrient intake
+│   ├── contact.rs         # Touching bodies: latched jaws, cell collisions, which jaws snap, contagion
+│   ├── predation.rs       # Landed bites: energy taken, venom, torn-off cells, kills
+│   ├── ecology.rs         # Aging, disease/immunity, territory displays
+│   ├── symbiosis.rs       # Partnerships between unrelated clades
+│   ├── courtship.rs       # Two-parent young: display, pairing, dance, birth
 │   ├── reproduction.rs    # Strict energy-conserving mitosis, carrion reaping, rescue inflow, user actions
 │   ├── export.rs          # Zero-alloc GPU buffer writers, 35-float audio telemetry, specimen/evolution JSON
 │   ├── viewer.rs          # Read-only view for hover labels, the audio chorus, body outlines, and note glow
@@ -116,8 +120,8 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 3. Build read-only `proxies_buf` (`OrgSenseProxy`) and run `evaluate_organism` in parallel via `rayon` into `evals_buf`.
 4. `integrate_physics(...)` — snapshot `prev_world_cells`, step brain/timers/flashes, heal `cell_hp` & bud `cell_bud` regrowth, apply thrust/torque and anisotropic drag, advect by ocean currents, clamp to rocks and walls, apply senescence & energy delta.
 5. `consume_nutrients()` — ingest plankton, mineral, and carrion droplets weighted by `(NutrientKind, CellType)`, initiating `ABSORB_TICKS = 12` phagocytic pull while awarding energy immediately.
-6. `resolve_collisions_and_predation(...)` — pairwise cell-cell separation, post-separation rock/wall clamping (preserving `prev_world_cells`), genetic-distance-gated jaw attacks (`9`-tick cooldown, `GRAPPLE_HOLD_TICKS = 22` mandible lock & thrashing, `cell_hp` subtree dismemberment into `DebrisCell`s), chitin deflection, `0.68` trophic transfer, `32%` carrion spill, and tracked siphon/lysis/spray effects.
-7. Ecology (`ecology.rs`): `update_disease_and_aging` (infection, immunity, senescence, outbreaks), `update_territory_and_home`, `update_symbiosis` (energy sharing between unrelated clades), and `update_courtship_and_mating` (two-parent young).
+6. `resolve_collisions_and_predation(...)` (`contact.rs`, then `predation.rs` for the bites that landed) — pairwise cell-cell separation, post-separation rock/wall clamping (preserving `prev_world_cells`), genetic-distance-gated jaw attacks (`9`-tick cooldown, `GRAPPLE_HOLD_TICKS = 22` mandible lock & thrashing, `cell_hp` subtree dismemberment into `DebrisCell`s), chitin deflection, `0.68` trophic transfer, `32%` carrion spill, and tracked siphon/lysis/spray effects.
+7. Ecology: `update_disease_and_aging` (infection, immunity, senescence, outbreaks) and `update_territory_and_home` in `ecology.rs`, `update_symbiosis` (energy sharing between unrelated clades) in `symbiosis.rs`, and `update_courtship_and_mating` (two-parent young) in `courtship.rs`.
 8. `run_reproduction(...)` — deterministic Fisher-Yates shuffle (`repro_order_buf`), `PendingChild` gestation deferral (`MAX_GESTATION_TICKS = 140`) with upkeep-scaled reserves (`55×`/`45× base_upkeep`), strict energy-conserving mitosis (`parent_after + child_energy + build_cost == parent_before`), clade branching.
 9. `reap_dead(...)` & `maybe_rescue_inflow(...)` — dissolve dead organisms (and `cull()` victims) into tumbling `DebrisCell`s (`DEBRIS_CAP = 260`), lysis bursts (`kind = 7.0`), and 52% carrion recycle; emit emergence ripples for mode-respecting rescue spores below `rescue_floor`.
 10. Age debris, transient effects, and nutrient absorption targets (`org_index_buf`), refresh tracked endpoints (`src_org_id`/`dst_org_id`), and record `EvolutionSnapshot` + distinct-organ medoid fossils every `HISTORY_STRIDE = 24` ticks.
@@ -206,7 +210,7 @@ Cross-Origin-Embedder-Policy: require-corp
 - `npm run build` (`scripts/build-web.sh`) compiles WASM to `pkg/` via `scripts/wasm-pack.mjs` (`CARGO_UNSTABLE_BUILD_STD=std,panic_abort`), then runs `scripts/assemble.mjs`.
 - `scripts/assemble.mjs` (`npm run assemble`, well under a second) copies `web/` and `pkg/` into `dist/`, and `scripts/stamp.mjs` adds `?v=<version>` to every import, worker, WASM and page reference between them. It follows the imports from `js/app.js` and announces every module in the page's head, so they load together. The version is the commit, plus the time when the tree has changes. Nothing under `web/` is rewritten.
 - A script in `index.html` covers the moment after a deploy when a page can arrive before its files: if any stamped file is missing it asks again until it is there, then starts the page over.
-- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run test:web`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `dist/` to Cloudflare Pages.
+- CI (`.github/workflows/ci-cd.yml`) enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run test:web`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo clippy --target wasm32-unknown-unknown -- -D warnings`. On pushes to `main`, it runs `npm run build`, boots local Wrangler (`127.0.0.1:8788`), runs `node scripts/check-routing.mjs` and `node scripts/smoke-test.mjs` (launching Linux headless Chromium with `--use-vulkan=swiftshader`, `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, and `--enable-unsafe-swiftshader` for stable software canvas presentation), and deploys `dist/` to Cloudflare Pages.
 
 ## Deliberate Scope Limits
 

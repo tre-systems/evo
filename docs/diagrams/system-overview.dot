@@ -13,7 +13,7 @@ digraph SystemOverview {
     fontname="Avenir",
     label=<
       <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0">
-        <TR><TD><FONT POINT-SIZE="34"><B>Evo v2 System Overview</B></FONT></TD></TR>
+        <TR><TD><FONT POINT-SIZE="34"><B>Evo System Overview</B></FONT></TD></TR>
       </TABLE>
     >,
     labelloc=t,

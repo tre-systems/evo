@@ -83,7 +83,7 @@ Outputs: `M0` forward drive (`sigmoid [0, 1]`), `M1` steering torque (`tanh [-1,
 ## Speciation, Fossils & Telemetry (`src/simulation/clades.rs`)
 
 - **Evolutionary distance:** `0.50 * morphological_distance + 0.22 * brain_distance + 0.16 * defense_trait_distance + 0.12 * ecology_trait_distance`.
-- **Ecological systems (`src/simulation/ecology.rs`):**
+- **Ecological systems (`ecology.rs`, `courtship.rs` and `symbiosis.rs` in `src/simulation/`):**
   - **Aging & Red Queen disease:** Three distinct pathogen strains (`1..=3`) spread via cell contact (`1.35×` between genetically similar kin, `0.85×` between others) and predation bites. Senescence (`age > 0.62 * max_age`) reduces immune clearance while `immunity` clears load faster at quadratic upkeep cost. Opportunistic outbreaks seed low-immunity or aged hosts in populations `>= 32` every `110` ticks.
   - **Courtship rituals & sexual crossover:** Fertile assortative conspecifics (`evo_dist <= 0.28`, `sexual_affinity >= 0.25`) display bioluminescent pearl-rose glows (`mating_display`, trading off against camouflage via the handicap principle), spiral along tracked courtship strands (`kind = 10.0`) for `16` ticks, and produce energy-conserving biparental offspring (`Genome::crossover` + heterosis immunity bonus).
   - **Territoriality:** Well-fed aggressive organisms anchor drifting `(home_x, home_y)` zones, show a quiet warm amber membrane edge tint, and apply ritualized non-lethal display pushes to intruders.

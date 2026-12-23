@@ -30,11 +30,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 npm run test:web
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
-CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unknown
+CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo clippy --target wasm32-unknown-unknown -- -D warnings
 ```
 
 - Web build: `npm run build` (wasm-pack into `pkg/`, then the site into `dist/`; see ARCHITECTURE). After editing only `web/`, `npm run assemble` is enough.
 - Local run: `npm run dev` (assembles, then serves `dist/` with Wrangler on port 8788; honors `_headers` so threads work).
+- After a shader change, run `naga src/shader.wgsl` and `naga src/post.wgsl`. Rust only embeds the text, so nothing else in the gate reads it.
 - Never bypass the hook with `--no-verify` unless explicitly asked.
 
 ## Architecture Rules
@@ -48,7 +49,7 @@ CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo check --target wasm32-unknown-unk
 ## Code Map
 
 - WASM entry + JS bindings: `src/lib.rs` — `WebSimulation` (`new`/`with_seed`/`with_seed_and_habitat`/`from_snapshot_json`, `export_snapshot_json`, `get_config_json`, `get_seed`, `get_habitat_mode`, `get_world_size`, `update`, `step_many`, `sync_render_buffers`, `cell_buffer_ptr`/`body_buffer_ptr`/`bond_buffer_ptr`/`rock_buffer_ptr`/`nutrient_buffer_ptr`/`effect_buffer_ptr` + `*_count`, `get_vents`, `get_night`, `audio_features` (35 floats), `get_chorus`, `sing`, `fade_voices`, `peek_at`, `get_view_focus`, `get_hotspot_focus`, `get_step`, `get_max_generation`, `get_organism_count`, `get_evolution_json`, `get_inspected_json`, `inspect_at`/`clear_inspection`/`set_highlighted_clade`/`get_highlighted_clade`/`get_selected_position`, `follow_family`/`stop_following`/`family_json`/`select_kin`/`follow_survivor`/`ancestry_json`, `watch_families`/`jump_summary_json`, `update_param`, `drop_food`, `bloom_at`, `cull`, `reintroduce_ancestors`, `trigger_shock`, `get_shock_state`) and `WebGpuRenderer` in `src/web/webgpu.rs` (`create`, `is_device_lost`, `render`, `resize`, `set_visual_params`, `set_color_mode`, `set_focus_active`, `set_habitat_mode`, `set_vents`, `set_shock_visuals`, `set_night`, `reset_trails`).
-- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,ecology,reproduction,viewer,export,clades,history,deaths,rng,snapshot,tests}.rs`.
+- Tick orchestrator & simulation modules: `src/simulation/{mod,organism,sense_eval,physics,contact,predation,ecology,symbiosis,courtship,reproduction,viewer,export,clades,history,deaths,rng,snapshot,tests}.rs`.
 - Neural controller (`10-6-3` CTRNN): `src/brain.rs`.
 - Habitat, vents, rocks, nutrients, and `24×24` rock-masked diffusing plumes: `src/habitat.rs`.
 - Genomes (bilateral body plans, organ expression, mutation): `src/genes/mod.rs`.

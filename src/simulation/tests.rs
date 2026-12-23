@@ -1117,7 +1117,7 @@ fn test_gestation_defers_growth_without_breaking_conservation() {
     assert_eq!(sim.organisms.len(), 1);
     assert!(sim.organisms[0].pending_child.is_some());
 
-    // Once energy reaches needed => divides WITH the larger child and strictly conserves energy!
+    // Once energy reaches needed => divides WITH the larger child and conserves energy.
     let before = needed + 1.0;
     sim.organisms[0].energy = before;
     sim.run_reproduction(400.0, 386.0, &mut rng);

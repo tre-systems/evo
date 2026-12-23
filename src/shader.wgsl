@@ -468,10 +468,11 @@ fn rock_fs(in: RockOut) -> @location(0) vec4<f32> {
     let pk = hash21(vec2<f32>(slot + 7.9, in.seed * 23.0));
     var polyp = vec3<f32>(0.0);
     var polyp_a = 0.0;
-    let upward = smoothstep(0.05, 0.55, cos(around));
-    if (ph > 0.34 && upward > 0.0) {
+    // Height and place belong to the polyp, not the pixel, so one near the side is never cut in two.
+    let centre = (slot + 0.5) / slots * 6.2831853;
+    let upward = smoothstep(0.05, 0.55, cos(centre));
+    if (ph > 0.34 && upward > 0.2) {
         let tall = (0.09 + 0.21 * pk) * upward;
-        let centre = (slot + 0.5) / slots * 6.2831853;
         let root_dir = vec2<f32>(sin(centre), cos(centre));
         let root = (0.93 + (fbm2(root_dir * 1.7 + vec2<f32>(in.seed * 5.3, -in.seed * 3.7)) - 0.5) * 0.34)
             / (1.0 + 0.10 * max(root_dir.y, 0.0));

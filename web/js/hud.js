@@ -1,4 +1,4 @@
-// Microscope Fossil Record, Muller Ribbon, and Live CTRNN Neural + Anatomy Inspector.
+// The fossil record, the ribbon of lineages through time, and the specimen inspector with its live brain.
 
 const ORGAN_META = [
   { key: "core", label: "Core", short: "Core", color: "#67d2eb" },
@@ -60,7 +60,7 @@ function syncCanvasSize(canvas, cachedSize, fallbackW, fallbackH) {
 }
 
 /**
- * Render a crisp vector cellular anatomy miniature of any expressed organism or
+ * Draw the cells of a living creature or of a
  * preserved fossil onto a HiDPI 2D canvas.
  */
 export function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius }, { showAxes = false, size = null } = {}) {
@@ -92,7 +92,7 @@ export function drawSpecimenAnatomy(canvas, { cells, bonds, hue, bounding_radius
     ctx.fill();
   }
 
-  // Rotate anterior (+x in organism frame) upward (-y on canvas) for clean textbook orientation!
+  // Rotate anterior (+x in organism frame) upward (-y on canvas), so every drawing faces the same way.
   const toCanvas = (lx, ly) => [cx + ly * scale, cy - lx * scale];
 
   // 1. Cytoplasmic bridges
@@ -298,7 +298,7 @@ function drawLiveBrain(canvas, brain, { size = null, hoveredNode = null } = {}) 
     ctx.restore();
   }
 
-  // 2. Neuron nodes + crisp labels + collect hover hit targets
+  // 2. Neurons and labels, noting where each one is for hovering
   const targets = [];
   ctx.font = '9.5px "JetBrains Mono", monospace';
   ctx.textBaseline = "middle";
@@ -1128,7 +1128,7 @@ export class EvolutionHud {
         size: this.canvasSizes.get(this.anatomyCanvas) || null,
       });
     }
-    // Always update the live firing neural network diagram!
+    // The brain fires every tick, so its diagram is redrawn every time.
     this.brainTargets = drawLiveBrain(this.brainCanvas, spec.brain, {
       size: this.canvasSizes.get(this.brainCanvas) || null,
       hoveredNode: this.hoveredBrainNode,

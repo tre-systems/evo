@@ -112,7 +112,7 @@ impl WebSimulation {
     }
 
     /// Advance up to `steps` simulation ticks in one JS↔WASM boundary crossing
-    /// (powers crisp time-warp and `+25 Gen` chunked hyper-lapse bursts).
+    /// (used at 4× speed and by the leap ahead).
     pub fn step_many(&mut self, steps: u32) {
         for _ in 0..steps.min(180) {
             self.simulation.update();

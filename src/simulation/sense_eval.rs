@@ -1,7 +1,7 @@
 //! Parallel sensory evaluation, directional eye vision with rock occlusion,
 //! chemical plume chemotaxis, CTRNN step, propulsion, and energy budget.
 
-use crate::brain::{BrainState, NUM_INPUTS};
+use crate::brain::{BrainState, NUM_INPUTS, NUM_OUTPUTS};
 use crate::config::SimulationConfig;
 use crate::genes::{CellType, MAX_EXPRESSED_CELLS};
 use crate::habitat::Habitat;
@@ -11,6 +11,8 @@ use crate::simulation::organism::Organism;
 const EYE_CONE_COS: f32 = 0.62;
 /// Short tactile / chemical sensing reach for blind cells or out-of-cone cues.
 const BLIND_SENSE_RANGE: f32 = 48.0;
+/// How far ahead a wall is felt.
+const WALL_PROBE: f32 = 58.0;
 
 /// Read-only per-organism spatial summary for parallel sensing & brain compute.
 #[derive(Clone, Copy)]
@@ -29,14 +31,6 @@ pub(crate) struct OrgSenseProxy {
     pub sunlight: f32,
 }
 
-#[derive(Clone, Copy)]
-struct EyeSensor {
-    x: f32,
-    y: f32,
-    dx: f32,
-    dy: f32,
-}
-
 /// Per-organism result computed in parallel via Rayon and applied deterministically.
 #[derive(Clone)]
 pub(crate) struct ParallelEval {
@@ -46,41 +40,6 @@ pub(crate) struct ParallelEval {
     pub torque: f32,
     pub energy_delta: f32,
     pub photo_gain: f32,
-}
-
-/// Return cone-alignment visibility weight in `[0.35, 1.0]` if `(tx, ty)` is
-/// visible and unoccluded from any live `Eye` cell world position; else `0.0`.
-#[inline]
-fn best_eye_visibility(
-    eyes: &[EyeSensor],
-    count: usize,
-    tx: f32,
-    ty: f32,
-    habitat: &Habitat,
-) -> f32 {
-    let mut best_align = -1.0f32;
-    for eye in &eyes[..count] {
-        let ex = tx - eye.x;
-        let ey = ty - eye.y;
-        let d2 = ex * ex + ey * ey;
-        if d2 <= 1e-4 {
-            continue;
-        }
-        let inv_d = 1.0 / d2.sqrt();
-        let align = (ex * eye.dx + ey * eye.dy) * inv_d;
-        if align >= EYE_CONE_COS
-            && align > best_align
-            && !habitat.line_occluded_by_rock(eye.x, eye.y, tx, ty)
-        {
-            best_align = align;
-        }
-    }
-    if best_align >= EYE_CONE_COS {
-        let cone_w = ((best_align - EYE_CONE_COS) / (1.0 - EYE_CONE_COS)).clamp(0.0, 1.0);
-        0.35 + 0.65 * cone_w
-    } else {
-        0.0
-    }
 }
 
 /// Smooth obstacle lateral cue avoiding the discontinuous `signum()` jump at `ly == 0`.
@@ -97,8 +56,370 @@ fn smooth_side_cue(ly: f32, tie_id: u32) -> f32 {
     }
 }
 
-/// Pure, parallelizable sensory + CTRNN + propulsion + photosynthesis evaluation
-/// for one organism. Zero hardcoded steering!
+/// A live eye: where it is and which way it faces.
+#[derive(Clone, Copy)]
+struct Eye {
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+}
+
+/// Something within range, placed relative to the way the body faces.
+struct Bearing {
+    /// Distance in world units.
+    d: f32,
+    /// +1 straight ahead, -1 behind.
+    ahead: f32,
+    /// +1 to the right, -1 to the left.
+    side: f32,
+    /// Whether it is close enough to feel without seeing it.
+    tactile: bool,
+}
+
+/// Cues added up separately on the left and right of the body.
+#[derive(Default)]
+struct Sides {
+    left: f32,
+    right: f32,
+}
+
+impl Sides {
+    fn add(&mut self, side: f32, strength: f32) {
+        if side >= 0.0 {
+            self.right += strength * side;
+        } else {
+            self.left += strength * (-side);
+        }
+    }
+
+    /// Which side is stronger, from -1 (left) to 1 (right). `floor` quiets faint cues.
+    fn balance(&self, floor: f32) -> f32 {
+        (self.right - self.left) / (self.right + self.left + floor)
+    }
+}
+
+/// What the senses report about other bodies.
+struct Neighbours {
+    prey_lr: f32,
+    threat_lr: f32,
+    kin: f32,
+    /// Share of sunlight left after the shade of phototrophs overhead.
+    canopy_shade: f32,
+}
+
+/// Forces and cost of one tick of swimming, in the body's own frame.
+#[derive(Default)]
+struct Swim {
+    fx: f32,
+    fy: f32,
+    torque: f32,
+    burn: f32,
+}
+
+/// One creature's view of the world for one tick. Reads everything, changes nothing.
+struct Senses<'a> {
+    org: &'a Organism,
+    habitat: &'a Habitat,
+    ch: f32,
+    sh: f32,
+    range: f32,
+    eyes: [Eye; MAX_EXPRESSED_CELLS],
+    eye_count: usize,
+}
+
+impl<'a> Senses<'a> {
+    fn new(org: &'a Organism, habitat: &'a Habitat) -> Self {
+        let (ch, sh) = (org.heading.cos(), org.heading.sin());
+        let blank = Eye {
+            x: org.x,
+            y: org.y,
+            dx: ch,
+            dy: sh,
+        };
+        let mut senses = Self {
+            org,
+            habitat,
+            ch,
+            sh,
+            range: org.body.sense_range,
+            eyes: [blank; MAX_EXPRESSED_CELLS],
+            eye_count: 0,
+        };
+        for (ci, cell) in org.body.cells.iter().enumerate() {
+            let room = senses.eye_count < MAX_EXPRESSED_CELLS;
+            if cell.cell_type == CellType::Eye && org.is_cell_alive(ci) && room {
+                let unplaced = (org.x, org.y, cell.radius, org.heading + cell.local_angle);
+                let (x, y, _, facing) = org.world_cells.get(ci).copied().unwrap_or(unplaced);
+                senses.eyes[senses.eye_count] = Eye {
+                    x,
+                    y,
+                    dx: facing.cos(),
+                    dy: facing.sin(),
+                };
+                senses.eye_count += 1;
+            }
+        }
+        senses
+    }
+
+    /// Where a point lies, or `None` if it is out of range or exactly here.
+    fn bearing(&self, x: f32, y: f32) -> Option<Bearing> {
+        let (dx, dy) = (x - self.org.x, y - self.org.y);
+        let d2 = dx * dx + dy * dy;
+        if d2 > self.range * self.range || d2 < 1e-4 {
+            return None;
+        }
+        let d = d2.sqrt();
+        let (ux, uy) = (dx / d, dy / d);
+        Some(Bearing {
+            d,
+            ahead: ux * self.ch + uy * self.sh,
+            side: -ux * self.sh + uy * self.ch,
+            tactile: d2 <= BLIND_SENSE_RANGE * BLIND_SENSE_RANGE,
+        })
+    }
+
+    /// How well the best-placed eye sees a point, in `[0.35, 1.0]`, or zero if none does.
+    fn visibility(&self, x: f32, y: f32) -> f32 {
+        let mut best = -1.0f32;
+        for eye in &self.eyes[..self.eye_count] {
+            let (ex, ey) = (x - eye.x, y - eye.y);
+            let d2 = ex * ex + ey * ey;
+            if d2 <= 1e-4 {
+                continue;
+            }
+            let inv_d = 1.0 / d2.sqrt();
+            let align = (ex * eye.dx + ey * eye.dy) * inv_d;
+            if align >= EYE_CONE_COS
+                && align > best
+                && !self.habitat.line_occluded_by_rock(eye.x, eye.y, x, y)
+            {
+                best = align;
+            }
+        }
+        if best < EYE_CONE_COS {
+            return 0.0;
+        }
+        0.35 + 0.65 * ((best - EYE_CONE_COS) / (1.0 - EYE_CONE_COS)).clamp(0.0, 1.0)
+    }
+
+    /// Strength of a cue: `sight` scales what is seen, `touch` what is only felt nearby.
+    fn cue(&self, at: &Bearing, seen: f32, sight: f32, touch: f32) -> Option<f32> {
+        if seen > 0.0 {
+            Some((1.0 - at.d / self.range).powi(2) * sight * seen)
+        } else if at.tactile {
+            Some((1.0 - at.d / BLIND_SENSE_RANGE).powi(2) * touch)
+        } else {
+            None
+        }
+    }
+
+    /// How much stronger a scent gets toward the right, and straight ahead.
+    fn turn_gradient(&self, gx: f32, gy: f32) -> (f32, f32) {
+        (-gx * self.sh + gy * self.ch, gx * self.ch + gy * self.sh)
+    }
+
+    /// Food to the left or right, and ahead: morsels in reach, plus the scent drifting from
+    /// distant blooms, which leads around rocks.
+    fn food(&self) -> (f32, f32) {
+        let mut sides = Sides::default();
+        let mut ahead = 0.0f32;
+        for morsel in &self.habitat.nutrients {
+            let Some(at) = self.bearing(morsel.x, morsel.y) else {
+                continue;
+            };
+            let seen = self.visibility(morsel.x, morsel.y);
+            let Some(strength) = self.cue(&at, seen, 1.45, 0.42) else {
+                continue;
+            };
+            sides.add(at.side, strength);
+            if at.ahead > 0.0 {
+                ahead += strength * at.ahead;
+            }
+        }
+        let (gx, gy, scent) = self.habitat.sample_food_plume(self.org.x, self.org.y);
+        let (scent_side, scent_ahead) = self.turn_gradient(gx, gy);
+        let side = (sides.balance(0.35) + (scent_side * 2.2).tanh() * 0.45).clamp(-1.0, 1.0);
+        let front = (ahead * 0.85 + scent * 0.35 + scent_ahead.max(0.0) * 1.2).tanh();
+        (side, front)
+    }
+
+    /// How well another body is seen. Camouflage hides it; moving, bright light and courtship
+    /// colours give it away.
+    fn sighting(&self, other: &OrgSenseProxy, d: f32) -> f32 {
+        if self.eye_count == 0 {
+            return 0.0;
+        }
+        let motion = (other.speed / 2.8).clamp(0.0, 1.0) * 0.65;
+        let shade = 1.0 + (1.0 - other.sunlight.clamp(0.0, 1.0)) * 0.30;
+        let display = other.display_trait.clamp(0.0, 1.0) * 0.45;
+        let hidden = (other.camouflage * (1.0 - motion) * shade - display).clamp(0.0, 0.82);
+        if d > self.range * (1.0 - hidden * 0.62) {
+            return 0.0;
+        }
+        self.visibility(other.x, other.y) * (1.0 - hidden * 0.52)
+    }
+
+    /// Light that a phototroph higher in the water takes from this body.
+    fn shade_from(&self, other: &OrgSenseProxy) -> f32 {
+        let org = self.org;
+        if other.photo_count == 0 || other.y >= org.y - 4.0 {
+            return 0.0;
+        }
+        let above = org.y - other.y;
+        let aside = (other.x - org.x).abs();
+        let span = other.bounding_radius + org.body.bounding_radius + 26.0;
+        if above >= 240.0 || aside >= span {
+            return 0.0;
+        }
+        let depth = 1.0 - above / 240.0;
+        other.photo_count as f32 * (1.0 - aside / span) * (0.45 + 0.55 * depth) * 0.08
+    }
+
+    fn neighbours(&self, proxies: &[OrgSenseProxy]) -> Neighbours {
+        let org = self.org;
+        let (mut prey, mut threat) = (Sides::default(), Sides::default());
+        let (mut kin, mut shaded) = (0.0f32, 0.0f32);
+        for other in proxies.iter().filter(|o| o.id != org.id) {
+            shaded += self.shade_from(other);
+            let Some(at) = self.bearing(other.x, other.y) else {
+                continue;
+            };
+            let seen = self.sighting(other, at.d);
+            let Some(strength) = self.cue(&at, seen, 1.35, 0.38) else {
+                continue;
+            };
+            // Only an eye can tell a large jawed body from a harmless one.
+            let dangerous = seen > 0.0 && other.has_jaw && other.mass >= org.body.total_mass * 0.85;
+            if other.clade_id == org.clade_id {
+                kin += strength;
+            } else if dangerous {
+                threat.add(at.side, strength);
+            } else {
+                prey.add(at.side, strength);
+            }
+        }
+        Neighbours {
+            prey_lr: prey.balance(0.30).clamp(-1.0, 1.0),
+            threat_lr: threat.balance(0.25).clamp(-1.0, 1.0),
+            kin: (kin * 0.65).tanh(),
+            canopy_shade: (1.0 - shaded).clamp(0.45, 1.0),
+        }
+    }
+
+    /// Rocks and walls to the left or right.
+    fn obstacles(&self) -> f32 {
+        let (org, ch, sh) = (self.org, self.ch, self.sh);
+        let reach = (self.range * 0.62).clamp(42.0, 130.0);
+        let mut cue = 0.0f32;
+        for rock in &self.habitat.rocks {
+            let (dx, dy) = (rock.x - org.x, rock.y - org.y);
+            let centre = (dx * dx + dy * dy).sqrt();
+            let d = centre - rock.radius;
+            if d >= reach || d <= -rock.radius {
+                continue;
+            }
+            let inv_d = 1.0 / centre.max(1.0);
+            let ahead = (dx * ch + dy * sh) * inv_d;
+            let side = (-dx * sh + dy * ch) * inv_d;
+            if ahead > -0.15 {
+                cue += smooth_side_cue(side, org.id) * (1.0 - d.max(0.0) / reach).powi(2);
+            }
+        }
+        let half = self.habitat.world_size * 0.5;
+        let (probe_x, probe_y) = (org.x + ch * WALL_PROBE, org.y + sh * WALL_PROBE);
+        if probe_x.abs() > half - 26.0 || probe_y.abs() > half - 26.0 {
+            let to_centre = org.x * sh - org.y * ch;
+            cue -= smooth_side_cue(to_centre / half.max(1.0), org.id) * 0.65;
+        }
+        cue.clamp(-1.0, 1.0)
+    }
+
+    /// Which side the scent of wounded creatures comes from.
+    fn alarm(&self) -> f32 {
+        let (gx, gy, _) = self.habitat.sample_alarm_plume(self.org.x, self.org.y);
+        (self.turn_gradient(gx, gy).0 * 3.0).tanh()
+    }
+}
+
+/// Turn the brain's commands into force. Only tail cells push; a body without one barely drifts.
+fn swim(org: &Organism, brain: &BrainState, [thrust, turn, burst]: [f32; NUM_OUTPUTS]) -> Swim {
+    let mut swim = Swim::default();
+    if org.body.flagellum_count == 0 {
+        swim.fx += thrust * 0.04;
+        swim.torque += turn * 0.08;
+        swim.burn += 0.008 * thrust;
+        return swim;
+    }
+    let burst_mul = 1.0 + burst * 0.80;
+    for tail in &org.body.cells {
+        if tail.cell_type != CellType::Flagellum {
+            continue;
+        }
+        let size = (tail.radius / 3.8).clamp(0.65, 1.75);
+        let steer = match tail.side {
+            -1 => (1.0 + turn * 0.80).clamp(0.10, 1.85),
+            1 => (1.0 - turn * 0.80).clamp(0.10, 1.85),
+            _ => 1.0,
+        };
+        let beat = 0.82 + 0.18 * (brain.cpg_phase + tail.phase).sin();
+        let drive = thrust * steer * burst_mul * beat;
+        let push = 0.54 * size * drive;
+        let fx = -tail.local_angle.cos() * push;
+        let fy = -tail.local_angle.sin() * push;
+        swim.fx += fx;
+        swim.fy += fy;
+        swim.torque += (tail.lx * fy - tail.ly * fx) * 0.56;
+        if tail.side == 0 {
+            swim.torque += turn * size * 1.25 * (0.35 + 0.65 * thrust);
+        }
+        swim.burn += (0.015 * drive + 0.026 * drive * drive) * size;
+    }
+    swim
+}
+
+/// Energy per tick from sunlight cells. `light` is the strength of sun reaching this depth.
+fn photosynthesis(org: &Organism, light: impl Fn(f32, f32) -> f32, crowding: f32) -> f32 {
+    let camouflage = 1.0 - org.genome.camouflage.clamp(0.0, 1.0) * 0.28;
+    let mut gain = 0.0f32;
+    for (ci, cell) in org.body.cells.iter().enumerate() {
+        if cell.cell_type == CellType::Photo {
+            let (x, y, _, _) = org.world_cells[ci];
+            let area = (cell.radius / 4.0).powf(1.12);
+            let sun = light(x, y).clamp(0.0, 1.6);
+            gain += 0.56 * area * cell.exposure * sun * crowding * camouflage;
+        }
+    }
+    gain
+}
+
+/// What inherited traits cost to keep, every tick, whether or not they help.
+fn trait_upkeep(org: &Organism) -> f32 {
+    let genome = &org.genome;
+    let toxin = genome.toxin.clamp(0.0, 1.0);
+    let resist = genome.toxin_resist.clamp(0.0, 1.0);
+    let camo = genome.camouflage.clamp(0.0, 1.0);
+    let immunity = genome.immunity.clamp(0.0, 1.0);
+    let long_life = (genome.lifespan_gene - 1.0).max(0.0);
+    let display = genome.display_trait.clamp(0.0, 1.0);
+    let aggression = genome.aggression.clamp(0.0, 1.0);
+    let symbiosis = genome.symbiosis.clamp(0.0, 1.0);
+    toxin * (0.026 + 0.012 * toxin)
+        + resist * (0.020 + 0.008 * resist)
+        + camo * (0.022 + 0.010 * camo)
+        + (toxin * camo) * 0.030
+        + immunity * immunity * 0.018
+        + long_life * 0.010
+        + display * display * 0.014 * (0.25 + 0.75 * org.mating_display)
+        + aggression * aggression * 0.010 * org.territory_intensity
+        + symbiosis * symbiosis * 0.004
+}
+
+/// Work out one creature's senses, thoughts, movement and energy for this tick.
+///
+/// It reads the world without changing it, so every creature can be evaluated in parallel.
+/// No steering is written here: the brain alone decides what the senses mean.
 pub(crate) fn evaluate_organism(
     org: &Organism,
     proxies: &[OrgSenseProxy],
@@ -108,331 +429,38 @@ pub(crate) fn evaluate_organism(
     solar_scale: f32,
     pop_density: f32,
 ) -> ParallelEval {
-    let ch = org.heading.cos();
-    let sh = org.heading.sin();
-    let range = org.body.sense_range;
-    let range_sq = range * range;
-    let blind_sq = BLIND_SENSE_RANGE * BLIND_SENSE_RANGE;
-    let has_eyes = org.body.eye_count > 0;
-
-    // Collect world-space positions and orientations for every live Eye organ.
-    let mut eyes = [EyeSensor {
-        x: org.x,
-        y: org.y,
-        dx: ch,
-        dy: sh,
-    }; MAX_EXPRESSED_CELLS];
-    let mut eye_n = 0usize;
-    if has_eyes {
-        for (ci, c) in org.body.cells.iter().enumerate() {
-            if c.cell_type == CellType::Eye && org.is_cell_alive(ci) && eye_n < MAX_EXPRESSED_CELLS
-            {
-                let (ex, ey, _, e_ang) = org.world_cells.get(ci).copied().unwrap_or((
-                    org.x,
-                    org.y,
-                    c.radius,
-                    org.heading + c.local_angle,
-                ));
-                eyes[eye_n] = EyeSensor {
-                    x: ex,
-                    y: ey,
-                    dx: e_ang.cos(),
-                    dy: e_ang.sin(),
-                };
-                eye_n += 1;
-            }
-        }
-    }
-
-    // 1. Sense nutrients (visual Eye cones with rock occlusion + short-range chemical + Eulerian plume).
-    let mut nut_left = 0.0f32;
-    let mut nut_right = 0.0f32;
-    let mut nut_fwd = 0.0f32;
-    for nut in &habitat.nutrients {
-        let dx = nut.x - org.x;
-        let dy = nut.y - org.y;
-        let d2 = dx * dx + dy * dy;
-        if d2 > range_sq || d2 < 1e-4 {
-            continue;
-        }
-        let d = d2.sqrt();
-        let ux = dx / d;
-        let uy = dy / d;
-
-        let vis_w = if eye_n > 0 {
-            best_eye_visibility(&eyes, eye_n, nut.x, nut.y, habitat)
-        } else {
-            0.0
-        };
-        let visible = vis_w > 0.0;
-        let tactile = d2 <= blind_sq;
-        if !visible && !tactile {
-            continue;
-        }
-
-        let lx = ux * ch + uy * sh; // +1 = ahead, -1 = behind
-        let ly = -ux * sh + uy * ch; // +1 = starboard/right, -1 = port/left
-        let prox = if visible {
-            (1.0 - d / range).powi(2) * 1.45 * vis_w
-        } else {
-            (1.0 - d / BLIND_SENSE_RANGE).powi(2) * 0.42
-        };
-        if ly >= 0.0 {
-            nut_right += prox * ly;
-        } else {
-            nut_left += prox * (-ly);
-        }
-        if lx > 0.0 {
-            nut_fwd += prox * lx;
-        }
-    }
-
-    // Blend diffusing Eulerian food plume gradient into food channels so organisms can
-    // chemotax smoothly around basalt rocks toward distant blooms and vents.
-    let (fgx, fgy, fval) = habitat.sample_food_plume(org.x, org.y);
-    let plume_food_lr = -fgx * sh + fgy * ch;
-    let plume_food_fwd = (fgx * ch + fgy * sh).max(0.0);
-    let s0_food_lr = (((nut_right - nut_left) / (nut_right + nut_left + 0.35))
-        + (plume_food_lr * 2.2).tanh() * 0.45)
-        .clamp(-1.0, 1.0);
-    let s1_food_fwd = (nut_fwd * 0.85 + fval * 0.35 + plume_food_fwd * 1.2).tanh();
-
-    // 2. Sense other organisms split cleanly into Prey L-R, Threat L-R, and Kin density.
-    // Mass & jaw threat classification is restricted strictly to visual Eye sightings!
-    let mut prey_left = 0.0f32;
-    let mut prey_right = 0.0f32;
-    let mut threat_left = 0.0f32;
-    let mut threat_right = 0.0f32;
-    let mut kin_sum = 0.0f32;
-    let mut canopy_occ = 0.0f32;
-    for other in proxies {
-        if other.id == org.id {
-            continue;
-        }
-        // Accumulate mild vertical inter-organism canopy shading from phototrophs above.
-        if other.photo_count > 0 && other.y < org.y - 4.0 {
-            let dy_above = org.y - other.y;
-            if dy_above < 240.0 {
-                let dx_abs = (other.x - org.x).abs();
-                let horiz_span = other.bounding_radius + org.body.bounding_radius + 26.0;
-                if dx_abs < horiz_span {
-                    let horiz_w = 1.0 - dx_abs / horiz_span;
-                    let depth_w = 1.0 - dy_above / 240.0;
-                    canopy_occ +=
-                        other.photo_count as f32 * horiz_w * (0.45 + 0.55 * depth_w) * 0.08;
-                }
-            }
-        }
-        let dx = other.x - org.x;
-        let dy = other.y - org.y;
-        let d2 = dx * dx + dy * dy;
-        if d2 > range_sq || d2 < 1e-4 {
-            continue;
-        }
-        let d = d2.sqrt();
-        let ux = dx / d;
-        let uy = dy / d;
-
-        let vis_w = if eye_n > 0 {
-            // Handicap principle: bright bioluminescent courtship displays erode cryptic camouflage.
-            let motion_break = (other.speed / 2.8).clamp(0.0, 1.0) * 0.65;
-            let other_light = other.sunlight.clamp(0.0, 1.0);
-            let shade_bonus = 1.0 + (1.0 - other_light) * 0.30;
-            let display_reveal = other.display_trait.clamp(0.0, 1.0) * 0.45;
-            let eff_camo = (other.camouflage * (1.0 - motion_break) * shade_bonus - display_reveal)
-                .clamp(0.0, 0.82);
-            let vis_range = range * (1.0 - eff_camo * 0.62);
-            if d <= vis_range {
-                best_eye_visibility(&eyes, eye_n, other.x, other.y, habitat)
-                    * (1.0 - eff_camo * 0.52)
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-        let visible = vis_w > 0.0;
-        let tactile = d2 <= blind_sq;
-        if !visible && !tactile {
-            continue;
-        }
-
-        let ly = -ux * sh + uy * ch;
-        let prox = if visible {
-            (1.0 - d / range).powi(2) * 1.35 * vis_w
-        } else {
-            (1.0 - d / BLIND_SENSE_RANGE).powi(2) * 0.38
-        };
-
-        if other.clade_id == org.clade_id {
-            kin_sum += prox;
-            continue;
-        }
-
-        // Only sighted Eye cones can resolve predator jaw/mass class; blind contact feels weak cue.
-        let is_threat = visible && other.has_jaw && other.mass >= org.body.total_mass * 0.85;
-        if is_threat {
-            if ly >= 0.0 {
-                threat_right += prox * ly;
-            } else {
-                threat_left += prox * (-ly);
-            }
-        } else if ly >= 0.0 {
-            prey_right += prox * ly;
-        } else {
-            prey_left += prox * (-ly);
-        }
-    }
-    let s2_prey_lr = ((prey_right - prey_left) / (prey_right + prey_left + 0.30)).clamp(-1.0, 1.0);
-    let s3_threat_lr =
-        ((threat_right - threat_left) / (threat_right + threat_left + 0.25)).clamp(-1.0, 1.0);
-    let s4_kin = (kin_sum * 0.65).tanh();
-
-    // 3. Sense basalt rocks & basin boundaries (S5: smooth obstacle L-R cue).
-    let obs_range = (range * 0.62).clamp(42.0, 130.0);
-    let mut obs_lr = 0.0f32;
-    for rock in &habitat.rocks {
-        let dx = rock.x - org.x;
-        let dy = rock.y - org.y;
-        let dist_tot = (dx * dx + dy * dy).sqrt();
-        let d = dist_tot - rock.radius;
-        if d < obs_range && d > -rock.radius {
-            let inv_d = 1.0 / dist_tot.max(1.0);
-            let lx = (dx * ch + dy * sh) * inv_d;
-            let ly = (-dx * sh + dy * ch) * inv_d;
-            if lx > -0.15 {
-                let prox = (1.0 - d.max(0.0) / obs_range).powi(2);
-                obs_lr += smooth_side_cue(ly, org.id) * prox;
-            }
-        }
-    }
-    let half = habitat.world_size * 0.5;
-    let wall_probe = 58.0;
-    let px_f = org.x + ch * wall_probe;
-    let py_f = org.y + sh * wall_probe;
-    if px_f.abs() > half - 26.0 || py_f.abs() > half - 26.0 {
-        let to_center_y = org.x * sh - org.y * ch;
-        let dir = smooth_side_cue(to_center_y / half.max(1.0), org.id);
-        obs_lr -= dir * 0.65;
-    }
-    let s5_obs_lr = obs_lr.clamp(-1.0, 1.0);
-
-    // 4. Local sunlight irradiance (with vertical canopy shading), internal energy state, and lysis alarm plume gradient.
-    let canopy_shade = (1.0 - canopy_occ).clamp(0.45, 1.0);
-    let local_light = (habitat.sunlight_at(org.x, org.y, flow_phase) * solar_scale * canopy_shade)
-        .clamp(0.0, 1.5);
-    let s6_light = local_light.clamp(0.0, 1.0);
-    let s7_energy = ((org.energy / org.body.max_energy.max(1.0)) * 2.0 - 1.0).clamp(-1.0, 1.0);
-    let (agx, agy, _) = habitat.sample_alarm_plume(org.x, org.y);
-    let s8_plume_lr = ((-agx * sh + agy * ch) * 3.0).tanh();
-
-    let senses: [f32; NUM_INPUTS] = [
-        s0_food_lr,
-        s1_food_fwd,
-        s2_prey_lr,
-        s3_threat_lr,
-        s4_kin,
-        s5_obs_lr,
-        s6_light,
-        s7_energy,
-        s8_plume_lr,
-        0.0, // populated with sin(cpg_phase) inside BrainState::step
+    let senses = Senses::new(org, habitat);
+    let (food_lr, food_ahead) = senses.food();
+    let near = senses.neighbours(proxies);
+    let light = |x, y| habitat.sunlight_at(x, y, flow_phase) * solar_scale * near.canopy_shade;
+    let inputs: [f32; NUM_INPUTS] = [
+        food_lr,
+        food_ahead,
+        near.prey_lr,
+        near.threat_lr,
+        near.kin,
+        senses.obstacles(),
+        light(org.x, org.y).clamp(0.0, 1.0),
+        ((org.energy / org.body.max_energy.max(1.0)) * 2.0 - 1.0).clamp(-1.0, 1.0),
+        senses.alarm(),
+        0.0, // `BrainState::step` fills in the body clock
     ];
-
-    // 5. Step the organism's CTRNN brain.
     let mut next_brain = org.brain.clone();
-    let outputs = next_brain.step(&org.genome.brain, senses);
-    let thrust_cmd = outputs[0];
-    let turn_cmd = outputs[1];
-    let burst_cmd = outputs[2];
+    let commands = next_brain.step(&org.genome.brain, inputs);
+    let swim = swim(org, &next_brain, commands);
 
-    // 6. Translate motor commands into real physical forces & torques from actual Flagellum cells.
-    let mut local_fx = 0.0f32;
-    let mut local_fy = 0.0f32;
-    let mut torque = 0.0f32;
-    let mut swim_burn = 0.0f32;
-    let burst_mul = 1.0 + burst_cmd * 0.80;
-
-    if org.body.flagellum_count == 0 {
-        local_fx += thrust_cmd * 0.04;
-        torque += turn_cmd * 0.08;
-        swim_burn += 0.008 * thrust_cmd;
-    } else {
-        for c in &org.body.cells {
-            if c.cell_type != CellType::Flagellum {
-                continue;
-            }
-            let size_pow = (c.radius / 3.8).clamp(0.65, 1.75);
-            let diff = match c.side {
-                -1 => (1.0 + turn_cmd * 0.80).clamp(0.10, 1.85),
-                1 => (1.0 - turn_cmd * 0.80).clamp(0.10, 1.85),
-                _ => 1.0,
-            };
-            let undulate = 0.82 + 0.18 * (next_brain.cpg_phase + c.phase).sin();
-            let drive = thrust_cmd * diff * burst_mul * undulate;
-
-            let push_x = -c.local_angle.cos();
-            let push_y = -c.local_angle.sin();
-            let mag = 0.54 * size_pow * drive;
-            let fx_c = push_x * mag;
-            let fy_c = push_y * mag;
-
-            local_fx += fx_c;
-            local_fy += fy_c;
-            torque += (c.lx * fy_c - c.ly * fx_c) * 0.56;
-            if c.side == 0 {
-                torque += turn_cmd * size_pow * 1.25 * (0.35 + 0.65 * thrust_cmd);
-            }
-            swim_burn += (0.015 * drive + 0.026 * drive * drive) * size_pow;
-        }
-    }
-
-    let fx = local_fx * ch - local_fy * sh;
-    let fy = local_fx * sh + local_fy * ch;
-
-    // 7. Real energy budget: photosynthesis (aligned exponent with Photo upkeep + self-shading
-    // and cryptic chromatophore light penalty) plus dissolved osmosis minus resting, trait, and swim upkeep.
-    let crowding_shade = (1.0 - pop_density * 0.44).clamp(0.35, 1.0);
-    let camo = org.genome.camouflage.clamp(0.0, 1.0);
-    let tox = org.genome.toxin.clamp(0.0, 1.0);
-    let res = org.genome.toxin_resist.clamp(0.0, 1.0);
-    let camo_photo_mul = 1.0 - camo * 0.28;
-    let mut photo_gain = 0.0f32;
-    for (ci, c) in org.body.cells.iter().enumerate() {
-        if c.cell_type == CellType::Photo {
-            let (cx, cy, _, _) = org.world_cells[ci];
-            let cell_light = (habitat.sunlight_at(cx, cy, flow_phase) * solar_scale * canopy_shade)
-                .clamp(0.0, 1.6);
-            let area = (c.radius / 4.0).powf(1.12);
-            photo_gain += 0.56 * area * c.exposure * cell_light * crowding_shade * camo_photo_mul;
-        }
-    }
-    let osmosis = 0.015 * crowding_shade * config.nutrients.clamp(0.2, 2.0);
-    // Coevolutionary & life-history maintenance costs + aposematism-vs-crypsis cross-term.
-    let imm = org.genome.immunity.clamp(0.0, 1.0);
-    let life_extra = (org.genome.lifespan_gene - 1.0).max(0.0);
-    let disp = org.genome.display_trait.clamp(0.0, 1.0);
-    let agg = org.genome.aggression.clamp(0.0, 1.0);
-    let sym = org.genome.symbiosis.clamp(0.0, 1.0);
-    let trait_upkeep = tox * (0.026 + 0.012 * tox)
-        + res * (0.020 + 0.008 * res)
-        + camo * (0.022 + 0.010 * camo)
-        + (tox * camo) * 0.030
-        + imm * imm * 0.018
-        + life_extra * 0.010
-        + disp * disp * 0.014 * (0.25 + 0.75 * org.mating_display)
-        + agg * agg * 0.010 * org.territory_intensity
-        + sym * sym * 0.004;
-    let malaise_mul = 1.0 - org.infection.clamp(0.0, 1.0) * 0.16;
-    let upkeep = (org.body.base_upkeep + trait_upkeep + swim_burn) * config.metabolism;
-    let energy_delta = photo_gain + osmosis - upkeep;
-
+    let crowding = (1.0 - pop_density * 0.44).clamp(0.35, 1.0);
+    let photo_gain = photosynthesis(org, light, crowding);
+    let osmosis = 0.015 * crowding * config.nutrients.clamp(0.2, 2.0);
+    let upkeep = (org.body.base_upkeep + trait_upkeep(org) + swim.burn) * config.metabolism;
+    let vigour = 1.0 - org.infection.clamp(0.0, 1.0) * 0.16;
+    let (ch, sh) = (senses.ch, senses.sh);
     ParallelEval {
         next_brain,
-        fx: fx * malaise_mul,
-        fy: fy * malaise_mul,
-        torque,
-        energy_delta,
+        fx: (swim.fx * ch - swim.fy * sh) * vigour,
+        fy: (swim.fx * sh + swim.fy * ch) * vigour,
+        torque: swim.torque,
+        energy_delta: photo_gain + osmosis - upkeep,
         photo_gain,
     }
 }

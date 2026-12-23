@@ -702,7 +702,7 @@ impl Habitat {
         }
 
         // Emit subtle scent from live nutrient particles into the food plume field.
-        // Alarm plume is reserved strictly for bite wounds and kill lysis!
+        // Alarm plume is reserved strictly for bite wounds and kills.
         for idx in 0..self.nutrients.len() {
             let n = self.nutrients[idx];
             if n.fade_ticks > 0 {
