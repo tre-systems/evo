@@ -7,7 +7,7 @@ license = "MIT"
 homepage = "https://evo.tre.systems/"
 repository = "https://github.com/tre-systems/evo"
 readme = "README.md"
-keywords = ["artificial-life", "evolution", "webgpu", "wasm", "ecs"]
+keywords = ["artificial-life", "evolution", "webgpu", "wasm", "neuroevolution"]
 categories = ["simulation", "wasm", "graphics"]
 
 [package.metadata.wasm-pack.profile.release]

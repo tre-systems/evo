@@ -4,26 +4,26 @@ Graphviz / DOT sources plus rendered PNGs. The `.dot` files are the source of tr
 
 ## Files
 
-| Diagram                                  | Source                 | Rendered               |
-| ---------------------------------------- | ---------------------- | ---------------------- |
-| System overview                          | `system-overview.dot`  | `system-overview.png`  |
-| Simulation tick (read → compute → apply) | `simulation-tick.dot`  | `simulation-tick.png`  |
+| Diagram                                       | Source                | Rendered              |
+| --------------------------------------------- | --------------------- | --------------------- |
+| System overview                               | `system-overview.dot` | `system-overview.png` |
+| Simulation tick (prepare → evaluate → commit) | `simulation-tick.dot` | `simulation-tick.png` |
 
 ## Reading Order
 
 1. **System overview** for the whole browser / WASM core / GPU / host shape and the data flow between them.
-2. **Simulation tick** for what one `Simulation::update()` does: the read → compute → apply loop, the parallel/serial split, and how entities are born, updated, and removed.
+2. **Simulation tick** for what one `Simulation::update()` does: the prepare → evaluate → commit order, the parallel/serial split, and how organisms are born, updated, and removed.
 
 ## Conventions
 
 Color coding by domain:
 
 - Blue — the browser / client surface (render loop, UI controls).
-- Green — the Rust WASM simulation core (orchestrator, systems, ECS world).
-- Teal — host and the serial world-mutation (apply) layer (Cloudflare Pages; `apply_entity_updates`).
-- Amber — parallel or time-driven work (rayon thread pool, grid rebuild, snapshot).
+- Green — the Rust WASM simulation core (orchestrator, parallel evaluation, reproduction).
+- Teal — host and the serial commit layer (Cloudflare Pages; physics, feeding, predation, ecology).
+- Amber — preparation and shared resources (habitat update, proxy snapshot, rayon thread pool).
 - Purple — the GPU rendering boundary (WebGPU renderer + shader).
-- Gray — neutral lifecycle removals (despawns).
+- Gray — removals (deaths) and rescue inflow.
 - Diamonds — decisions.
 - Bold green outline — terminal success / output state.
 

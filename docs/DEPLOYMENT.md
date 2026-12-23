@@ -1,22 +1,22 @@
 # Cloudflare Deployment Guide
 
-This guide explains how to deploy the Evolution Simulation to Cloudflare Pages.
+Pushing to `main` deploys Evo to Cloudflare Pages: CI (`.github/workflows/ci-cd.yml`) runs the checks, builds the site,
+tests it in a browser and publishes `dist/`. The steps below deploy from your own machine instead.
 
 ## Prerequisites
 
 1. **Cloudflare Account**: [Sign up](https://cloudflare.com)
-2. **Wrangler CLI**: `npm install -g wrangler`
-3. **Rust Toolchain**: `rustup default nightly-2026-05-01 && rustup target add wasm32-unknown-unknown`
+2. **Toolchain and packages**: `npm run setup` installs the pinned Rust nightly, its WebAssembly target and the npm packages.
+   Wrangler runs through `npx`.
 
 ## One-Command Deployment
-
-The easiest way to deploy is using the npm script which handles building and deploying:
 
 ```bash
 npm run deploy
 ```
 
-This command runs `build` (compiling Rust to WASM) and then `wrangler pages deploy`.
+This runs `build` (compiling Rust to WASM) and then `wrangler pages deploy`. Set `SENTRY_DSN` and
+`SENTRY_ENVIRONMENT` first, as CI does; without them the deployed site reports no errors until the next CI deploy.
 
 ## Manual Steps
 

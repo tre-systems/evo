@@ -14,7 +14,7 @@ Reaching 100K–1M is a **separate GPU-compute engine**, not an optimization of 
 
 ## P2 — Build robustness
 
-- **Replace the `sed` cache-busting long term.** `scripts/build-web.sh` patches `pkg/` once before copying to `web/pkg/`, then injects a git-SHA `?v=` query into `web/index.html` and `web/js/app.js` to keep immutable assets (`/js/*`, `/pkg/*`, `/css/*` in `web/_headers`) lockstepped. Longer term, replace string-rewriting with content-hashed filenames / an import map (or `wasm-bindgen-rayon`'s `no-bundler` mode once its worker helper drops the deprecated positional `pkg.default(module, memory)` call).
+- **Version files by content.** `scripts/stamp.mjs` stamps every module, style and WASM reference in `dist/` with one `?v=<commit>`, so a deploy makes returning visitors fetch everything again, changed or not. Content-hashed filenames or an import map would let unchanged files stay cached.
 
 ## P2 — Deploy URL
 
@@ -22,11 +22,11 @@ The public URL is the custom domain `https://evo.tre.systems` (in the README). T
 
 ## P3 — Frontend
 
-- **Consider TypeScript + prettier** for `web/js/app.js` (bundle via a build-step migration, not standalone).
+- **Consider TypeScript + prettier** for `web/js/` (as part of moving to a bundler, not on its own).
 
 ## Roadmap — simulation depth
 
-All core simulation-depth milestones (coevolutionary toxin/resistance/camouflage, aging & strain-based disease/parasites, biparental courtship rituals & territorial displays, and cross-species mutualistic symbiosis / food webs) are now implemented in `src/simulation/ecology.rs` and `src/genes/`. Longer-horizon ideas to revisit if wanted:
+Longer-horizon ideas to revisit if wanted:
 
 - **Environmental niches & seasonal currents** — dynamic temperature/salinity bands and periodic reef storms.
 - **Parental care / colonial filaments** — persistent multi-organism colonies or temporary yolk-sac provisioning.

@@ -103,7 +103,7 @@ pub fn sanitize_f32(v: f32, min: f32, max: f32, default: f32) -> f32 {
 
 impl SimulationConfig {
     /// Curated default shipped to the web frontend: microscope-scale tidal reef
-    /// with 55–140 crisp multi-cell organisms evolving from primitive ancestors.
+    /// with up to 120 multi-cell organisms evolving from primitive ancestors.
     pub fn browser_default() -> Self {
         Self::default()
     }

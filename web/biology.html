@@ -156,7 +156,7 @@
       <p class="eyebrow">Evo-Devo &amp; Neuroevolution</p>
       <h1>From Protocell to Reef</h1>
       <p class="lede">
-        Every organism in Evo starts with a 2- or 3-cell body and small random synaptic weights. Bodies unfold from a
+        Every lineage in Evo goes back to a founder with a 2- or 3-cell body and small random synaptic weights. Bodies unfold from a
         heritable developmental tree; motion, foraging, and evasion run through a 10-6-3 recurrent neural network with
         zero scripted steering rules.
       </p>
@@ -410,7 +410,7 @@
           <code>PrimordialSoup</code>, founders start with just 2 cells (<code>Core</code> and <code>Flagellum</code>).
           On mutation (scaled by <code>mutation_scale</code>), modules morph in radius/angle/phase (0.24&times;/0.24&times;/0.16&times;),
           differentiate into another organ type (0.11&times;), toggle <code>mirror</code> (0.10&times;), bud new modules
-          (0.10&times;), or prune entire leaf subtrees (0.10&times;).
+          (0.10&times;), or lose a module along with everything attached to it (0.10&times;).
         </p>
       </section>
 
@@ -595,12 +595,14 @@
         </p>
         <ul>
           <li>
-            <strong>Nutrient specialization:</strong> Plankton droplets (emerald-cyan, base energy <code>24</code>
-            scaled by sun) feed <code>Photo</code> (<code>1.0&times;</code>) and <code>Core</code> (<code>0.58&times;</code>).
+            <strong>Nutrient specialization:</strong> Every organ absorbs a little of each food, but some are much better at it.
+            Plankton droplets (emerald, base energy <code>24</code> scaled by sun) feed mainly <code>Photo</code>
+            (<code>1.0&times;</code>), <code>Core</code> (<code>0.58&times;</code>), and <code>Flagellum</code>
+            (<code>0.45&times;</code>).
             Hydrothermal mineral droplets (amber-gold, base energy <code>28</code> scaled by vent strength and upwelling)
-            feed <code>Core</code> (<code>1.0&times;</code>) and <code>Flagellum</code> (<code>0.55&times;</code>).
-            Carrion detritus (lavender-pearl) feeds <code>Jaw</code> (<code>1.0&times;</code>) and <code>Core</code>
-            (<code>0.28&times;</code>).
+            feed mainly <code>Core</code> (<code>1.0&times;</code>), <code>Armor</code> (<code>0.85&times;</code>), and
+            <code>Flagellum</code> (<code>0.55&times;</code>). Carrion detritus (lavender-pearl) feeds <code>Jaw</code>
+            (<code>1.0&times;</code>) and every other organ at <code>0.30&times;</code> or less.
           </li>
           <li>
             <strong>Predation mechanics:</strong> A <code>Jaw</code> hitting a non-kin cell deals
@@ -613,7 +615,7 @@
             <strong>80%</strong> and emit a crystalline deflection crescent.
           </li>
           <li>
-            <strong>Sustained grapple &amp; dismemberment (<a href="https://github.com/tre-systems/evo/commit/21ba090bb29898fdf42ce2882e36a7f29ef26ce7" target="_blank" rel="noopener noreferrer"><code>21ba090</code></a>):</strong>
+            <strong>Sustained grapple &amp; dismemberment:</strong>
             Unblocked bites lock the predator's <code>Jaw</code> onto the struck prey cell for up to <code>22</code>
             ticks (<code>GRAPPLE_HOLD_TICKS</code>), pulling and thrashing both bodies while chewing on cooldown. Each
             bite chips away at that cell's structural integrity (<code>cell_hp</code>), and when a peripheral cell hits
@@ -623,8 +625,8 @@
           </li>
           <li>
             <strong>Trophic transfer &amp; lysis:</strong> Successful bites transfer <strong>68%</strong>
-            (<code>TROPHIC_TRANSFER = 0.68</code>) of stolen energy to the attacker, spill 32% into carrion if the
-            droplet exceeds <code>3.2</code> energy, and spawn a live-tracked cytoplasmic feeding siphon plus puncture
+            (<code>TROPHIC_TRANSFER = 0.68</code>) of stolen energy to the attacker, less if the prey is toxic. The other 32% spills into the water as carrion when it
+            comes to at least <code>3.2</code> energy, and is lost otherwise. Each bite spawns a live-tracked cytoplasmic feeding siphon plus puncture
             micro-spray. Fatal strikes shatter every remaining intact cell outward into tumbling <code>DebrisCell</code>
             fragments alongside cellular lysis wisps.
           </li>
@@ -635,12 +637,12 @@
             <strong>Display</strong>, <strong>Aggression</strong>, and <strong>Symbiosis</strong>. Toxic prey recoil
             biting predators (scaled by <code>max(0, toxin &minus; 0.88&middot;resist)</code>), reduce trophic gain,
             break grapples above <code>0.28</code>, and display aposematic vesicles; predators counter-adapt with
-            <code>toxin_resist</code>. Camouflage shrinks sighted <code>Eye</code> range (up to 62%, enhanced in dim
+            <code>toxin_resist</code>. Camouflage shrinks sighted <code>Eye</code> range (by up to about half, enhanced in dim
             water, broken by speed and bright courtship display) while dimming photosynthesis up to 28%. Strain-based
             pathogens spread via contact (stronger between kin) and bites, hitting senescent organisms harder; fertile
             conspecifics orbit along pearl-rose courtship strands for energy-conserving biparental crossover with
             heterosis immunity; anchored defenders show a quiet amber edge tint and push intruders away non-lethally; and complementary unrelated clades
-            form golden-teal mutualistic bridges exchanging energy (`88%` efficiency) and cleaner immunity.
+            form golden-teal mutualistic bridges exchanging energy (<code>88%</code> efficiency) and cleaner immunity.
           </li>
           <li>
             <strong>Strict mitosis energy conservation:</strong> A parent may divide only when off cooldown with at
@@ -672,8 +674,8 @@
             <li><strong>Not shown:</strong> Bodies grow from their first two or three cells, but not reliably beyond what mutation alone gives: they were bigger in 18 of these worlds and smaller in 6. Jaws and armor rise and fall, but no steady cycle of predators and prey has been found, nor evidence that brains evolve to avoid predators.</li>
             <li><strong>Scaffolded priors:</strong> Newly budded organs have soft initial attachment-angle ranges (Eyes forward <code>0.12..1.30</code> rad, Jaws <code>0..1.05</code> rad, Flagella rear <code>1.65..&pi;</code> rad) before mutating freely across <code>[0, &pi;]</code>; <code>MIRROR_DEADZONE = 0.22</code> rad keeps near-midline organs single.</li>
             <li><strong>Single-tail turning assist:</strong> Midline-only flagella (<code>side == 0</code>) get a steering torque term proportional to <code>turn_cmd</code> so Gen-0 protocells can steer before evolving paired fins.</li>
-            <li><strong>Baseline energy &amp; rescue inflow:</strong> Every cell receives tiny dissolved osmosis (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code> in reef/pelagic, capped to <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
-            <li><strong>Non-conserved losses:</strong> Metabolic upkeep, swim drag, bite costs (<code>0.9</code>), senescence drain, and the 32% unrecovered fraction of trophic transfer leave the system as waste heat. Only 52% of biomass returns as carrion on death.</li>
+            <li><strong>Baseline energy &amp; rescue inflow:</strong> Every organism absorbs a trickle of dissolved food (<code>0.015 &middot; crowding_shade &middot; nutrients</code> per tick). When populations dip below <code>rescue_floor</code> (<code>18</code>, or <code>6</code> in <code>PrimordialSoup</code>), dormant spores enter—respecting single-ancestor descent in <code>AbyssalGradient</code> (sunlit left only) and <code>PrimordialSoup</code>.</li>
+            <li><strong>Energy that is not conserved:</strong> Metabolic upkeep, swimming, bite costs (<code>0.9</code>), senescence drain, and spills too small to form a droplet leave the system as waste heat. Only about half of a body (52%) returns as carrion on death. In the other direction, tearing off a cell pays the attacker a fixed <code>3.8</code> energy per cell, up to <code>12</code>, and drops a carrion droplet for each, whatever the prey had left.</li>
           </ul>
         </div>
       </section>
@@ -687,7 +689,7 @@
         <ul>
           <li><strong>+25 Gen (G):</strong> Runs the same simulation as fast as your device allows until the longest family line is 25 generations further on, or stops early if that takes too long. A card then sets the founder of today's largest lineage beside its most typical living member, and counts how many of the creatures alive when you jumped are still alive or have living descendants, through either parent.</li>
           <li><strong>A family (click a creature):</strong> Follows that creature and all its descendants, through either parent. When the last one dies, a notice says how long the family lasted, how its last member died, and how many of the creatures alive when you chose it still have a line. <strong>Trace back</strong> shows the first member of each lineage it came through, back to the founder, with the organs gained and lost at each step.</li>
-          <li><strong>Fossil Record (E):</strong> Stores up to 6 snapshots starting from the pinned Gen-0 ancestor, plus an interactive Muller lineage ribbon that reaches back to the first tick. Each fossil selects the dominant clade's <strong>medoid</strong> (the organism closest to the clade's mean 6D organ/cell vector), avoiding unrepresentative outliers. Telemetry reports <strong>Shannon diversity</strong> (<code>H&prime;</code> in nats), cumulative established clade <strong>extinctions</strong>, and <strong>mean hunting score</strong> (share of energy gained from bites).</li>
+          <li><strong>Fossil Record (E):</strong> Stores up to 6 snapshots starting from the pinned Gen-0 ancestor, plus an interactive Muller lineage ribbon that reaches back to the first tick. Each fossil is a lineage's <strong>medoid</strong> (the organism closest to its mean 6D organ/cell vector), taken from the largest established lineage whose body differs from the fossils already kept, or from the largest of all if none differs for long enough. Telemetry reports <strong>Shannon diversity</strong> (<code>H&prime;</code> in nats), cumulative established clade <strong>extinctions</strong>, and <strong>mean hunting score</strong> (share of energy gained from bites).</li>
           <li><strong>Ancestors (B):</strong> Reintroduces <strong>14</strong> clones of the preserved Gen-0 founder (marked with a dashed pale-gold ring) back into the evolved tank so you can compare baseline and evolved morphologies side by side.</li>
         </ul>
 

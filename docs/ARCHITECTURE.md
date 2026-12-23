@@ -67,6 +67,7 @@ web/                       # The page as written (index.html, biology.html, soun
 ├── js/sound-switch.js     # Sound on and off, and volume
 ├── js/notice.js           # The toast, and the notice when the tank cannot run
 ├── js/wake-lock.js        # Keeps the screen awake
+├── js/sentry.js           # Error reports from the live site (settings in sentry-config.js)
 ├── js/hud.js              # Specimen inspector, fossil record, Muller ribbon
 ├── js/score.js            # What is played: cast, phrases and branches (pure)
 ├── js/form.js             # Long form: sections, near-silences and how long chords hold (pure)
@@ -96,12 +97,12 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 ## Core Patterns
 
 - **Flat domain storage (no `hecs` / no spatial grid).** Live organisms sit in `Simulation::organisms: Vec<Organism>` with default population cap `120` (`MAX_POPULATION_LIMIT = 1000`). Broadphase checks test bounding radii directly against a contiguous read-only `Vec<OrgSenseProxy>` snapshot — fast, simple, cache-friendly, and free of grid rebuild overhead or hash-map ordering nondeterminism.
-- **Read–Evaluate–Commit tick.** Sensory evaluation, eye ray-occlusion against basalt rocks, plume sampling, CTRNN stepping, flagellar force/torque math, and photosynthesis run in parallel via `self.organisms.par_iter().map(evaluate_organism).collect_into_vec(&mut self.evals_buf)`. Integration, nutrient intake, collisions/predation, deterministically shuffled mitosis, carrion reaping, and rescue inflow commit serially in canonical order.
+- **Read–Evaluate–Commit tick.** Sensory evaluation, eye ray-occlusion against basalt rocks, plume sampling, CTRNN stepping, flagellar force/torque math, and photosynthesis run in parallel via `self.organisms.par_iter().map(evaluate_organism).collect_into_vec(&mut self.evals_buf)`. Integration, nutrient intake, collisions/predation, ecology, deterministically shuffled mitosis, carrion reaping, and rescue inflow commit serially in canonical order.
 - **Zero steady-state scratch allocations.** `Simulation` owns reusable buffers (`proxies_buf`, `evals_buf`, `consumed_buf`, `bite_events_buf`, `repro_order_buf`, `newborns_buf`, `new_effects_buf`). `WebSimulation` owns reusable GPU export vectors (`cell_buffer`, `body_buffer`, `bond_buffer`, `rock_buffer`, `nutrient_buffer`, `effect_buffer`) filled in place by `sync_render_buffers()`.
 - **Deterministic counter-based RNG.** All randomness comes from a single `u64` seed mixed through SplitMix64 (`mix_seed(seed, salt_or_id, step)`). Interactive user actions increment `action_nonce` so two identical same-tick drops produce distinct coordinates while still replaying identically. A seed replays exactly within one build, but native and WebAssembly builds round some math functions differently and drift apart, so habitat showcase seeds are chosen by running the WebAssembly build.
 - **Exact linear-light color pipeline.** `Genome::lineage_linear_rgb()` applies the IEC 61966-2-1 sRGB→linear EOTF before writing GPU buffers; UI JSON (`lineage_srgb()`, hue values) stays in sRGB/HSL.
 - **Read model for the viewer.** `src/simulation/viewer.rs` derives what the page shows and plays (`peek_at`, `get_chorus`, body outlines) from committed state. The only state it writes is `voice_glow`, a display value that no simulation rule reads, so looking and listening never change a run.
-- **Functional core, imperative shell (frontend).** `score.js`, `form.js`, `harmony.js`, `motifs.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js`, `family.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `stage.js`, `field-notes.js`, `then-now.js`, `family-notice.js` and `trace-card.js` perform the effects.
+- **Functional core, imperative shell (frontend).** `camera.js`, `worlds.js`, `threads.js`, `screen.js`, `score.js`, `form.js`, `harmony.js`, `motifs.js`, `naturalist.js`, `traits.js`, `days.js`, `jump.js`, `family.js` and `viewport.js` hold decisions with no DOM or Web Audio dependency and are tested in Node. `audio.js`, `stage.js`, `field-notes.js`, `then-now.js`, `family-notice.js` and `trace-card.js` perform the effects.
 - **FFI facade boundary.** Only `WebSimulation` and `WebGpuRenderer` carry `#[wasm_bindgen]`. The core `Simulation` has zero WebAssembly or JS dependencies and compiles cleanly on native targets for tests, `examples/headless.rs`, and `benches/simulation.rs`.
 
 ## Simulation Tick
@@ -116,9 +117,10 @@ benches/simulation.rs      # Criterion benchmark (`evo_devo_tick`)
 4. `integrate_physics(...)` — snapshot `prev_world_cells`, step brain/timers/flashes, heal `cell_hp` & bud `cell_bud` regrowth, apply thrust/torque and anisotropic drag, advect by ocean currents, clamp to rocks and walls, apply senescence & energy delta.
 5. `consume_nutrients()` — ingest plankton, mineral, and carrion droplets weighted by `(NutrientKind, CellType)`, initiating `ABSORB_TICKS = 12` phagocytic pull while awarding energy immediately.
 6. `resolve_collisions_and_predation(...)` — pairwise cell-cell separation, post-separation rock/wall clamping (preserving `prev_world_cells`), genetic-distance-gated jaw attacks (`9`-tick cooldown, `GRAPPLE_HOLD_TICKS = 22` mandible lock & thrashing, `cell_hp` subtree dismemberment into `DebrisCell`s), chitin deflection, `0.68` trophic transfer, `32%` carrion spill, and tracked siphon/lysis/spray effects.
-7. `run_reproduction(...)` — deterministic Fisher-Yates shuffle (`repro_order_buf`), `PendingChild` gestation deferral (`MAX_GESTATION_TICKS = 140`) with upkeep-scaled reserves (`55×`/`45× base_upkeep`), strict energy-conserving mitosis (`parent_after + child_energy + build_cost == parent_before`), clade branching.
-8. `reap_dead(...)` & `maybe_rescue_inflow(...)` — dissolve dead organisms (and `cull()` victims) into tumbling `DebrisCell`s (`DEBRIS_CAP = 260`), lysis bursts (`kind = 7.0`), and 52% carrion recycle; emit emergence ripples for mode-respecting rescue spores below `rescue_floor`.
-9. Age debris, transient effects, and nutrient absorption targets (`org_index_buf`), refresh tracked endpoints (`src_org_id`/`dst_org_id`), and record `EvolutionSnapshot` + distinct-organ medoid fossils every `HISTORY_STRIDE = 24` ticks.
+7. Ecology (`ecology.rs`): `update_disease_and_aging` (infection, immunity, senescence, outbreaks), `update_territory_and_home`, `update_symbiosis` (energy sharing between unrelated clades), and `update_courtship_and_mating` (two-parent young).
+8. `run_reproduction(...)` — deterministic Fisher-Yates shuffle (`repro_order_buf`), `PendingChild` gestation deferral (`MAX_GESTATION_TICKS = 140`) with upkeep-scaled reserves (`55×`/`45× base_upkeep`), strict energy-conserving mitosis (`parent_after + child_energy + build_cost == parent_before`), clade branching.
+9. `reap_dead(...)` & `maybe_rescue_inflow(...)` — dissolve dead organisms (and `cull()` victims) into tumbling `DebrisCell`s (`DEBRIS_CAP = 260`), lysis bursts (`kind = 7.0`), and 52% carrion recycle; emit emergence ripples for mode-respecting rescue spores below `rescue_floor`.
+10. Age debris, transient effects, and nutrient absorption targets (`org_index_buf`), refresh tracked endpoints (`src_org_id`/`dst_org_id`), and record `EvolutionSnapshot` + distinct-organ medoid fossils every `HISTORY_STRIDE = 24` ticks.
 
 ## GPU ABI & Rendering Pipeline
 
@@ -209,5 +211,5 @@ Cross-Origin-Embedder-Policy: require-corp
 ## Deliberate Scope Limits
 
 - **Client-side only:** No backend, database, or server persistence; universes share via `?habitat=...&seed=...`.
-- **CPU + rayon simulation:** Physics and neural stepping run on CPU Web Workers, while WebGPU handles rendering only. Practical default cap is `120` multi-cell organisms (hard limit `1000`).
+- **CPU + rayon simulation:** Physics and neural stepping run on CPU Web Workers, while WebGPU handles rendering only. The default cap is `120` multi-cell organisms (hard limit `1000`).
 - **WebGPU only (no WebGL fallback):** Requests `downlevel_defaults()` with fallback to `downlevel_webgl2_defaults()`. Adapters without storage buffers skip the body membranes and still draw organs. Unsupported or unisolated browsers display a persistent `#status-notice` card.
