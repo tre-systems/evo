@@ -10,7 +10,16 @@ import { EvolutionHud } from "./hud.js";
 import { describeJump, Jump } from "./jump.js";
 import { listenForKeys } from "./keys.js";
 import { Lab } from "./lab.js";
-import { hideToast, messageOf, NEWS_TOAST_MS, NOTICES, showNotice, showToast, startupNotice } from "./notice.js";
+import {
+  hideToast,
+  isNoWebGpuAdapter,
+  messageOf,
+  NEWS_TOAST_MS,
+  NOTICES,
+  showNotice,
+  showToast,
+  startupNotice,
+} from "./notice.js";
 import { Pointer } from "./pointer.js";
 import { Score } from "./score.js";
 import { Screen } from "./screen.js";
@@ -103,6 +112,10 @@ class EvoApp {
     if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
       return showNotice(NOTICES.notIsolated);
     }
+    if (typeof navigator.gpu.requestAdapter === "function") {
+      const adapter = await navigator.gpu.requestAdapter().catch(() => null);
+      if (!adapter) return showNotice(NOTICES.noWebGpuAdapter);
+    }
     try {
       await init();
       init_panic_hook();
@@ -118,6 +131,10 @@ class EvoApp {
       this.liftCurtain();
     } catch (error) {
       if (await window.evoFetchMissing()) return;
+      if (isNoWebGpuAdapter(error)) {
+        console.warn("WebGPU adapter unavailable:", error);
+        return this.halt(NOTICES.noWebGpuAdapter);
+      }
       console.error("Failed to initialize:", error);
       window.evoReport?.(error);
       this.halt(startupNotice(error));

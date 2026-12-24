@@ -60,6 +60,11 @@ export const NOTICES = {
     body: "Evo renders dark-field cellular microscopy directly on your GPU using WebGPU, which isn’t available in this browser.",
     hint: "Try a recent Chrome, Edge, or Safari release with hardware acceleration enabled.",
   },
+  noWebGpuAdapter: {
+    title: "WebGPU graphics unavailable",
+    body: "This browser exposes WebGPU, but no compatible graphics adapter is available here (for example when hardware acceleration is off, or on an unsupported GPU or driver).",
+    hint: "Enable hardware acceleration in your browser settings, update your graphics drivers, or try a recent Chrome, Edge, or Safari release.",
+  },
   notIsolated: {
     title: "Cross-origin isolation required",
     body: "Evo runs multi-threaded WebAssembly physics using SharedArrayBuffer, which requires cross-origin isolation headers.",
@@ -77,8 +82,16 @@ export const NOTICES = {
   },
 };
 
+const NO_WEBGPU_ADAPTER = /failed to find webgpu adapter:\s*notfound\b|no\s+(?:compatible\s+)?webgpu\s+adapter/i;
+
+/** Whether a startup error means the browser simply has no usable WebGPU adapter. */
+export function isNoWebGpuAdapter(error) {
+  return NO_WEBGPU_ADAPTER.test(messageOf(error));
+}
+
 /** Why the tank could not start. */
 export function startupNotice(error) {
+  if (isNoWebGpuAdapter(error)) return NOTICES.noWebGpuAdapter;
   const detail = messageOf(error);
   const isGpu = /adapter|device|surface|webgpu|gpu/i.test(detail);
   return {

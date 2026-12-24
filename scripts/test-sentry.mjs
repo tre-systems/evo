@@ -54,3 +54,17 @@ test("only errors are sent, without personal details, by a script that cannot be
   assert.equal("tracesSampleRate" in window.options, false);
   assert.match(scripts[0].integrity, /^sha384-/);
 });
+
+test("expected missing WebGPU adapter rejections are ignored while genuine GPU errors pass", () => {
+  const { window, load } = visit();
+  load();
+  const patterns = window.options.ignoreErrors;
+  assert.ok(Array.isArray(patterns) && patterns.length > 0);
+  const matches = (message) => patterns.some((pattern) => pattern.test(message));
+  assert.equal(
+    matches("Failed to find WebGPU adapter: NotFound { active_backends: Backends(BROWSER_WEBGPU) }"),
+    true
+  );
+  assert.equal(matches("Failed to create surface: CreateSurfaceError"), false);
+  assert.equal(matches("The graphics device could not be restarted"), false);
+});

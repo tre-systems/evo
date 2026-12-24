@@ -7,6 +7,8 @@
 
   // Sentry's own additions that no bug here needs: a record of every visit, and language and time zone.
   const UNWANTED = ["BrowserSession", "CultureContext"];
+  // Expected browser capability absence when WebGPU is exposed without a compatible adapter.
+  const IGNORE_ERRORS = [/Failed to find WebGPU adapter:\s*NotFound\b/i];
   const waiting = [];
   const keep = (event) => waiting.push(event.error ?? event.reason);
   window.addEventListener("error", keep);
@@ -22,6 +24,7 @@
       environment: config.environment,
       release: config.release,
       sendDefaultPii: false,
+      ignoreErrors: IGNORE_ERRORS,
       integrations: (defaults) => defaults.filter(({ name }) => !UNWANTED.includes(name)),
       initialScope: { tags: { app: config.app } },
     });
